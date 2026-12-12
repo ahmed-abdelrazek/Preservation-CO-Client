@@ -175,6 +175,16 @@ pub struct Scene {
     job: Option<JoinHandle<Vec<ModelResult>>>,
 }
 impl Scene {
+    /// At the 256-appearance cap, free appearances no visible NPC uses so new
+    /// ones can still load instead of staying invisible for the whole session.
+    fn evict_unneeded(&mut self) {
+        if self.models.len() + self.failed.len() < 256 {
+            return;
+        }
+        let needed: HashSet<u16> = self.records.values().map(|npc| npc.lookface / 10).collect();
+        self.models.retain(|id, _| needed.contains(id));
+        self.failed.retain(|id| needed.contains(id));
+    }
     pub fn ready(&self) -> bool {
         self.job.is_none()
             && (self.models.len() + self.failed.len() >= 256
@@ -217,6 +227,7 @@ impl Scene {
         if self.job.is_some() {
             return;
         }
+        self.evict_unneeded();
         let capacity = 256_usize.saturating_sub(self.models.len() + self.failed.len());
         let missing: Vec<_> = self
             .records
@@ -246,5 +257,34 @@ impl Scene {
                 .map(|id| (id, Model::load(&mut assets, id).map_err(|e| e.to_string())))
                 .collect()
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn npc(identity: u32, appearance: u16) -> NpcInfo {
+        let mut raw = vec![0; 20];
+        raw[..2].copy_from_slice(&20_u16.to_le_bytes());
+        raw[2..4].copy_from_slice(&2030_u16.to_le_bytes());
+        raw[4..8].copy_from_slice(&identity.to_le_bytes());
+        let mut npc = NpcInfo::decode(&raw).unwrap();
+        npc.lookface = appearance * 10;
+        npc
+    }
+
+    #[test]
+    fn full_cache_frees_appearances_no_visible_npc_uses() {
+        let mut scene = Scene::default();
+        scene.failed.extend(0..256);
+        scene.records.insert(1, npc(1, 7));
+        scene.records.insert(2, npc(2, 300));
+        scene.evict_unneeded();
+        assert_eq!(scene.failed, HashSet::from([7]));
+        // Below the cap nothing is evicted, so remembered failures stay quiet.
+        scene.failed.extend([9, 10]);
+        scene.evict_unneeded();
+        assert_eq!(scene.failed.len(), 3);
     }
 }

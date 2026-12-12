@@ -70,15 +70,32 @@ fn system_font_style(
         .ok_or("Font unavailable")??)
 }
 
-fn width(font: &fontdue::Font, text: &str) -> f32 {
-    if let Some(width) =
-        crate::unicode_text::width(text, FONT_SIZE, crate::unicode_text::Style::Sans)
-    {
+fn width_at(font: &fontdue::Font, text: &str, size: f32) -> f32 {
+    if let Some(width) = crate::unicode_text::width(text, size, crate::unicode_text::Style::Sans) {
         return width;
     }
     text.chars()
-        .map(|c| font.metrics(c, FONT_SIZE).advance_width)
+        .map(|c| font.metrics(c, size).advance_width)
         .sum()
+}
+/// A logical length in physical pixels for a label rasterized at `scale`.
+fn px(value: f32, scale: f32) -> u32 {
+    (value * scale).round() as u32
+}
+fn fill(
+    image: &mut RgbaImage,
+    x: std::ops::Range<u32>,
+    y: std::ops::Range<u32>,
+    scale: f32,
+    color: Rgba<u8>,
+) {
+    for y in px(y.start as f32, scale)..px(y.end as f32, scale) {
+        for x in px(x.start as f32, scale)..px(x.end as f32, scale) {
+            if x < image.width() && y < image.height() {
+                image.put_pixel(x, y, color);
+            }
+        }
+    }
 }
 
 fn text(image: &mut RgbaImage, font: &fontdue::Font, spans: &[(&str, [u8; 3])], origin: [f32; 2]) {
@@ -144,18 +161,21 @@ pub(crate) fn write_sized(
     text_sized(image, font, &[(value, color)], origin, size);
 }
 
-pub fn image(character: &Character) -> Result<RgbaImage> {
+/// Player label at `scale` physical pixels per logical pixel (see `status_banner_scaled`).
+pub fn image_scaled(character: &Character, scale: f32) -> Result<RgbaImage> {
+    let scale = scale.clamp(1.0, 4.0);
+    let size = FONT_SIZE * scale;
     let font = font()?;
-    let mut image = RgbaImage::new(256, 40);
+    let mut image = RgbaImage::new(px(256.0, scale), px(40.0, scale));
     let separator = if character.guild.is_empty() || character.guild_rank.is_empty() {
         ""
     } else {
         " "
     };
-    let guild_width = width(&font, &character.guild)
-        + width(&font, separator)
-        + width(&font, &character.guild_rank);
-    text(
+    let guild_width = width_at(&font, &character.guild, size)
+        + width_at(&font, separator, size)
+        + width_at(&font, &character.guild_rank, size);
+    text_sized(
         &mut image,
         &font,
         &[
@@ -163,30 +183,33 @@ pub fn image(character: &Character) -> Result<RgbaImage> {
             (separator, GUILD_COLOUR),
             (&character.guild_rank, RANK_COLOUR),
         ],
-        [(256.0 - guild_width) * 0.5, 0.0],
+        [(256.0 * scale - guild_width) * 0.5, 0.0],
+        size,
     );
-    text(
+    text_sized(
         &mut image,
         &font,
         &[(&character.name, [255, 255, 255])],
-        [(256.0 - width(&font, &character.name)) * 0.5, 13.0],
+        [
+            (256.0 * scale - width_at(&font, &character.name, size)) * 0.5,
+            13.0 * scale,
+        ],
+        size,
     );
     if character.maximum_health == 0 {
         return Ok(image);
     }
-    for y in 28..34 {
-        for x in 102..154 {
-            image.put_pixel(x, y, Rgba([0, 0, 0, 255]));
-        }
-    }
+    fill(&mut image, 102..154, 28..34, scale, Rgba([0, 0, 0, 255]));
     let fraction =
         character.health as f32 / character.maximum_health.max(character.health).max(1) as f32;
     let filled_width = (50.0 * fraction).round() as u32;
-    for y in 29..33 {
-        for x in 103..103 + filled_width {
-            image.put_pixel(x, y, Rgba([34, 190, 62, 255]));
-        }
-    }
+    fill(
+        &mut image,
+        103..103 + filled_width,
+        29..33,
+        scale,
+        Rgba([34, 190, 62, 255]),
+    );
     Ok(image)
 }
 
@@ -194,55 +217,97 @@ pub fn build_banner(server: &str) -> Result<RgbaImage> {
     status_banner(&crate::world_info::line(server, None, None, None, None))
 }
 pub fn status_banner(banner: &str) -> Result<RgbaImage> {
+    status_banner_scaled(banner, 1.0)
+}
+/// The banner rasterized at `scale` physical pixels per logical pixel, so a
+/// 125% display gets native-resolution glyphs instead of a stretched bitmap.
+pub fn status_banner_scaled(banner: &str, scale: f32) -> Result<RgbaImage> {
     let font = italic_font()?;
-    let mut image = RgbaImage::new(width(&font, banner).ceil() as u32 + 2, 16);
-    text(&mut image, &font, &[(banner, GUILD_COLOUR)], [0.0, 0.0]);
+    let scale = scale.clamp(1.0, 4.0);
+    let size = FONT_SIZE * scale;
+    let measured = crate::unicode_text::width(banner, size, crate::unicode_text::Style::Sans)
+        .unwrap_or_else(|| {
+            banner
+                .chars()
+                .map(|c| font.metrics(c, size).advance_width)
+                .sum()
+        });
+    let mut image = RgbaImage::new(
+        measured.ceil() as u32 + (2.0 * scale).ceil() as u32,
+        (16.0 * scale).ceil() as u32,
+    );
+    text_sized(
+        &mut image,
+        &font,
+        &[(banner, GUILD_COLOUR)],
+        [0.0, 0.0],
+        size,
+    );
     Ok(image)
 }
 
-pub fn npc_name(name: &str) -> Result<RgbaImage> {
+/// Floor-item name, yellow (0xffff00) as drawn by native 0x493a94.
+pub fn ground_name_scaled(name: &str, scale: f32) -> Result<RgbaImage> {
+    let scale = scale.clamp(1.0, 4.0);
+    let size = FONT_SIZE * scale;
     let font = font()?;
-    let mut image = RgbaImage::new(256, 18);
-    text(
+    let mut image = RgbaImage::new(px(256.0, scale), px(18.0, scale));
+    text_sized(
+        &mut image,
+        &font,
+        &[(name, [255, 255, 0])],
+        [(256.0 * scale - width_at(&font, name, size)) * 0.5, 0.0],
+        size,
+    );
+    Ok(image)
+}
+pub fn npc_name_scaled(name: &str, scale: f32) -> Result<RgbaImage> {
+    let scale = scale.clamp(1.0, 4.0);
+    let size = FONT_SIZE * scale;
+    let font = font()?;
+    let mut image = RgbaImage::new(px(256.0, scale), px(18.0, scale));
+    text_sized(
         &mut image,
         &font,
         &[(name, [70, 220, 70])],
-        [(256.0 - width(&font, name)) * 0.5, 0.0],
+        [(256.0 * scale - width_at(&font, name, size)) * 0.5, 0.0],
+        size,
     );
     Ok(image)
 }
-pub fn actor_name(name: &str, health: u64, maximum: u32) -> Result<RgbaImage> {
+pub fn actor_name_scaled(name: &str, health: u64, maximum: u32, scale: f32) -> Result<RgbaImage> {
+    let scale = scale.clamp(1.0, 4.0);
+    let size = FONT_SIZE * scale;
     let font = font()?;
-    let mut image = RgbaImage::new(256, 34);
-    text(
+    let mut image = RgbaImage::new(px(256.0, scale), px(34.0, scale));
+    text_sized(
         &mut image,
         &font,
         &[(name, [255, 255, 255])],
-        [(256. - width(&font, name)) * 0.5, 0.],
+        [(256. * scale - width_at(&font, name, size)) * 0.5, 0.],
+        size,
     );
-    actor_bar(&mut image, health, maximum);
+    actor_bar(&mut image, health, maximum, scale);
     Ok(image)
 }
-fn actor_bar(image: &mut RgbaImage, health: u64, maximum: u32) {
+fn actor_bar(image: &mut RgbaImage, health: u64, maximum: u32, scale: f32) {
     // The initial spawn is already an HP observation. No later attribute
     // update is needed to show its bar. Unknown capacities stay unknown;
     // an alive actor with missing catalog metadata has an unquantified full bar.
     if health > 0 {
-        for y in 20..26 {
-            for x in 102..154 {
-                image.put_pixel(x, y, Rgba([0, 0, 0, 255]));
-            }
-        }
-        let fill = if maximum == 0 {
+        fill(image, 102..154, 20..26, scale, Rgba([0, 0, 0, 255]));
+        let filled = if maximum == 0 {
             50
         } else {
             (50. * (health as f64 / f64::from(maximum)).clamp(0., 1.)).round() as u32
         };
-        for y in 21..25 {
-            for x in 103..103 + fill {
-                image.put_pixel(x, y, Rgba([230, 0, 0, 255]));
-            }
-        }
+        fill(
+            image,
+            103..103 + filled,
+            21..25,
+            scale,
+            Rgba([230, 0, 0, 255]),
+        );
     }
 }
 
@@ -252,13 +317,13 @@ mod tests {
     #[test]
     fn living_actor_bar_is_red_and_dead_actor_has_no_empty_black_bar() {
         let mut alive = RgbaImage::new(256, 34);
-        actor_bar(&mut alive, 33, 33);
+        actor_bar(&mut alive, 33, 33, 1.0);
         assert_eq!(alive.get_pixel(103, 21).0, [230, 0, 0, 255]);
         let mut dead = RgbaImage::new(256, 34);
-        actor_bar(&mut dead, 0, 33);
+        actor_bar(&mut dead, 0, 33, 1.0);
         assert_eq!(dead.get_pixel(103, 21).0, [0, 0, 0, 0]);
         let mut unknown = RgbaImage::new(256, 34);
-        actor_bar(&mut unknown, 50000, 0);
+        actor_bar(&mut unknown, 50000, 0, 1.0);
         assert_eq!(unknown.get_pixel(103, 21).0, [230, 0, 0, 255]);
     }
 

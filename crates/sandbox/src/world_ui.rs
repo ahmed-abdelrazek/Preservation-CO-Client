@@ -85,6 +85,7 @@ pub enum Action {
     Shortcuts,
     Binding(u8),
     ResetBindings,
+    StatusIcon(u32),
     Unavailable(&'static str),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,13 +233,27 @@ impl Preferences {
 }
 pub struct View {
     xp_dismissed: bool,
+    xp_row_logged: Option<bool>,
     skills_open: bool,
-    skill_category: u8,
+    /// Category and page of the Skills tab. The Weapons tab keeps its own (weapons).
+    skills: Browse,
+    skills_defaulted: bool,
+    weapons: Browse,
     tray_pages: [usize; 3],
     pub selected_skill: Option<u16>,
-    skill_page: usize,
+    /// Weapon row chosen by a click; hovering never changes the shown info.
+    pub selected_proficiency: Option<u32>,
+    /// Skill whose description the Skills tab shows. Any skill can be inspected by a
+    /// click; only usable ones also become the active skill (`selected_skill`).
+    pub viewed_skill: Option<u16>,
     pub(crate) magic: Arc<sandbox_data::magic::Catalog>,
+    /// Native attacker reaction delays (`ini/ActionDelay.ini`); empty when unreadable.
+    pub(crate) action_delay: Arc<sandbox_data::action_delay::Table>,
     pub(crate) status_effects: Arc<sandbox_data::status_effect::Catalog>,
+    status_tips: Arc<sandbox_data::status_tips::StatusTips>,
+    status_tick: u64,
+    status_epoch: std::time::Instant,
+    clock: sandbox_net::telemetry::Snapshot,
     proficiency_names: HashMap<u32, String>,
     proficiency_exp: HashMap<u16, u32>,
     pub hotbar: crate::hotbar::Bar,
@@ -290,6 +305,11 @@ pub struct View {
     cache: Option<(u64, RgbaImage)>,
     underlay: Option<RgbaImage>,
     foreground: Option<RgbaImage>,
+    /// Set once the GPU path drives this UI: tooltips and carried icons then
+    /// follow the pointer as separate quads instead of being baked into the
+    /// composed HUD (headless exports keep the baked path).
+    gpu_pointer: bool,
+    tooltip: Option<(RgbaImage, [f32; 4])>,
 }
 struct Drag {
     source: DragSource,
@@ -332,11 +352,70 @@ pub struct SlotFrames {
 }
 pub struct GpuLayers<'a> {
     pub xp_bar: Option<([f32; 4], usize)>,
+    /// Extra-time blocks of the active XP status: art, frame and top-left corners.
+    pub xp_blocks: (&'a [RgbaImage], Option<crate::xp_timer::XpBlocks>),
     pub image: &'a RgbaImage,
     pub foreground: Option<&'a RgbaImage>,
+    /// Hover tooltip and its HUD-space origin. The image only changes with
+    /// `revision`; pointer movement just moves the quad.
+    pub tooltip: Option<(&'a RgbaImage, [f32; 2])>,
+    /// Carried item/action icon: stable texture key, art and HUD-space origin.
+    pub drag: Option<(String, &'a RgbaImage, [f32; 2])>,
     pub revision: u64,
     pub equipment: Option<(&'a [SlotFrames], u64)>,
     pub item_use: (&'a [RgbaImage], Option<(usize, [f32; 4])>),
+    /// Status-panel 3D effects and their cells in HUD space.
+    pub status_effects: Vec<(String, [f32; 4])>,
+}
+/// Outcome of clicking a skill in the Status Skills tab as `(view, activate)`:
+/// every known skill can be inspected, only a usable one is also activated.
+fn skill_click(known: bool, usable: bool) -> (bool, bool) {
+    (known, known && usable)
+}
+/// Category and page of one Status-window list tab. The Skills and Weapons tabs
+/// each own one, so choosing a category in one never changes the other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Browse {
+    category: u8,
+    page: usize,
+}
+impl Browse {
+    fn choose(&mut self, category: u8) {
+        self.category = category;
+        self.page = 0;
+    }
+    /// Next/previous page of a list of `count` rows, six per page.
+    fn turn(&mut self, next: bool, count: usize) {
+        let pages = count.saturating_sub(1) / 6;
+        self.page = if next {
+            (self.page + 1).min(pages)
+        } else {
+            self.page.saturating_sub(1)
+        };
+    }
+}
+/// The Skills tab opens on the physical-skill category (2); only Taoists
+/// (professions 100..=145, as in `character.rs`) start on magic (0).
+fn default_skill_category(profession: Option<u8>) -> u8 {
+    if profession.is_some_and(|p| (100..=145).contains(&p)) {
+        0
+    } else {
+        2
+    }
+}
+/// Skill and weapon rows keep the normal cursor, like inventory items; other
+/// controls in those tabs (categories, page arrows) keep the hand.
+fn keeps_normal_cursor(action: Action) -> bool {
+    matches!(action, Action::SelectSkill(_) | Action::Proficiency(_))
+}
+/// Tooltip lines that actually carry text.
+fn visible_lines(
+    lines: Vec<crate::item_catalog::TooltipLine>,
+) -> Vec<crate::item_catalog::TooltipLine> {
+    lines
+        .into_iter()
+        .filter(|line| !line.text.trim().is_empty())
+        .collect()
 }
 fn quality_effect(kind: u32, slot: u8) -> Option<&'static str> {
     // Native equipment binding 0x43efc6; slots 7/9 bypass the family filter.
@@ -385,7 +464,10 @@ fn placed_rect(
     mut r: [f32; 4],
 ) -> [f32; 4] {
     let gutter = (width.saturating_sub(1024) / 2) as f32;
-    if matches!(action, Action::CloseBattlePower | Action::BattleHelp) {
+    if matches!(
+        action,
+        Action::CloseBattlePower | Action::BattleHelp | Action::StatusIcon(_)
+    ) {
         return r;
     }
     if matches!(action, Action::TraySkill(_) | Action::TrayPage(_)) {
@@ -413,6 +495,8 @@ fn placed_rect(
     };
     r
 }
+/// HUD pixels the status panel is raised above StatusTips.ini's `PannelOffsetY`.
+const STATUS_PANEL_LIFT: f32 = 50.0;
 pub fn viewport_rect(viewport: [f32; 2]) -> [f32; 4] {
     let r = reference_rect(viewport);
     [0.0, r[1], viewport[0], r[3]]
@@ -518,12 +602,40 @@ fn exposed_gauge_rim(atlas: &RgbaImage) -> RgbaImage {
     rim
 }
 impl View {
+    /// Makes a usable skill the active one (closing the tray), or casts a
+    /// self-target skill at once. Callers check `skill_enabled` first.
+    fn activate_skill(&mut self, id: u16) -> Option<Command> {
+        sandbox_net::trace::line(format_args!(
+            "skill activate id={id} xp_dismissed={} xp_ready={} open={}",
+            self.xp_dismissed,
+            self.status.as_ref().is_some_and(|s| s.xp_ready()),
+            self.skills_open
+        ));
+        self.skills_open = false;
+        let definition = self
+            .status
+            .as_ref()
+            .and_then(|s| s.skills.iter().find(|s| s.identity == id))
+            .and_then(|s| self.magic.records.get(&(u32::from(id), u32::from(s.level))));
+        // Choosing a regular skill leaves the XP row (and any active XP skill) alone;
+        // only picking an XP skill itself dismisses that row.
+        if definition.is_some_and(|d| d.category() == 1) {
+            self.xp_dismissed = true;
+        }
+        let immediate = definition.is_some_and(|d| d.category() == 1 && d.target_flags() & 2 != 0);
+        if immediate {
+            self.revision = self.revision.wrapping_add(1);
+            return Some(Command::CastSelf(id));
+        }
+        self.selected_skill = Some(id);
+        None
+    }
     fn proficiency_group(&self) -> Vec<&sandbox_net::combat::Proficiency> {
         self.status
             .as_ref()
             .into_iter()
             .flat_map(|s| s.proficiencies.iter())
-            .filter(|p| match self.skill_category {
+            .filter(|p| match self.weapons.category {
                 0 => p.identity / 100 == 4,
                 1 => p.identity / 100 == 5,
                 _ => ![4, 5].contains(&(p.identity / 100)),
@@ -535,7 +647,31 @@ impl View {
             .as_ref()
             .is_some_and(|status| self.skill_enabled_for(status, id))
     }
+    /// Usable now: selectable and the received MP/stamina cover the cost.
     pub fn skill_enabled_for(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
+        self.skill_selectable_for(status, id) && self.skill_affordable(status, id)
+    }
+    /// Native 0x4c4c9e only refuses MP/stamina shortfalls when the skill is used, so a
+    /// learned skill stays selectable (dark) while its resources are short.
+    fn skill_affordable(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
+        let Some(definition) = status
+            .skills
+            .iter()
+            .find(|s| s.identity == id)
+            .and_then(|s| self.magic.records.get(&(u32::from(id), u32::from(s.level))))
+        else {
+            return false;
+        };
+        status
+            .attributes
+            .get(&2)
+            .is_none_or(|mp| *mp >= u64::from(definition.number(44)))
+            && status
+                .attributes
+                .get(&9)
+                .is_none_or(|ep| *ep >= u64::from(definition.number(120)))
+    }
+    pub fn skill_selectable_for(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
         let Some(skill) = status.skills.iter().find(|s| s.identity == id) else {
             return false;
         };
@@ -559,14 +695,6 @@ impl View {
                 .unwrap_or(u64::from(status.character.health))
                 == 0
             || sandbox_net::combat::validate_equipment(id, &status.items).is_err()
-            || status
-                .attributes
-                .get(&2)
-                .is_some_and(|mp| *mp < u64::from(definition.number(44)))
-            || status
-                .attributes
-                .get(&9)
-                .is_some_and(|ep| *ep < u64::from(definition.number(120)))
             || definition.category() == 1 && !status.xp_ready()
         {
             return false;
@@ -609,7 +737,7 @@ impl View {
                 self.skills_open = true;
                 self.xp_dismissed = false;
                 let previous = self.selected_skill;
-                let enabled = matches!(action,Action::TraySkill(id) if self.skill_enabled(id));
+                let enabled = matches!(action, Action::TraySkill(id) if self.status.as_ref().is_some_and(|s| self.skill_selectable_for(s, id)));
                 let placed = placed_rect(self.panel, self.inventory, self.width, action, rect);
                 let p = [placed[0] + 25., placed[1] + 25.];
                 if !self.contains(p, [width as f32, 768.]) {
@@ -670,6 +798,30 @@ impl View {
                 }
                 image.save(directory.join(format!("synthetic-xp-countdown-{millis}.png")))?;
             }
+            // Explicit synthetic extra-time blocks (no packets): green/blue/red totals.
+            if let Some(frames) = self.art.get("XpBlock").cloned() {
+                let base = self.render(character).0.clone();
+                for (extra, seconds) in [(1_u32, 0_u64), (2, 0), (3, 0), (3, 1)] {
+                    let mut image = base.clone();
+                    if let Some((frame, positions)) = crate::xp_timer::blocks(
+                        extra,
+                        std::time::Duration::from_secs(seconds),
+                        [self.width, self.height],
+                    ) {
+                        for p in positions {
+                            image::imageops::overlay(
+                                &mut image,
+                                &frames[frame],
+                                p[0] as i64,
+                                p[1] as i64,
+                            );
+                        }
+                    }
+                    image.save(
+                        directory.join(format!("synthetic-xp-blocks-{extra}-{seconds}.png")),
+                    )?;
+                }
+            }
             if !self.skill_group(1).is_empty()
                 && !self
                     .tray_buttons()
@@ -716,9 +868,9 @@ impl View {
             .collect::<sandbox_net::Result<Vec<_>>>()?;
             self.update(fixture);
             self.panel = Some(Panel::Proficiencies);
-            self.skill_page = 0;
+            self.weapons.page = 0;
             for category in 0..3 {
-                self.skill_category = category;
+                self.weapons.category = category;
                 self.hover = None;
                 self.revision = self.revision.wrapping_add(1);
                 self.render(character)
@@ -741,7 +893,12 @@ impl View {
             .get(&key)
             .or_else(|| self.art.get("@skill/default"))
         {
-            let frame = usize::from(!self.skill_enabled(id));
+            // Short MP/stamina does not darken the icon; only real unavailability does.
+            let selectable = self
+                .status
+                .as_ref()
+                .is_some_and(|s| self.skill_selectable_for(s, id));
+            let frame = usize::from(!selectable);
             let Some(icon) = frames.get(frame).or_else(|| frames.first()) else {
                 return;
             };
@@ -896,6 +1053,12 @@ impl View {
         ))
     }
     pub fn load(assets: &mut Assets, prefs_path: PathBuf) -> Result<Self> {
+        let status_tips = Arc::new(
+            assets
+                .read("ini/StatusTips.ini")
+                .map(|bytes| sandbox_data::status_tips::StatusTips::parse(&bytes))
+                .unwrap_or_default(),
+        );
         let status_effects = Arc::new(sandbox_data::status_effect::Catalog::parse(
             &assets.read("ini/statuseffect.ini")?,
         )?);
@@ -1085,6 +1248,25 @@ impl View {
                     .collect::<Result<Vec<_>>>()?,
             );
         }
+        // Extra-time blocks of the active XP status (Common.Ani XpBlock: green, blue, red).
+        let common = SectionCatalog::parse(&assets.read("ani/Common.Ani")?);
+        if let Some(section) = common.section("XpBlock")
+            && section
+                .first("FrameAmount")
+                .and_then(|s| s.parse::<usize>().ok())
+                == Some(3)
+        {
+            let frames = (0..3)
+                .map(|i| {
+                    assets.image(
+                        section
+                            .first(&format!("Frame{i}"))
+                            .ok_or("Missing XP block frame")?,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            art.insert("XpBlock".into(), frames);
+        }
         let mut preferences = if prefs_path.exists() {
             if std::fs::metadata(&prefs_path)?.len() > 4096 {
                 return Err("Settings file exceeds limit".into());
@@ -1112,6 +1294,14 @@ impl View {
         let magic = Arc::new(sandbox_data::magic::Catalog::parse(
             &assets.read("ini/MagicType.dat")?,
         )?);
+        // A missing or damaged table only means every kill uses the native 200 ms fallback.
+        let action_delay = Arc::new(
+            assets
+                .read("ini/ActionDelay.ini")
+                .ok()
+                .and_then(|bytes| sandbox_data::action_delay::Table::parse(&bytes).ok())
+                .unwrap_or_default(),
+        );
         let icons = SectionCatalog::parse(&assets.read("ani/Magic.Ani")?);
         if let Some(path) = icons.section("Magic0").and_then(|s| s.first("Frame0")) {
             let image = assets.image(path)?;
@@ -1187,12 +1377,20 @@ impl View {
                 })
                 .collect(),
             xp_dismissed: false,
+            xp_row_logged: None,
             skills_open: false,
-            skill_category: 2,
+            skills: Browse {
+                category: 2,
+                page: 0,
+            },
+            skills_defaulted: false,
+            weapons: Browse::default(),
             tray_pages: [0; 3],
             selected_skill: None,
-            skill_page: 0,
+            selected_proficiency: None,
+            viewed_skill: None,
             magic,
+            action_delay,
             hotbar: crate::hotbar::Bar::default(),
             activation: None,
             actions_open: false,
@@ -1207,6 +1405,8 @@ impl View {
             slot_frames: Vec::new(),
             underlay: None,
             foreground: None,
+            gpu_pointer: false,
+            tooltip: None,
             battle_power: false,
             binding_edit: None,
             allocation: None,
@@ -1243,6 +1443,10 @@ impl View {
             preferences,
             prefs_path,
             status_effects,
+            status_tips,
+            status_tick: 0,
+            status_epoch: std::time::Instant::now(),
+            clock: Default::default(),
             status: None,
             pressed: None,
             hover: None,
@@ -1340,6 +1544,74 @@ impl View {
     }
     pub fn pointer_captured(&self) -> bool {
         self.pressed.is_some() || self.drag.is_some()
+    }
+    /// Server calendar for status expiry dates; never the host date.
+    pub fn set_clock(&mut self, clock: sandbox_net::telemetry::Snapshot) {
+        self.clock = clock;
+    }
+    /// Status icon slots from the server-fed attributes (native UserAttribMgr),
+    /// in HUD space at StatusTips.ini's panel offset.
+    fn status_cells(&self) -> Vec<crate::status_panel::Cell> {
+        let Some(status) = &self.status else {
+            return Vec::new();
+        };
+        if status.status_icons.is_empty() {
+            return Vec::new();
+        }
+        // Owner request (December 12): sit a little higher than the ini offset.
+        let mut origin = self.status_tips.place.offset.map(|v| v as f32);
+        origin[1] -= STATUS_PANEL_LIFT;
+        let mut cells = crate::status_panel::cells(
+            &self.status_tips,
+            &status.status_icons,
+            origin,
+            std::time::Instant::now(),
+        );
+        // Windows open at the left edge sit above the icons; a covered icon can
+        // be neither seen nor hovered.
+        if matches!(
+            self.panel,
+            Some(
+                Panel::Status
+                    | Panel::Equipment
+                    | Panel::Skills
+                    | Panel::Proficiencies
+                    | Panel::Shop(_)
+                    | Panel::Warehouse(_)
+            )
+        ) {
+            let window = [0.0, 65.0, self.left_panel_width() as f32, 438.0];
+            cells.retain(|c| {
+                c.rect[0] >= window[0] + window[2]
+                    || c.rect[1] >= window[1] + window[3]
+                    || c.rect[0] + c.rect[2] <= window[0]
+                    || c.rect[1] + c.rect[3] <= window[1]
+            });
+        }
+        cells
+    }
+    fn status_icon_lines(&self, id: u32) -> Vec<crate::item_catalog::TooltipLine> {
+        let now = std::time::Instant::now();
+        let Some((tip, icon)) = self.status_tips.tips.get(&id).zip(
+            self.status
+                .as_ref()
+                .and_then(|s| s.status_icons.iter().find(|i| i.id == id)),
+        ) else {
+            return Vec::new();
+        };
+        let expiry = self.clock.calendar_after(now, icon.remaining(now));
+        crate::status_panel::lines(tip, icon, now, expiry)
+            .into_iter()
+            .map(|(text, color)| crate::item_catalog::TooltipLine { text, color })
+            .collect()
+    }
+    /// 3D effects the status panel needs loaded (bounded by the panel size).
+    pub fn status_effect_names(&self) -> Vec<String> {
+        self.status_cells()
+            .into_iter()
+            .filter_map(|c| c.effect)
+            .take(25)
+            .collect()
     }
     pub fn set_viewport(&mut self, viewport: [f32; 2]) {
         let height = logical_height(viewport);
@@ -1478,6 +1750,9 @@ impl View {
     }
     fn content_buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
         let mut b = Vec::new();
+        for cell in self.status_cells() {
+            b.push((Action::StatusIcon(cell.id), cell.rect, ""));
+        }
         for entry in Entry::ALL {
             let mut rect = entry.bounds();
             rect[1] += (self.height - 768) as f32;
@@ -1580,7 +1855,7 @@ impl View {
                 for (i, p) in self
                     .proficiency_group()
                     .into_iter()
-                    .skip(self.skill_page * 6)
+                    .skip(self.weapons.page * 6)
                     .take(6)
                     .enumerate()
                 {
@@ -1613,9 +1888,9 @@ impl View {
                 ));
                 b.push((Action::SkillPage(true), [223., 384., 17., 17.], "Button204"));
                 for (i, skill) in self
-                    .skill_group(self.skill_category)
+                    .skill_group(self.skills.category)
                     .into_iter()
-                    .skip(self.skill_page * 6)
+                    .skip(self.skills.page * 6)
                     .take(6)
                     .enumerate()
                 {
@@ -1882,12 +2157,16 @@ impl View {
         p[0] += (logical_width(viewport).saturating_sub(1024)) as f32 * 0.5;
         if p != self.cursor {
             self.cursor = p;
+            // With GPU pointer layers the tooltip and carried icon move as
+            // quads, so only the drag-start transition needs a recompose
+            // (it suppresses the tooltip).
             if let Some(drag) = &mut self.drag {
+                let was_active = drag.active;
                 drag.active |= (p[0] - drag.origin[0]).hypot(p[1] - drag.origin[1]) >= 6.0;
-                if drag.active {
+                if drag.active && (!self.gpu_pointer || !was_active) {
                     self.revision = self.revision.wrapping_add(1);
                 }
-            } else if matches!(self.hover, Some(Action::Item(_))) {
+            } else if !self.gpu_pointer && matches!(self.hover, Some(Action::Item(_))) {
                 self.revision = self.revision.wrapping_add(1);
             }
         }
@@ -2028,6 +2307,11 @@ impl View {
             )
         })
     }
+    /// Whether the pointer cursor should become the hand. `hovered` keeps its
+    /// meaning as an input gate; this only decides the cursor shape.
+    pub fn hand_cursor(&self) -> bool {
+        self.hovered() && !self.hover.is_some_and(keeps_normal_cursor)
+    }
     pub fn carrying(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.latched)
     }
@@ -2039,6 +2323,9 @@ impl View {
     }
     fn tooltip_allowed(&self, action: Action) -> bool {
         if matches!(action, Action::TraySkill(_) | Action::SelectSkill(_)) {
+            return true;
+        }
+        if matches!(action, Action::StatusIcon(_)) {
             return true;
         }
         if matches!(action, Action::Entry(_)) {
@@ -2451,21 +2738,42 @@ impl View {
             Some(Action::CloseActions)=>self.actions_open=false,
             Some(Action::Social(action))=>return Command::Social(action),
             Some(Action::Hotbar(_))=>{},
-            Some(Action::Skills)=>self.panel=if self.panel==Some(Panel::Skills){None}else{Some(Panel::Skills)},
-            Some(Action::Proficiencies)=>{self.panel=Some(Panel::Proficiencies);self.skill_category=0;self.skill_page=0;},
-            Some(Action::Proficiency(_))=>{},
-            Some(Action::SkillTray)=>{self.skills_open = !self.skills_open;if self.skills_open {self.xp_dismissed=false;}},
-            Some(Action::SkillCategory(category))=>{self.skill_category=category;self.skill_page=0;},
-            Some(Action::TrayPage(category))=>self.tray_pages[usize::from(category)]=self.tray_pages[usize::from(category)].wrapping_add(1),
-            Some(Action::SelectSkill(id)|Action::TraySkill(id)) if self.skill_enabled(id)=>{
-                self.skills_open=false;
-                self.xp_dismissed=true;
-                let immediate=self.status.as_ref().and_then(|s|s.skills.iter().find(|s|s.identity==id)).and_then(|s|self.magic.records.get(&(u32::from(id),u32::from(s.level)))).is_some_and(|d|d.category()==1 && d.target_flags()&2!=0);
-                if immediate { self.revision=self.revision.wrapping_add(1);return Command::CastSelf(id); }
-                self.selected_skill=Some(id);
+            Some(Action::Skills)=>{
+                if self.panel==Some(Panel::Skills) {
+                    self.panel=None;
+                } else {
+                    self.panel=Some(Panel::Skills);
+                    // Class default the first time; afterwards the tab keeps its own choice.
+                    if !self.skills_defaulted && let Some(s)=&self.status {
+                        let category=default_skill_category(Some(s.character.profession));
+                        self.skills.choose(category);
+                        self.skills_defaulted=true;
+                    }
+                }
             },
-            Some(Action::SelectSkill(_)|Action::TraySkill(_))=>{},
-            Some(Action::SkillPage(next))=>{let count=if self.panel==Some(Panel::Proficiencies){self.proficiency_group().len()}else{self.skill_group(self.skill_category).len()};let pages=count.saturating_sub(1)/6;self.skill_page=if next{(self.skill_page+1).min(pages)}else{self.skill_page.saturating_sub(1)};},
+            Some(Action::Proficiencies)=>self.panel=Some(Panel::Proficiencies),
+            Some(Action::Proficiency(id))=>self.selected_proficiency=Some(id),
+            // The footer slot only toggles the physical/magic trays; the XP row keeps its own state.
+            Some(Action::SkillTray) => self.skills_open = !self.skills_open,
+            Some(Action::SkillCategory(category))=>{if self.panel==Some(Panel::Proficiencies){self.weapons.choose(category)}else{self.skills.choose(category)}},
+            Some(Action::TrayPage(category))=>self.tray_pages[usize::from(category)]=self.tray_pages[usize::from(category)].wrapping_add(1),
+            Some(Action::SelectSkill(id))=>{
+                // Every known skill can be inspected; only a usable one is also activated.
+                let known=self.status.as_ref().is_some_and(|s|s.skills.iter().any(|s|s.identity==id));
+                let selectable=self.status.as_ref().is_some_and(|s|self.skill_selectable_for(s,id));
+                let (view,activate)=skill_click(known,selectable);
+                if view { self.viewed_skill=Some(id); }
+                if activate && let Some(command)=self.activate_skill(id) { return command; }
+            },
+            Some(Action::TraySkill(id)) if self.status.as_ref().is_some_and(|s|self.skill_selectable_for(s,id))=>{
+                if let Some(command)=self.activate_skill(id) { return command; }
+            },
+            Some(Action::TraySkill(id)) => sandbox_net::trace::line(format_args!(
+                "skill tray click ignored id={id} selectable={} enabled={}",
+                self.status.as_ref().is_some_and(|s| self.skill_selectable_for(s, id)),
+                self.skill_enabled(id)
+            )),
+            Some(Action::SkillPage(next))=>{if self.panel==Some(Panel::Proficiencies){let count=self.proficiency_group().len();self.weapons.turn(next,count)}else{let count=self.skill_group(self.skills.category).len();self.skills.turn(next,count)}},
             Some(Action::Shortcuts)=>self.panel=Some(Panel::Shortcuts),
             Some(Action::Binding(index))=>self.binding_edit=Some(usize::from(index)),
             Some(Action::ResetBindings)=>{self.preferences.bindings = *b"ICEOR";self.binding_edit=None;},
@@ -2708,9 +3016,23 @@ impl View {
     pub fn update(&mut self, status: sandbox_net::state::Snapshot) {
         if self
             .selected_skill
-            .is_some_and(|id| !self.skill_enabled_for(&status, id))
+            .is_some_and(|id| !self.skill_selectable_for(&status, id))
         {
             self.selected_skill = None;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        if self
+            .selected_proficiency
+            .is_some_and(|id| !status.proficiencies.iter().any(|p| p.identity == id))
+        {
+            self.selected_proficiency = None;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        if self
+            .viewed_skill
+            .is_some_and(|id| !status.skills.iter().any(|s| s.identity == id))
+        {
+            self.viewed_skill = None;
             self.revision = self.revision.wrapping_add(1);
         }
         let xp = |s: &sandbox_net::state::Snapshot| {
@@ -2842,7 +3164,14 @@ impl View {
         self.skills_open = false;
         self.tray_pages = [0; 3];
         self.selected_skill = None;
-        self.skill_page = 0;
+        self.selected_proficiency = None;
+        self.viewed_skill = None;
+        self.skills = Browse {
+            category: 2,
+            page: 0,
+        };
+        self.skills_defaulted = false;
+        self.weapons = Browse::default();
         self.hotbar = crate::hotbar::Bar::default();
         self.actions_open = false;
         self.bag = crate::inventory_slots::Slots::default();
@@ -4061,19 +4390,122 @@ impl View {
             crate::paperdoll::SIZE[1] as f32 * sy,
         ])
     }
+    /// HUD-space origin of a tooltip of `size` for the hovered control `rect`.
+    /// It follows the cursor, or hangs from the control when there is none.
+    fn tooltip_origin(&self, size: [u32; 2], rect: [f32; 4]) -> [u32; 2] {
+        let [width, height] = size;
+        let cursor = if self.cursor[0] >= 0.0 {
+            self.cursor
+        } else {
+            [rect[0] + 56.0, rect[1] + rect[3]]
+        };
+        let x = (cursor[0] - 56.0)
+            .max(0.0)
+            .min(self.width.saturating_sub(width) as f32) as u32;
+        let above_footer = rect[1] >= 697.0 + (self.height - 768) as f32;
+        let y = (if above_footer {
+            rect[1] - height as f32 - 6.0
+        } else {
+            cursor[1] + 18.0
+        })
+        .max(0.0)
+        .min(self.height.saturating_sub(height) as f32) as u32;
+        [x, y]
+    }
+    /// The carried icon, if a drag is active: texture key, art, HUD origin.
+    fn drag_layer(&self) -> Option<(String, &RgbaImage, [f32; 2])> {
+        let drag = self.drag.as_ref().filter(|d| d.active)?;
+        if let DragSource::Shortcut {
+            binding: crate::hotbar::Binding::Social(social),
+            ..
+        } = &drag.source
+        {
+            let name = format!("ButtonA{}", social.id());
+            let art = &self.art.get(&name)?[0];
+            return Some((
+                format!("@hud-drag/{name}"),
+                art,
+                [self.cursor[0] - 17.0, self.cursor[1] - 17.0],
+            ));
+        }
+        let key = self
+            .catalog
+            .icon_key(drag.source.icon().0, drag.source.icon().1);
+        let icon = self.catalog.icons.get(&key)?;
+        Some((
+            format!("@hud-drag/{key}"),
+            icon,
+            [self.cursor[0] - 20.0, self.cursor[1] - 20.0],
+        ))
+    }
     pub fn gpu_layers(&mut self, character: &Character) -> GpuLayers<'_> {
+        let xp_row = self
+            .tray_buttons()
+            .iter()
+            .any(|(_, r, _)| r[1] == 545.0 + 50.0 + (self.height - 768) as f32);
+        if self.xp_row_logged != Some(xp_row) {
+            self.xp_row_logged = Some(xp_row);
+            sandbox_net::trace::line(format_args!(
+                "xp row visible={xp_row} dismissed={} ready={} group={} open={}",
+                self.xp_dismissed,
+                self.status.as_ref().is_some_and(|s| s.xp_ready()),
+                self.skill_group(1).len(),
+                self.skills_open
+            ));
+        }
+        if !self.gpu_pointer {
+            // Drop any baked tooltip/drag from the cache composed so far.
+            self.gpu_pointer = true;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        // A hovered status tooltip shows a live countdown: recompose once a second.
+        if matches!(self.hover, Some(Action::StatusIcon(_))) {
+            let second = self.status_epoch.elapsed().as_secs();
+            if second != self.status_tick {
+                self.status_tick = second;
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
+        let status_effects = self
+            .status_cells()
+            .into_iter()
+            .filter_map(|c| Some((c.effect?, c.rect)))
+            .collect();
         self.render(character);
+        let tooltip = self.tooltip.as_ref().map(|(image, rect)| {
+            let [x, y] = self.tooltip_origin([image.width(), image.height()], *rect);
+            (image, [x as f32, y as f32])
+        });
         GpuLayers {
+            tooltip,
+            drag: self.drag_layer(),
             xp_bar: self
                 .status
                 .as_ref()
-                .and_then(|s| s.xp_active_started.or(s.xp_started))
+                .and_then(|s| s.xp_started)
                 .and_then(|start| crate::xp_timer::bar(start.elapsed(), [self.width, self.height])),
+            xp_blocks: (
+                self.art.get("XpBlock").map_or(&[], Vec::as_slice),
+                self.status.as_ref().and_then(|s| {
+                    let flags = s.attributes.get(&26).copied().unwrap_or(0);
+                    if flags & 0x10 != 0 || flags & 0x84_0000 == 0 {
+                        return None;
+                    }
+                    let extra = u32::try_from(*s.attributes.get(&22)?).ok()?;
+                    crate::xp_timer::blocks(
+                        extra,
+                        s.xp_active_since?.elapsed(),
+                        [self.width, self.height],
+                    )
+                }),
+            ),
+
             image: self.underlay.as_ref().expect("HUD underlay composed"),
             foreground: self.foreground.as_ref(),
             revision: self.revision,
             equipment: self.equipment_frames(),
             item_use: (&self.art["ItemUse"], self.activation_frame()),
+            status_effects,
         }
     }
     pub fn equipment_frames(&self) -> Option<(&[SlotFrames], u64)> {
@@ -4423,6 +4855,7 @@ impl View {
             let shift = i64::from(self.height - 768);
             let mut image = RgbaImage::new(1024, self.height);
             let mut pending_tooltip = None;
+            let mut gpu_tooltip = None;
             let mut equipment_background = None;
             // Native 0x436338: orb backing, colored gauges, then the four
             // authored frame rectangles. Their alpha supplies the glass sheen.
@@ -4659,7 +5092,7 @@ impl View {
                 for (i, p) in self
                     .proficiency_group()
                     .into_iter()
-                    .skip(self.skill_page * 6)
+                    .skip(self.weapons.page * 6)
                     .take(6)
                     .enumerate()
                 {
@@ -4688,13 +5121,15 @@ impl View {
                         );
                     }
                 }
-                let chosen = if let Some(Action::Proficiency(id)) = self.hover {
-                    self.status
-                        .as_ref()
-                        .and_then(|s| s.proficiencies.iter().find(|p| p.identity == id))
-                } else {
-                    self.proficiency_group().first().copied()
-                };
+                // Only a click changes the shown weapon; the first one is the default.
+                let chosen = self
+                    .selected_proficiency
+                    .and_then(|id| {
+                        self.status
+                            .as_ref()
+                            .and_then(|s| s.proficiencies.iter().find(|p| p.identity == id))
+                    })
+                    .or_else(|| self.proficiency_group().first().copied());
                 if let Some(p) = chosen {
                     let name = self
                         .proficiency_names
@@ -4736,9 +5171,9 @@ impl View {
                 self.art(&mut image, "Dialog9", 0, 40, 120);
                 self.draw_badge(&mut image);
                 for (i, skill) in self
-                    .skill_group(self.skill_category)
+                    .skill_group(self.skills.category)
                     .into_iter()
-                    .skip(self.skill_page * 6)
+                    .skip(self.skills.page * 6)
                     .take(6)
                     .enumerate()
                 {
@@ -4748,11 +5183,8 @@ impl View {
                         [57., 187. + i as f32 * 38., 37., 37.],
                     );
                 }
-                let description = match self.hover {
-                    Some(Action::SelectSkill(id)) => Some(id),
-                    _ => self.selected_skill,
-                };
-                if let Some(id) = description {
+                // Only a click selects a skill; hovering shows its tooltip, not this box.
+                if let Some(id) = self.viewed_skill.or(self.selected_skill) {
                     for (i, text) in self.skill_text(id).iter().enumerate() {
                         // Native description stays in the panel's upper box.
                         let mut line = RgbaImage::new(174, 18);
@@ -4982,7 +5414,14 @@ impl View {
                     Action::Equipment => self.panel == Some(Panel::Equipment),
                     Action::Proficiencies => self.panel == Some(Panel::Proficiencies),
                     Action::Skills => self.panel == Some(Panel::Skills),
-                    Action::SkillCategory(category) => self.skill_category == category,
+                    Action::SkillCategory(category) => {
+                        let tab = if self.panel == Some(Panel::Proficiencies) {
+                            self.weapons
+                        } else {
+                            self.skills
+                        };
+                        tab.category == category
+                    }
                     Action::Name => self.preferences.show_names,
                     Action::Counter => self.preferences.counter,
                     _ => self.pressed == Some(action),
@@ -5113,9 +5552,10 @@ impl View {
                     _ => None,
                 };
                 let text = match action {
-                    Action::Skills
-                    | Action::Proficiencies
-                    | Action::Proficiency(_)
+                    // Original English string table (StrRes.ini): 10318 and 10324.
+                    Action::Proficiencies => "Proficiency",
+                    Action::Skills => "Skills",
+                    Action::Proficiency(_)
                     | Action::SelectSkill(_)
                     | Action::SkillPage(_)
                     | Action::SkillTray
@@ -5175,16 +5615,23 @@ impl View {
                     Action::FullShadow => "Full shadows",
                     Action::SimpleShadow => "Simple shadows",
                     Action::Help => "Help",
+                    Action::StatusIcon(_) => "",
                     Action::Unavailable(name) => name,
                 };
-                if let Some((_, rect, _)) = self
-                    .buttons()
-                    .into_iter()
-                    .rev()
-                    .find(|(a, _, _)| *a == action)
-                {
+                'tooltip: {
+                    let Some((_, rect, _)) = self
+                        .buttons()
+                        .into_iter()
+                        .rev()
+                        .find(|(a, _, _)| *a == action)
+                    else {
+                        break 'tooltip;
+                    };
                     let item_tip = item_lines.is_some();
                     let lines = item_lines.unwrap_or_else(|| {
+                        if let Action::StatusIcon(id) = action {
+                            return self.status_icon_lines(id);
+                        }
                         if let Action::TraySkill(id) | Action::SelectSkill(id) = action {
                             return self
                                 .skill_text(id)
@@ -5200,6 +5647,11 @@ impl View {
                             color: [255, 255, 220],
                         }]
                     });
+                    // A control without text has no tooltip, not an empty box.
+                    let lines = visible_lines(lines);
+                    if lines.is_empty() {
+                        break 'tooltip;
+                    }
                     let font = if item_tip
                         || matches!(action, Action::TraySkill(_) | Action::SelectSkill(_))
                     {
@@ -5207,11 +5659,22 @@ impl View {
                     } else {
                         &self.font
                     };
+                    // Status notes are long paragraphs; give them a wider box.
+                    let wrap_width = if matches!(action, Action::StatusIcon(_)) {
+                        300.0
+                    } else {
+                        240.0
+                    };
+                    let row_height = if matches!(action, Action::StatusIcon(_)) {
+                        15u32
+                    } else {
+                        18
+                    };
                     let mut wrapped = Vec::new();
                     for line in lines {
                         if let Some(rows) = crate::unicode_text::wrap(
                             &line.text,
-                            240.,
+                            wrap_width,
                             12.,
                             crate::unicode_text::Style::Sans,
                         ) {
@@ -5229,7 +5692,7 @@ impl View {
                                 .chars()
                                 .map(|c| font.metrics(c, 12.0).advance_width)
                                 .sum::<f32>();
-                            if width > 240.0 && !row.is_empty() {
+                            if width > wrap_width && !row.is_empty() {
                                 wrapped.push((std::mem::take(&mut row), line.color));
                             }
                             if !row.is_empty() {
@@ -5257,28 +5720,11 @@ impl View {
                         + 6.0)
                         .ceil() as u32;
                     let width = width.min(self.width).max(if item_tip { 160 } else { 1 });
-                    let height = (wrapped.len() as u32 * 18 + 8)
+                    let height = (wrapped.len() as u32 * row_height + 8)
                         .max(if item_tip { 72 } else { 1 })
                         .min(self.height - 8);
                     let rect = placed_rect(self.panel, self.inventory, self.width, action, rect);
-                    let cursor = if self.cursor[0] >= 0.0 {
-                        self.cursor
-                    } else {
-                        [rect[0] + 56.0, rect[1] + rect[3]]
-                    };
-                    let x = (cursor[0] - 56.0)
-                        .max(0.0)
-                        .min(self.width.saturating_sub(width) as f32)
-                        as u32;
-                    let above_footer = rect[1] >= 697.0 + (self.height - 768) as f32;
-                    let y = (if above_footer {
-                        rect[1] - height as f32 - 6.0
-                    } else {
-                        cursor[1] + 18.0
-                    })
-                    .max(0.0)
-                    .min(self.height.saturating_sub(height) as f32)
-                        as u32;
+                    let [x, y] = self.tooltip_origin([width, height], rect);
                     let mut tip =
                         RgbaImage::from_pixel(width, height, image::Rgba([28, 28, 28, 176]));
                     if item_tip {
@@ -5298,7 +5744,7 @@ impl View {
                         self.item_icon(&mut tip, kind, 3, [4., 5., 64., 64.]);
                     }
                     for (i, (line, color)) in wrapped.iter().enumerate() {
-                        if 4 + i as u32 * 18 + 14 > height {
+                        if 4 + i as u32 * row_height + 14 > height {
                             break;
                         }
                         crate::labels::write_sized(
@@ -5313,13 +5759,17 @@ impl View {
                                     text_x,
                                     width as f32 - text_x - 6.,
                                 ),
-                                4.0 + i as f32 * 18.0,
+                                4.0 + (i as u32 * row_height) as f32,
                             ],
                             12.0,
                             *color,
                         );
                     }
-                    pending_tooltip = Some((tip, x, y));
+                    if self.gpu_pointer {
+                        gpu_tooltip = Some((tip, rect));
+                    } else {
+                        pending_tooltip = Some((tip, x, y));
+                    }
                 }
             }
             let mut image = if self.width > 1024 {
@@ -5421,8 +5871,14 @@ impl View {
                 has_foreground = true;
             }
             self.foreground = has_foreground.then_some(foreground);
+            // A modal confirmation replaces the tooltip, as in the baked chain.
+            self.tooltip = if self.purchase.is_some() || self.drop_confirmation.is_some() {
+                None
+            } else {
+                gpu_tooltip
+            };
 
-            if let Some(drag) = self.drag.as_ref().filter(|d| d.active) {
+            if let Some(drag) = self.drag.as_ref().filter(|d| d.active && !self.gpu_pointer) {
                 let image = self
                     .foreground
                     .get_or_insert_with(|| RgbaImage::new(self.width, self.height));
@@ -5486,6 +5942,92 @@ mod tests {
         assert!(super::proficiency_marks(u16::MAX).is_empty());
     }
     use super::*;
+    #[test]
+    fn every_known_skill_can_be_inspected_but_only_usable_ones_activate() {
+        assert_eq!(skill_click(true, true), (true, true));
+        // An unusable skill shows its info and changes nothing else.
+        assert_eq!(skill_click(true, false), (true, false));
+        // A skill the character does not have cannot be inspected or activated.
+        assert_eq!(skill_click(false, false), (false, false));
+        assert_eq!(skill_click(false, true), (false, false));
+    }
+    #[test]
+    fn each_tab_owns_its_category_and_page() {
+        let mut skills = Browse {
+            category: 2,
+            page: 0,
+        };
+        let mut weapons = Browse::default();
+        assert_eq!((weapons.category, weapons.page), (0, 0));
+        weapons.choose(1);
+        weapons.turn(true, 20);
+        assert_eq!((weapons.category, weapons.page), (1, 1));
+        // The skills tab is unaffected by anything done on the weapons tab.
+        assert_eq!(
+            skills,
+            Browse {
+                category: 2,
+                page: 0
+            }
+        );
+        skills.choose(0);
+        assert_eq!((skills.category, skills.page), (0, 0));
+        assert_eq!((weapons.category, weapons.page), (1, 1));
+    }
+    #[test]
+    fn paging_is_clamped_to_the_list_and_choosing_resets_it() {
+        let mut tab = Browse::default();
+        tab.turn(false, 30);
+        assert_eq!(tab.page, 0);
+        for _ in 0..10 {
+            tab.turn(true, 13);
+        }
+        assert_eq!(tab.page, 2); // 13 rows -> pages 0..=2
+        tab.turn(true, 0);
+        assert_eq!(tab.page, 0);
+        tab.turn(true, 13);
+        tab.choose(1);
+        assert_eq!((tab.category, tab.page), (1, 0));
+    }
+    #[test]
+    fn only_taoists_open_the_skills_tab_on_magic() {
+        for taoist in [100, 101, 112, 122, 132, 135, 142, 145] {
+            assert_eq!(default_skill_category(Some(taoist)), 0, "{taoist}");
+        }
+        // Trojan, Warrior and Archer families, and an unknown profession.
+        for other in [10, 11, 15, 20, 25, 40, 45, 99, 146, 190] {
+            assert_eq!(default_skill_category(Some(other)), 2, "{other}");
+        }
+        assert_eq!(default_skill_category(None), 2);
+    }
+    #[test]
+    fn skill_and_weapon_rows_keep_the_normal_cursor() {
+        assert!(keeps_normal_cursor(Action::SelectSkill(1045)));
+        assert!(keeps_normal_cursor(Action::Proficiency(410)));
+        for other in [
+            Action::SkillCategory(0),
+            Action::SkillPage(true),
+            Action::Skills,
+            Action::Proficiencies,
+            Action::Status,
+            Action::Close,
+        ] {
+            assert!(!keeps_normal_cursor(other), "{other:?}");
+        }
+    }
+    #[test]
+    fn tooltips_without_text_are_not_drawn() {
+        let line = |text: &str| crate::item_catalog::TooltipLine {
+            text: text.to_owned(),
+            color: [255, 255, 255],
+        };
+        assert!(visible_lines(vec![line("")]).is_empty());
+        assert!(visible_lines(vec![line("  \t"), line("")]).is_empty());
+        assert!(visible_lines(Vec::new()).is_empty());
+        let kept = visible_lines(vec![line(""), line("Skills"), line(" ")]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "Skills");
+    }
     #[test]
     fn currency_labels_keep_native_grouping_and_unknown_values() {
         assert_eq!(balance_text("4994918".into()), "4,994,918");

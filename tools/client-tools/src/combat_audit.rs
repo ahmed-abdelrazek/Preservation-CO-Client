@@ -127,7 +127,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         } else {
             None
         };
-        presentation.push(serde_json::json!({"id":d.identity,"level":d.level,"name":d.name,"sort":d.sort(),"playback":d.playback(),"castAction":d.number(144),"dependencies":dependencies,"terrain":terrain,"projectile":(d.playback()==2).then(||d.asset(1444)),"rendererCoverage":match d.playback(){1=>"role",3=>"terrain",2=>"projectile pending",98|99=>"special handler pending",_=>"unclassified"},"intonePresentationVerified":false,"onlineVisualParityVerified":false}));
+        presentation.push(serde_json::json!({"id":d.identity,"level":d.level,"name":d.name,"sort":d.sort(),"playback":d.playback(),"castAction":d.number(144),"dependencies":dependencies,"terrain":terrain,"projectile":d.projectile().map(|name|serde_json::json!({"name":name,"mapped":effect_catalog.section(&name).is_some()})),"rendererCoverage":match d.playback(){1=>"role",3=>"terrain",2=>"projectile",0=>"none (native: playback 0 ends at once)",98|99=>"unreachable (no record uses it)",_=>"unclassified"},"intonePresentationVerified":false,"onlineVisualParityVerified":false}));
     }
     let mut effects = Vec::new();
     let mut proficiency_icons = Vec::new();
@@ -201,9 +201,18 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         .create_new(true)
         .open(&args[1])?;
     let mut writer = std::io::BufWriter::new(file);
+    // Native attacker reaction delays: the table must parse and its values are summarised.
+    let action_delay = match assets
+        .read("ini/ActionDelay.ini")
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| sandbox_data::action_delay::Table::parse(&bytes))
+    {
+        Ok(table) => serde_json::json!({"records":table.len(),"parsed":true}),
+        Err(error) => serde_json::json!({"parsed":false,"error":error}),
+    };
     serde_json::to_writer_pretty(
         &mut writer,
-        &serde_json::json!({"items":items,"paths":paths,"skills":skills,"skillPresentation":presentation,"effects":effects,"shapeEffects":shape_effects,"effectFilesChecked":checked.len(),"attacks":attacks,"proficiencyIcons":proficiency_icons,"socketsOpened":false}),
+        &serde_json::json!({"items":items,"paths":paths,"skills":skills,"skillPresentation":presentation,"effects":effects,"shapeEffects":shape_effects,"effectFilesChecked":checked.len(),"attacks":attacks,"proficiencyIcons":proficiency_icons,"actionDelay":action_delay,"socketsOpened":false}),
     )?;
     std::io::Write::flush(&mut writer)?;
     Ok(())

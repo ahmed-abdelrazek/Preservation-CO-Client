@@ -137,7 +137,7 @@ impl Plan {
         }
     }
 }
-fn valid_duration(duration: Duration) -> bool {
+pub(crate) fn valid_duration(duration: Duration) -> bool {
     (Duration::from_millis(5)..=Duration::from_secs(10)).contains(&duration)
 }
 pub const DIRECTIONS: [[i32; 2]; 8] = [

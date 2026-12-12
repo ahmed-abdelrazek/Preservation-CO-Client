@@ -89,6 +89,8 @@ pub enum Motion {
     Social(u32),
     Attack(u16),
     Dead,
+    /// Native 0x4b7305: removing status 0x20 posts action 180 once, then standby.
+    Revive,
     Pickup,
 }
 #[derive(Clone, Debug)]
@@ -133,7 +135,13 @@ impl Actor {
         })
     }
     pub fn status_flags(&mut self, flags: u64, now: Instant) {
+        let was_dead = self.spawn.flags & 0x20 != 0;
         self.spawn.flags = flags;
+        if was_dead && flags & 0x20 == 0 && self.motion == Motion::Dead {
+            self.motion = Motion::Revive;
+            self.changed = now;
+            self.sequence = self.sequence.wrapping_add(1);
+        }
         if flags & 0x800 != 0 {
             self.fade_started = Some(now);
         }
@@ -157,7 +165,13 @@ impl Actor {
             i32::from(self.position[0]) + delta[0],
             i32::from(self.position[1]) + delta[1],
         ];
-        let position = [u16::try_from(next[0])?, u16::try_from(next[1])?];
+        // A step off the coordinate grid means our tracked position drifted;
+        // ignore it and wait for the next spawn/jump instead of ending the
+        // whole session over a cosmetic movement packet.
+        let (Ok(x), Ok(y)) = (u16::try_from(next[0]), u16::try_from(next[1])) else {
+            return Ok(());
+        };
+        let position = [x, y];
         self.from = self.position;
         self.position = position;
         self.facing = u16::from(facing);
@@ -194,6 +208,26 @@ impl Actor {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[test]
+    fn removing_the_dead_status_revives_once_and_only_from_a_status_death() {
+        let now = Instant::now();
+        let mut a = Actor::new(Spawn::decode(&spawn_packet(1_000_050)).unwrap(), now);
+        a.status_flags(0x20, now);
+        assert_eq!(a.motion, Motion::Dead);
+        a.status_flags(0x20 | 0x2, now);
+        assert_eq!(a.motion, Motion::Dead);
+        let later = now + std::time::Duration::from_secs(5);
+        a.status_flags(0x2, later);
+        assert_eq!((a.motion, a.changed), (Motion::Revive, later));
+        // A second update without the bit changes nothing.
+        a.status_flags(0, later + std::time::Duration::from_secs(1));
+        assert_eq!((a.motion, a.changed), (Motion::Revive, later));
+        // Killed by a 1022 kind-14 (no status bit ever received): clearing flags is no revive.
+        let mut b = Actor::new(Spawn::decode(&spawn_packet(400002)).unwrap(), now);
+        b.motion = Motion::Dead;
+        b.status_flags(0, later);
+        assert_eq!(b.motion, Motion::Dead);
+    }
     #[test]
     fn fade_requires_native_status_and_uses_monotonic_time() {
         let now = Instant::now();
@@ -258,6 +292,19 @@ pub(crate) mod tests {
         assert_eq!(a.position, [201, 199]);
         assert_eq!(a.from, [200, 200]);
         assert_eq!(a.facing, 5);
+    }
+    #[test]
+    fn walk_off_the_coordinate_grid_is_ignored_instead_of_failing_the_session() {
+        let now = Instant::now();
+        let mut a = Actor::new(Spawn::decode(&spawn_packet(100)).unwrap(), now);
+        a.position = [0, 0];
+        let mut b = vec![0; 12];
+        b[..2].copy_from_slice(&12_u16.to_le_bytes());
+        b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
+        b[8] = 245; // facing 5 steps to y - 1
+        b[9] = 1;
+        assert!(a.walk(&b, now).is_ok());
+        assert_eq!(a.position, [0, 0]);
     }
     #[test]
     fn late_walk_cannot_restart_a_killed_creature() {

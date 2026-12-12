@@ -118,7 +118,9 @@ mod tests {
     fn fixture() -> Snapshot {
         Snapshot {
             xp_started: None,
+            status_icons: Vec::new(),
             xp_active_started: None,
+            xp_active_since: None,
             proficiencies: Vec::new(),
             skills: Vec::new(),
             guild: None,

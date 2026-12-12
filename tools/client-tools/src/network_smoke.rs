@@ -1579,6 +1579,7 @@ pub fn combat_probe(args: &[OsString]) -> Result<()> {
         sandbox_net::combat::Event::Pickup{actor,position}=>json!({"type":1101,"action":3,"actor":actor,"position":position}),
         sandbox_net::combat::Event::PickupStarted{actor,position}=>json!({"type":"localPickupPresentation","actor":actor,"position":position}),
         sandbox_net::combat::Event::AttackStarted(p)=>json!({"presentationOnly":true,"actor":p.actor,"target":p.target}),
+        sandbox_net::combat::Event::CastStarted{actor,skill,level}=>json!({"presentationOnly":true,"castStarted":true,"actor":actor,"skill":skill,"level":level}),
         sandbox_net::combat::Event::Interaction(p)=>json!({"type":1022,"actor":p.actor,"target":p.target,"kind":p.kind,"value":p.value,"extra":p.extra}),
         sandbox_net::combat::Event::Spell(p)=>json!({"type":1105,"actor":p.actor,"skill":p.skill,"level":p.level,"targets":p.targets,"sourcePosition":p.source_position}),
         sandbox_net::combat::Event::RoleEffect(p)=>json!({"type":1015,"actor":p.actor,"names":p.names}),
@@ -1738,6 +1739,17 @@ fn enter_world(
     }
     Err("Native movement probe could not enter the world".into())
 }
+/// The movement and dialog probes act on the admin lab fixture only; refuse
+/// any other character before they send a single gameplay packet.
+fn require_lab_fixture(world: &packet::World, probe: &str) -> Result<()> {
+    if world.character.identity != 4983955 || world.character.name != "Test[PM]" {
+        return Err(format!(
+            "{probe} only runs against the Test[PM] lab fixture; nothing was sent"
+        )
+        .into());
+    }
+    Ok(())
+}
 /// Explicit, loopback-only fixture maintenance: two one-cell steps and two
 /// jumps, checked by fresh admission after each, ending at the original tile.
 pub fn movement_probe(args: &[OsString]) -> Result<()> {
@@ -1755,6 +1767,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
         args[5].to_str().ok_or("Invalid y")?.parse::<u16>()?,
     ];
     let (mut session, mut world) = enter_world(&root, account, game)?;
+    require_lab_fixture(&world, "Movement probe")?;
     let start = [world.location.x, world.location.y];
     let map = world.location.map;
     let identity = world.character.identity;
@@ -1884,6 +1897,7 @@ pub fn dialog_probe(args: &[OsString]) -> Result<()> {
     }
     let id: u32 = args[4].to_str().ok_or("Invalid NPC ID")?.parse()?;
     let (session, world) = enter_world(&root, account, game)?;
+    require_lab_fixture(&world, "Dialog probe")?;
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until
         && !session

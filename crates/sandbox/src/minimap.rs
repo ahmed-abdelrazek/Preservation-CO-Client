@@ -79,14 +79,20 @@ impl Minimap {
                 ));
             }
         }
-        Ok(Some(Self {
+        Ok(Some(Self::new(images, size, count == 1)))
+    }
+
+    /// A minimap starts showing the whole map in the small box; the plus button
+    /// zooms in on the player and the expand button enlarges it.
+    fn new(images: Vec<(&'static str, image::RgbaImage)>, size: [f32; 2], single: bool) -> Self {
+        Self {
             images,
             size,
-            single: count == 1,
-            fitted: false,
+            single,
+            fitted: true,
             expanded: false,
             pressed: None,
-        }))
+        }
     }
 
     pub fn contains(&self, position: [f32; 2], viewport: [f32; 2]) -> bool {
@@ -271,6 +277,12 @@ fn clipped(texture: &'static str, rect: [f32; 4], bounds: [f32; 4]) -> Option<Qu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn minimap_starts_on_the_whole_map_not_the_zoomed_crop() {
+        let minimap = Minimap::new(Vec::new(), [753.0, 512.0], false);
+        assert!(minimap.fitted, "default must show the full map");
+        assert!(!minimap.expanded);
+    }
     #[test]
     fn twin_city_projection_matches_client() {
         let point = project_cell(

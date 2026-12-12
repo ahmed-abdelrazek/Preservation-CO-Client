@@ -22,6 +22,8 @@ pub struct Item {
     recovery: [u32; 2],
     flags: u32,
     combat: [u64; 5],
+    /// `atk_range` (itemtype.dat column 31, cq_itemtype.atk_range).
+    range: u16,
 }
 pub struct Shop {
     pub currency: u32,
@@ -92,6 +94,7 @@ impl Catalog {
                         u64::from(number(30)?),
                     ],
                     description: sandbox_net::packet::text(f[f.len() - 1])?.replace('~', " "),
+                    range: number(31)?.try_into().unwrap_or(1),
                 },
             );
         }
@@ -130,6 +133,7 @@ impl Catalog {
             recovery: [0; 2],
             flags: 0,
             combat: [0; 5],
+            range: 1,
         });
         for map in [&mut paths, &mut floor_paths] {
             if let Some(path) = map.get(&1060100).cloned() {
@@ -164,6 +168,7 @@ impl Catalog {
                 recovery: [0; 2],
                 flags: 0,
                 combat: [0; 5],
+                range: 1,
             });
         }
         let ini = SectionCatalog::parse(&assets.read("ini/Shop.dat")?);
@@ -311,6 +316,19 @@ impl Catalog {
             stats[4].to_string(),
         ])
     }
+    /// Reach in cells for chasing a target with the equipped main-hand weapon.
+    ///
+    /// Bows (500xxx) use the item table's `atk_range` (8..25 in the supplied
+    /// table). Every other weapon stays adjacent: melee data is 1, and the native
+    /// server's size terms (virtual +0x18c, unresolved) are not modelled. The
+    /// server validates every shot.
+    pub fn attack_reach(&self, items: &[sandbox_net::packet::ItemInfo]) -> u16 {
+        items
+            .iter()
+            .find(|i| i.slot == 4 && i.kind / 1000 == 500)
+            .and_then(|i| self.items.get(&i.kind))
+            .map_or(1, |item| item.range.max(1))
+    }
     pub fn icon_key(&self, kind: u32, color: u16) -> u32 {
         if matches!(kind/1000,111..=119|130..=139) {
             let colored =
@@ -409,6 +427,10 @@ impl Catalog {
                 .unwrap_or(0)
                 / 3,
         )
+    }
+    /// The catalog name, if the item type is known.
+    pub fn known_name(&self, id: u32) -> Option<String> {
+        self.items.get(&id).map(|i| i.name.clone())
     }
     pub fn name(&self, id: u32) -> String {
         self.items
@@ -701,6 +723,7 @@ mod tests {
             recovery: [100, 0],
             flags: 0,
             combat: [0; 5],
+            range: 1,
         };
         let c = Catalog {
             professions: HashMap::new(),
@@ -778,6 +801,52 @@ mod tests {
         assert!(c.floor_path(u32::MAX, 3).ends_with("Default.dds"));
     }
     #[test]
+    fn attack_reach_comes_from_the_equipped_bow_and_defaults_to_adjacent() {
+        let item = |range| Item {
+            name: "Synthetic".into(),
+            level: 1,
+            price: 0,
+            cp_price: 0,
+            amount: [0; 2],
+            sockets: [0; 2],
+            plus: 0,
+            description: String::new(),
+            requirements: [0; 4],
+            handling: [0; 2],
+            recovery: [0; 2],
+            flags: 0,
+            combat: [0; 5],
+            range,
+        };
+        let c = Catalog {
+            professions: HashMap::new(),
+            floor_paths: HashMap::new(),
+            additions: HashMap::new(),
+            items: HashMap::from([(500003, item(8)), (420239, item(1)), (500009, item(0))]),
+            shops: HashMap::new(),
+            paths: HashMap::new(),
+            icons: HashMap::new(),
+        };
+        let make = |kind: u32, slot: u8| {
+            let mut raw = [0_u8; 44];
+            raw[0] = 44;
+            raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+            raw[8..12].copy_from_slice(&kind.to_le_bytes());
+            raw[18] = slot;
+            sandbox_net::packet::ItemInfo::decode(&raw).unwrap()
+        };
+        assert_eq!(c.attack_reach(&[]), 1);
+        assert_eq!(c.attack_reach(&[make(420239, 4)]), 1);
+        assert_eq!(c.attack_reach(&[make(500003, 4)]), 8);
+        // A bow in the bag, or in another slot, does not count.
+        assert_eq!(c.attack_reach(&[make(500003, 0)]), 1);
+        assert_eq!(c.attack_reach(&[make(500003, 5)]), 1);
+        // Unknown bow kinds and a zero table value fall back to adjacent.
+        assert_eq!(c.attack_reach(&[make(500777, 4)]), 1);
+        assert_eq!(c.attack_reach(&[make(500009, 4)]), 1);
+    }
+
+    #[test]
     fn upgrade_families_keep_bows_backswords_and_authored_level_digits() {
         assert_eq!(upgrade_key(480239), 444230);
         assert_eq!(upgrade_key(420239), 444230);
@@ -802,6 +871,7 @@ mod tests {
             recovery: [0; 2],
             flags: 0,
             combat,
+            range: 1,
         };
         let catalog = Catalog {
             professions: HashMap::new(),

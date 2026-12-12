@@ -45,13 +45,20 @@ pub struct Snapshot {
 }
 impl Snapshot {
     pub fn calendar(self, now: Instant) -> Option<Calendar> {
+        self.calendar_after(now, 0)
+    }
+    /// The server calendar `extra` seconds from now (status expiry dates).
+    pub fn calendar_after(self, now: Instant, extra: u64) -> Option<Calendar> {
         let clock = self.clock?;
-        let seconds = clock.seconds.checked_add(
-            now.saturating_duration_since(clock.received)
-                .as_secs()
-                .try_into()
-                .ok()?,
-        )?;
+        let seconds = clock
+            .seconds
+            .checked_add(
+                now.saturating_duration_since(clock.received)
+                    .as_secs()
+                    .try_into()
+                    .ok()?,
+            )?
+            .checked_add(i64::try_from(extra).ok()?)?;
         calendar(seconds)
     }
 }

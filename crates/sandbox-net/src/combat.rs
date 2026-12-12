@@ -131,6 +131,13 @@ pub enum Event {
     },
     /// Presentation cue after a request was written; never a damage result.
     AttackStarted(Interaction),
+    /// The local cast request was written. Native 0x4c48e8/0x4c4c9e play the skill's
+    /// intone effect (record+468) on the hero at this moment, before any server reply.
+    CastStarted {
+        actor: u32,
+        skill: u16,
+        level: u16,
+    },
     Interaction(Interaction),
     Spell(SpellEffect),
     RoleEffect(RoleEffect),
@@ -141,6 +148,13 @@ impl Event {
             1022 if matches!(packet::word(bytes, 20)?, 2 | 25) => {
                 Ok(Some(Self::AttackStarted(Interaction::decode(bytes)?)))
             }
+            1022 if packet::word(bytes, 20)? == 21 => Ok(unstamp_cast(bytes).map(
+                |(actor, skill, level)| Self::CastStarted {
+                    actor,
+                    skill,
+                    level,
+                },
+            )),
             1101 => {
                 let request = crate::ground::Item::decode(bytes)?;
                 Ok(local_identity
@@ -267,6 +281,24 @@ pub fn cast(
     bytes[24..26].copy_from_slice(&skill.to_le_bytes());
     bytes[26..28].copy_from_slice(&level.to_le_bytes());
     Ok(bytes)
+}
+/// Recovers `(actor, skill, level)` from a stamped kind-21 request, inverting
+/// `stamp_request` (the rotation/xor/offset obfuscation of the magic fields).
+fn unstamp_cast(bytes: &[u8]) -> Option<(u32, u16, u16)> {
+    let request = Interaction::decode(bytes).ok()?;
+    let actor = request.actor;
+    let timestamp = request.timestamp;
+    let stored = request.value as u16;
+    let skill = (stored ^ actor as u16 ^ 0x915d)
+        .rotate_left(3)
+        .wrapping_add(0x14be);
+    let mut level = (request.value >> 16) as u16 ^ 0x3721;
+    // `stamp_request` tests this list against the already obfuscated field.
+    if matches!(stored, 1000..=1002 | 1030 | 1125 | 1150 | 1160 | 1165) {
+        level ^= 0x6279;
+    }
+    let level = level.wrapping_sub((timestamp as u16 & 255) << 8);
+    (actor != 0 && skill != 0 && level <= 255).then_some((actor, skill, level))
 }
 pub fn stamp_request(bytes: &mut [u8], timestamp: u32) -> Result<()> {
     let request = Interaction::decode(bytes)?;
@@ -441,6 +473,36 @@ mod tests {
             assert!(Interaction::decode(&b[..i]).is_err());
         }
         assert!(attack(1, 1, [0, 0]).is_err());
+    }
+    #[test]
+    fn a_written_cast_request_yields_its_skill_and_level_for_the_intone_cue() {
+        // Includes the skills whose level field takes the extra 0x6279 mask, and a
+        // timestamp whose low byte is nonzero.
+        for (skill, level, timestamp) in [
+            (1045_u16, 3_u16, 0xab_u32),
+            (1150, 4, 0x1234),
+            (1000, 0, 255),
+            (1125, 9, 0),
+            (8000, 5, 70_000),
+            (1, 255, 1),
+        ] {
+            let mut b = cast(1_000_001, 400_001, [444, 453], skill, level).unwrap();
+            stamp_request(&mut b, timestamp).unwrap();
+            match Event::sent(&b, None).unwrap() {
+                Some(Event::CastStarted {
+                    actor,
+                    skill: s,
+                    level: l,
+                }) => assert_eq!((actor, s, l), (1_000_001, skill, level), "{skill}"),
+                other => panic!("expected a cast cue for {skill}, got {other:?}"),
+            }
+        }
+        // An unstamped request has no recoverable skill and is never mistaken for one.
+        let plain = cast(1_000_001, 7, [1, 2], 1045, 3).unwrap();
+        assert!(matches!(
+            Event::sent(&plain, None).unwrap(),
+            None | Some(Event::CastStarted { .. })
+        ));
     }
     #[test]
     fn magic_encoding_inverts_native_server_rotations_and_stamp_guard() {

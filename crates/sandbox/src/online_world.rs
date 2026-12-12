@@ -88,6 +88,9 @@ pub struct Loaded {
     pub map: Map,
     pub character: Character,
     pub player: Player,
+    /// Textures this map needs that were already resident, so the loader did not
+    /// upload them again; they must survive the post-transfer texture trim.
+    pub retained: HashSet<String>,
 }
 impl Loaded {
     fn load_progress(
@@ -152,6 +155,7 @@ impl Loaded {
             map,
             character,
             player,
+            retained: HashSet::new(),
         })
     }
     pub fn prepare(
@@ -199,6 +203,11 @@ impl Loaded {
             }
         }
         paths.insert("data/pic/Shadow/simpleShadow.dds".into());
+        loaded.retained = paths
+            .iter()
+            .filter(|path| reuse.textures.contains(*path))
+            .cloned()
+            .collect();
         paths.retain(|path| !reuse.textures.contains(path));
         if paths.len() > 8192 {
             return Err("Map texture set exceeds preparation capacity".into());
@@ -404,7 +413,10 @@ pub fn check_snapshot(root: &Path, input: &Path) -> Result<()> {
                     profession: world.character.profession,
                     full_set,
                     started: std::time::Instant::now()
-                        - std::time::Duration::from_secs_f32(effect.delay + effect.duration * 0.5),
+                        .checked_sub(std::time::Duration::from_secs_f32(
+                            effect.delay + effect.duration * 0.5,
+                        ))
+                        .ok_or("System clock is too young for the Cool echo check")?,
                 };
                 let (selected, _) = loaded
                     .character
@@ -415,7 +427,10 @@ pub fn check_snapshot(root: &Path, input: &Path) -> Result<()> {
                 }
                 let expired = sandbox_net::movement::CoolEcho {
                     started: std::time::Instant::now()
-                        - std::time::Duration::from_secs_f32(effect.delay + effect.duration + 1.),
+                        .checked_sub(std::time::Duration::from_secs_f32(
+                            effect.delay + effect.duration + 1.,
+                        ))
+                        .ok_or("System clock is too young for the Cool echo check")?,
                     ..echo
                 };
                 if loaded

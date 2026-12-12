@@ -8,6 +8,7 @@ mod audio;
 mod character;
 mod currency;
 mod cursors;
+mod display_scale;
 mod frontend;
 mod frontend_audio;
 mod frontend_layout;
@@ -28,10 +29,12 @@ mod npc_dialog;
 mod online_world;
 mod paperdoll;
 mod pickup;
+mod projectile;
 mod purchase;
 mod renderer;
 mod scene_zoom;
 mod simulation_clock;
+mod status_panel;
 mod texture_stream;
 mod transfer_view;
 mod unicode_text;
@@ -82,6 +85,8 @@ struct App {
     front_view: frontend_view::View,
     world_dialog: world_dialog::View,
     npc_dialog: npc_dialog::View,
+    /// Windows display scale; the client works in logical units (physical / scale).
+    scale: f64,
     npc_pressed: Option<npc_dialog::Hit>,
     interaction_since: Instant,
     front_started: Instant,
@@ -98,6 +103,7 @@ struct App {
     transfer_view: transfer_view::View,
     transfer_presented: bool,
     world_started: Option<Instant>,
+    texture_floor: u64,
     world_handoff: Option<world_handoff::Handoff>,
     world_progress: Option<Arc<online_world::Progress>>,
     world_textures: Option<std::sync::mpsc::Receiver<online_world::Texture>>,
@@ -129,7 +135,8 @@ struct App {
     queued_jump: Option<[i32; 2]>,
     online_goal: Option<([i32; 2], bool, bool)>,
     pending_pickup: Option<pickup::Intent>,
-    pending_attack: Option<(u32, u32, u64, Instant, bool, bool)>,
+    /// Target of the chase the session worker is running (UI mirror only).
+    pending_attack: Option<u32>,
     movement_epoch: u64,
 }
 impl ApplicationHandler for App {
@@ -148,8 +155,8 @@ impl ApplicationHandler for App {
                         } else {
                             "Conquer 5065 | Offline preview | FPS: -- | Frame: -- ms"
                         })
-                        .with_inner_size(winit::dpi::PhysicalSize::new(1366, 768))
-                        .with_min_inner_size(winit::dpi::PhysicalSize::new(640, 480)),
+                        .with_inner_size(winit::dpi::LogicalSize::new(1366.0, 768.0))
+                        .with_min_inner_size(winit::dpi::LogicalSize::new(640.0, 480.0)),
                 )?,
             );
             #[cfg(target_os = "windows")]
@@ -162,10 +169,11 @@ impl ApplicationHandler for App {
                 renderer.set_map_effects(world_effects::load(&mut self.assets, &self.map.data)?);
             }
             window.set_ime_allowed(true);
-            self.front_view.set_viewport([
-                window.inner_size().width as f32,
-                window.inner_size().height as f32,
-            ]);
+            self.scale = display_scale::clamp_scale(window.scale_factor());
+            self.front_view.set_viewport(display_scale::logical_size(
+                [window.inner_size().width, window.inner_size().height],
+                self.scale,
+            ));
             let cursors = cursors::Cursors::load(&mut self.assets, event_loop)?;
             #[cfg(target_os = "windows")]
             {
@@ -198,14 +206,31 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(size) => {
-                self.world_ui
-                    .set_viewport([size.width as f32, size.height as f32]);
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                // Moved to a display with another scale: the logical viewport changes even
+                // when the physical size does not, so re-derive it from the window.
+                self.scale = display_scale::clamp_scale(scale_factor);
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.set_scale(self.scale);
+                }
+                if let Some(window) = &self.window {
+                    let size = window.inner_size();
+                    let logical =
+                        display_scale::logical_size([size.width, size.height], self.scale);
+                    self.world_ui.set_viewport(logical);
+                    self.front_view.set_viewport(logical);
+                }
                 if let Some(gate) = &mut self.world_handoff {
                     gate.invalidate();
                 }
-                self.front_view
-                    .set_viewport([size.width as f32, size.height as f32]);
+            }
+            WindowEvent::Resized(size) => {
+                let logical = display_scale::logical_size([size.width, size.height], self.scale);
+                self.world_ui.set_viewport(logical);
+                if let Some(gate) = &mut self.world_handoff {
+                    gate.invalidate();
+                }
+                self.front_view.set_viewport(logical);
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height)
                 }
@@ -214,7 +239,7 @@ impl ApplicationHandler for App {
                 if let Some(cursors) = &mut self.cursors {
                     cursors.invalidate();
                 }
-                self.cursor = [position.x as f32, position.y as f32];
+                self.cursor = display_scale::to_logical([position.x, position.y], self.scale);
                 let viewport = self.viewport();
                 if self.front.page == frontend::Page::World && !self.front.has_modal() {
                     let cursor = if self.npc_dialog.contains(self.cursor, viewport)
@@ -416,7 +441,7 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let command = self.world_ui.right_click(self.cursor, self.viewport());
-                self.pending_attack = None;
+                self.end_attack_intent();
                 self.held = false;
                 self.world_ui_command(command, event_loop);
             }
@@ -560,15 +585,26 @@ impl ApplicationHandler for App {
                     self.queued_jump = None;
                     if let Some(session) = &self.session {
                         session.stop();
-                        if let Some(m) = session.movement() {
-                            self.pending_attack = Some((
-                                target,
-                                m.location.map,
-                                m.epoch,
-                                Instant::now(),
-                                self.modifiers.control_key(),
-                                false,
-                            ));
+                        let clip = self
+                            .character
+                            .duration(Action::Attack)
+                            .clamp(Duration::from_millis(100), Duration::from_secs(5));
+                        match session.chase(
+                            target,
+                            self.modifiers.control_key(),
+                            self.player.running,
+                            self.character.step_durations(),
+                            clip,
+                            self.world_ui
+                                .status
+                                .as_ref()
+                                .map_or(1, |s| self.world_ui.catalog.attack_reach(&s.items)),
+                        ) {
+                            Ok(()) => self.pending_attack = Some(target),
+                            Err(error) => {
+                                self.front.notice = Some(error.to_string());
+                                self.front.edited();
+                            }
                         }
                     }
                     return;
@@ -959,6 +995,7 @@ impl ApplicationHandler for App {
                     .as_ref()
                     .map(|s| s.telemetry())
                     .unwrap_or_default();
+                self.world_ui.set_clock(telemetry);
                 let cell = if self.front.online {
                     self.session
                         .as_ref()
@@ -1124,7 +1161,36 @@ impl ApplicationHandler for App {
         self.update_interactions();
         self.frontend_audio
             .update(self.audio.as_ref().and_then(|a| a.mixer()), &self.front);
-        let pickup_hover = self.floor_hover().is_some();
+        let floor = self.floor_hover();
+        let pickup_hover = floor.is_some();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_ground_hover(floor);
+        }
+        // With names disabled, an NPC, creature or other player shows its name
+        // only while the pointer is over it (like floor items).
+        let (hover_npc, hover_actor) =
+            if !self.world_ui.preferences.show_names && self.pointer_in_world() {
+                self.renderer
+                    .as_ref()
+                    .map(|r| {
+                        let scene = renderer::Scene {
+                            map: &self.map,
+                            character: &self.character,
+                            player: &self.player.pose(),
+                            npcs: &self.npcs,
+                        };
+                        (
+                            r.npc_at(scene, self.cursor, self.clock.presentation_seconds()),
+                            r.actor_at(scene, self.cursor),
+                        )
+                    })
+                    .unwrap_or_default()
+            } else {
+                (None, None)
+            };
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_name_hover(hover_npc, hover_actor);
+        }
         if self.player.moving() || !self.world_ready {
             self.npc_hover = false;
         }
@@ -1141,7 +1207,7 @@ impl ApplicationHandler for App {
             let ui = self.front.page != frontend::Page::World || self.front.has_modal();
             let text = ui && matches!(self.front.hover, Some(frontend::Action::Focus(_)));
             let button =
-                ui && self.front.hover.is_some() && !text || !ui && self.world_ui.hovered();
+                ui && self.front.hover.is_some() && !text || !ui && self.world_ui.hand_cursor();
             let kind = if !ui && over_dialog {
                 if self.npc_dialog.text_hovered() {
                     cursors::Kind::Text
@@ -1178,21 +1244,25 @@ impl ApplicationHandler for App {
     }
 }
 impl App {
+    /// The pointer is over the game world, not a window, dialog or the minimap.
+    fn pointer_in_world(&self) -> bool {
+        self.focused
+            && self.world_ready
+            && self.front.online
+            && self.front.page == frontend::Page::World
+            && !self.front.has_modal()
+            && !self.world_ui.contains(self.cursor, self.viewport())
+            && !self.npc_dialog.contains(self.cursor, self.viewport())
+            && self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| !r.minimap_contains(self.cursor))
+    }
     fn floor_hover(&self) -> Option<u32> {
-        if !self.focused
-            || !self.world_ready
-            || !self.front.online
-            || self.front.page != frontend::Page::World
-            || self.front.has_modal()
-            || self.world_ui.contains(self.cursor, self.viewport())
-            || self.npc_dialog.contains(self.cursor, self.viewport())
-        {
+        if !self.pointer_in_world() {
             return None;
         }
         let renderer = self.renderer.as_ref()?;
-        if renderer.minimap_contains(self.cursor) {
-            return None;
-        }
         renderer.ground_at(
             renderer::Scene {
                 map: &self.map,
@@ -1229,6 +1299,8 @@ impl App {
                     && let Err(error) = session.cast(skill, m.identity, m.destination())
                 {
                     eprintln!("Skill activation: {error}");
+                    self.front.notice = Some(error.to_string());
+                    self.front.edited();
                 }
             }
             world_ui::Command::Purchase {
@@ -1433,7 +1505,7 @@ impl App {
                 if let Some(window) = &self.window {
                     window.set_fullscreen(None);
                     let _ =
-                        window.request_inner_size(winit::dpi::PhysicalSize::new(size[0], size[1]));
+                        window.request_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]));
                 }
             }
             world_ui::Command::Fullscreen => {
@@ -1449,6 +1521,15 @@ impl App {
         };
         if let Some(status) = session.status(self.world_ui.status.as_ref().map(|s| s.revision)) {
             if let Some(renderer) = &mut self.renderer {
+                renderer.set_ground_names(
+                    status
+                        .ground
+                        .iter()
+                        .filter_map(|i| {
+                            Some((i.identity, self.world_ui.catalog.known_name(i.kind)?))
+                        })
+                        .collect(),
+                );
                 renderer.set_ground(
                     status
                         .ground
@@ -1553,38 +1634,16 @@ impl App {
     }
     fn viewport(&self) -> [f32; 2] {
         self.window.as_ref().map_or([1024.0, 768.0], |w| {
-            [w.inner_size().width as f32, w.inner_size().height as f32]
+            let size = w.inner_size();
+            display_scale::logical_size([size.width, size.height], self.scale)
         })
     }
     fn front_event(&mut self, event: frontend::Event, event_loop: &ActiveEventLoop) {
         match event {
             frontend::Event::None => {}
-            frontend::Event::Disconnect => {
-                self.session = None;
-                self.appearance_job = None;
-                self.appearance_revision = None;
-                self.world_ui.clear();
-                self.world_job = None;
-                self.world_handoff = None;
-                self.world_progress = None;
-                self.world_textures = None;
-                self.world_ready = false;
-                self.npcs = npc::Scene::default();
-            }
+            frontend::Event::Disconnect => self.reset_online_session(),
             frontend::Event::Connect(login) => {
-                self.online_goal = None;
-                self.pending_pickup = None;
-                self.movement_epoch = 0;
-                self.session = None;
-                self.appearance_job = None;
-                self.appearance_revision = None;
-                self.world_ui.clear();
-                self.world_job = None;
-                self.world_handoff = None;
-                self.world_progress = None;
-                self.world_textures = None;
-                self.world_ready = false;
-                self.npcs = npc::Scene::default();
+                self.reset_online_session();
                 match sandbox_net::session::Session::start(
                     self.asset_root.join("Conquer.exe"),
                     login,
@@ -1816,6 +1875,10 @@ impl App {
                 }
                 sandbox_net::session::Event::World(world) => {
                     self.world_started = Some(Instant::now());
+                    if let Some(renderer) = &self.renderer {
+                        // Art last drawn before this load belongs to the old map.
+                        self.texture_floor = renderer.frame();
+                    }
                     eprintln!(
                         "Preparing server map {} at ({},{})",
                         world.location.map, world.location.x, world.location.y
@@ -1880,16 +1943,7 @@ impl App {
                 }
                 sandbox_net::session::Event::Failed(error) => {
                     eprintln!("Online session failed: {error}");
-                    self.session = None;
-                    self.appearance_job = None;
-                    self.appearance_revision = None;
-                    self.world_ui.clear();
-                    self.world_job = None;
-                    self.world_handoff = None;
-                    self.world_progress = None;
-                    self.world_textures = None;
-                    self.world_ready = false;
-                    self.npcs = npc::Scene::default();
+                    self.reset_online_session();
                     self.front.return_login();
                     self.front.error = Some(format!("Connection failed: {error}"));
                 }
@@ -1952,6 +2006,8 @@ impl App {
                         }
                         renderer.set_map_effects(std::mem::take(&mut world.effects));
                         renderer.prepare_minimap(self.map.id, world.minimap.take());
+                        // Resident textures the loader skipped as already uploaded.
+                        renderer.touch_textures(&world.retained);
                     }
                     if let (Some(audio), Some(prepared)) = (&mut self.audio, world.audio.take()) {
                         audio.apply(prepared);
@@ -2000,6 +2056,15 @@ impl App {
             if let Some(session) = &self.session
                 && session.configure_portals(self.map.id, points)?
             {
+                // Lets the session worker re-plan a chase between completed steps.
+                let map = &self.map;
+                if let Some(grid) =
+                    sandbox_net::pathing::Grid::new(map.data.width, map.data.height, |x, y| {
+                        map.walkable([x as i32, y as i32])
+                    })
+                {
+                    session.set_walk_grid(map.id, grid);
+                }
                 if let Some(check) = &mut self.warmup_check {
                     let snapshot = session.movement().ok_or("Missing warm-up movement state")?;
                     check.input_ready = session.plan(sandbox_net::movement::Plan::Route {
@@ -2022,6 +2087,10 @@ impl App {
                         "direct map transfer"
                     }
                 );
+                let freed = renderer.trim_textures(self.texture_floor);
+                if freed > 0 {
+                    eprintln!("Released {freed} previous-map GPU textures");
+                }
                 self.world_ready = true;
                 self.world_transfer = false;
                 self.front.page = frontend::Page::World;
@@ -2080,19 +2149,23 @@ impl App {
         }
         Ok(())
     }
+    /// Forgets the attack intent (UI mirror and the worker's chase) without
+    /// touching movement or attacks already in flight.
+    fn end_attack_intent(&mut self) {
+        if self.pending_attack.take().is_some()
+            && let Some(session) = &self.session
+        {
+            session.end_chase();
+        }
+    }
     fn cancel_attack_intent(&mut self) {
-        let approaching = self
-            .pending_attack
-            .take()
-            .is_some_and(|(_, _, _, _, _, engaged)| !engaged);
+        self.pending_attack = None;
         if let Some(session) = &self.session {
-            if approaching {
-                // Stop future chase steps; the last committed step can finish.
+            // An approach stops its future steps (the committed step finishes);
+            // an engaged chase cancels its attacks.
+            if session.cancel_chase() {
                 self.online_goal = None;
                 self.held = false;
-                session.stop();
-            } else {
-                session.cancel_attack();
             }
         }
         // Do not clear combat presentation events or reset their animation clock.
@@ -2135,9 +2208,9 @@ impl App {
         {
             self.move_online_to(target, true);
         }
-        let Some((target, map, epoch, next, repeating, engaged)) = self.pending_attack else {
+        if self.pending_attack.is_none() {
             return;
-        };
+        }
         if !self.focused
             || !self.world_ready
             || self.front.page != frontend::Page::World
@@ -2145,129 +2218,16 @@ impl App {
             || self.world_ui.modal()
         {
             self.pending_attack = None;
-            return;
-        }
-        let Some(session) = &self.session else {
-            self.pending_attack = None;
-            return;
-        };
-        let Some(m) = session.movement() else {
-            self.pending_attack = None;
-            return;
-        };
-        let Some(actor) = self.npcs.actors.records.get(&target) else {
-            self.pending_attack = None;
-            return;
-        };
-        if (m.location.map, m.epoch) != (map, epoch)
-            || session.status(None).is_none_or(|s| {
-                s.attributes
-                    .get(&0)
-                    .copied()
-                    .unwrap_or(u64::from(s.character.health))
-                    == 0
-            })
-            || actor.motion == sandbox_net::actors::Motion::Dead
-            || actor
-                .attributes
-                .get(&0)
-                .copied()
-                .unwrap_or(u64::from(actor.spawn.health))
-                == 0
-        {
-            self.pending_attack = None;
-            session.cancel_attack();
-            return;
-        }
-        let from = m.destination();
-        let to = actor.position;
-        let distance = from[0].abs_diff(to[0]).max(from[1].abs_diff(to[1]));
-        if distance <= 1 {
-            if engaged {
-                return;
-            }
-            session.stop();
-            self.online_goal = None;
-            if m.step.is_none() && !self.player.moving() {
-                let _ = session.set_attack_clip(
-                    self.character
-                        .duration(Action::Attack)
-                        .clamp(Duration::from_millis(100), Duration::from_secs(5)),
-                );
-                let facing = u16::from(motion_math::direction_towards(
-                    from.map(f32::from),
-                    to.map(f32::from),
-                ));
-                if m.location.facing != facing {
-                    let _ = session.plan(sandbox_net::movement::Plan::Face {
-                        epoch: m.epoch,
-                        facing,
-                    });
-                }
-                self.pending_attack = repeating.then_some((target, map, epoch, next, true, true));
-                let request = if repeating {
-                    session.repeat_attack(
-                        target,
-                        self.character
-                            .duration(Action::Attack)
-                            .clamp(Duration::from_millis(100), Duration::from_secs(5)),
-                    )
-                } else {
-                    session.attack(target)
-                };
-                if let Err(error) = request {
-                    self.pending_attack = None;
-                    self.front.notice = Some(error.to_string());
-                    self.front.edited();
-                }
+            if let Some(session) = &self.session {
+                session.cancel_chase();
             }
             return;
         }
-        if engaged {
-            session.cancel_attack();
-        }
-        if Instant::now() < next {
-            return;
-        }
-        let mut candidates: Vec<_> = sandbox_net::movement::DIRECTIONS
-            .into_iter()
-            .map(|delta| [i32::from(to[0]) + delta[0], i32::from(to[1]) + delta[1]])
-            .collect();
-        candidates.sort_by_key(|goal| {
-            goal[0].abs_diff(i32::from(from[0])) + goal[1].abs_diff(i32::from(from[1]))
-        });
-        let Some((goal, cells)) = candidates.into_iter().find_map(|goal| {
-            movement::network_route(&self.map, from, goal).map(|cells| (goal, cells))
-        }) else {
+        // The session worker owns approach, re-planning and the attack itself;
+        // here we only notice that it has finished or given up.
+        if !self.session.as_ref().is_some_and(|s| s.chasing()) {
             self.pending_attack = None;
-            return;
-        };
-        if self.online_goal != Some((goal, self.player.running, false)) {
-            match session.plan(sandbox_net::movement::Plan::Route {
-                epoch,
-                from,
-                cells,
-                running: self.player.running,
-                durations: self.character.step_durations(),
-            }) {
-                Ok(true) => self.online_goal = Some((goal, self.player.running, false)),
-                Ok(false) => return,
-                Err(error) => {
-                    self.pending_attack = None;
-                    self.front.notice = Some(error.to_string());
-                    self.front.edited();
-                    return;
-                }
-            }
         }
-        self.pending_attack = Some((
-            target,
-            map,
-            epoch,
-            Instant::now() + Duration::from_millis(200),
-            repeating,
-            false,
-        ));
     }
     fn update_interactions(&mut self) {
         if self.front.page != frontend::Page::World {
@@ -2344,6 +2304,8 @@ impl App {
             && self.interaction_since.elapsed() > Duration::from_secs(8)
         {
             let _ = session.answer(self.npc_dialog.page.revision, 255, "");
+            // One notice per timeout window even if the cancel could not be queued.
+            self.interaction_since = Instant::now();
             self.front.notice=Some("The NPC did not return a dialog page. This special service may not be supported yet.".into());
             self.front.edited();
         }
@@ -2393,6 +2355,7 @@ impl App {
         }
     }
     fn update_npcs(&mut self) {
+        self.npcs.actors.extra_effects = self.world_ui.status_effect_names();
         if let Some(status) = &self.world_ui.status
             && self.npcs.actors.learned != status.skills
         {
@@ -2409,6 +2372,45 @@ impl App {
             if let Some(snapshot) = session.npcs(self.npcs.revision) {
                 self.npcs.replace(snapshot);
             }
+            if self.npcs.actors.action_delay.is_none() {
+                self.npcs.actors.action_delay = Some(self.world_ui.action_delay.clone());
+            }
+            if let Some(status) = &self.world_ui.status {
+                let held = |slot: u8| {
+                    status
+                        .items
+                        .iter()
+                        .find(|i| i.slot == slot)
+                        .map_or(0, |i| i.kind)
+                };
+                self.npcs.actors.hero_attacker = actors::Attacker {
+                    lookface: status.character.lookface,
+                    right: held(4),
+                    left: held(5),
+                };
+            }
+            let hero = self.player.pose();
+            // Native passability for knockback flights (0x4b48a6): inside the map and
+            // the cell's access word is not 1.
+            let map = &self.map;
+            let open = |p: [i32; 2]| {
+                p[0] >= 0
+                    && p[1] >= 0
+                    && map
+                        .data
+                        .cell(p[0] as u32, p[1] as u32)
+                        .is_some_and(|c| c.access != 1)
+            };
+            self.npcs.actors.intake_hits(
+                hero.action,
+                hero.position,
+                // Native facing index from the pose's radians (-(index + 1) * pi / 4).
+                ((-hero.facing / std::f32::consts::FRAC_PI_4).round() as i32 - 1).rem_euclid(8)
+                    as u16,
+                &open,
+                &self.character,
+                std::time::Instant::now(),
+            );
             let flags = self
                 .world_ui
                 .status
@@ -2419,6 +2421,21 @@ impl App {
             self.npcs
                 .actors
                 .sync_status(self.npcs.local_identity, flags);
+            // Native 0x4a8a52: the active-XP indicator and its extra-time hold.
+            let fire = self.world_ui.status.as_ref().and_then(|s| {
+                crate::xp_timer::fire_remaining(
+                    flags,
+                    s.attributes
+                        .get(&22)
+                        .and_then(|v| u32::try_from(*v).ok())
+                        .unwrap_or(0),
+                    s.xp_active_since?.elapsed(),
+                    s.xp_active_started?.elapsed(),
+                )
+            });
+            self.npcs
+                .actors
+                .set_xp_fire(fire, std::time::Instant::now());
             if self.world_ready
                 && self.front.page == frontend::Page::World
                 && let Some(audio) = &mut self.audio
@@ -2437,17 +2454,33 @@ impl App {
             }
         }
     }
-    fn online_load_failed(&mut self, error: String) {
-        eprintln!("Online world load failed: {error}");
+    /// Discards every piece of per-session state so nothing from a finished
+    /// connection (queued attacks, jumps, goals, an open dialog, in-flight
+    /// loads) can act on the next one.
+    fn reset_online_session(&mut self) {
         self.session = None;
         self.appearance_job = None;
         self.appearance_revision = None;
         self.world_ui.clear();
+        self.world_job = None;
         self.world_handoff = None;
         self.world_progress = None;
         self.world_textures = None;
         self.world_ready = false;
         self.npcs = npc::Scene::default();
+        self.held = false;
+        self.queued_jump = None;
+        self.online_goal = None;
+        self.pending_pickup = None;
+        self.pending_attack = None;
+        self.movement_epoch = 0;
+        self.npc_pressed = None;
+        self.npc_dialog
+            .replace(&mut self.assets, sandbox_net::dialog::Snapshot::default());
+    }
+    fn online_load_failed(&mut self, error: String) {
+        eprintln!("Online world load failed: {error}");
+        self.reset_online_session();
         self.front.return_login();
         self.front.error = Some(format!("Could not load server world: {error}"));
     }
@@ -2582,7 +2615,7 @@ impl App {
         }
     }
     fn move_cursor(&mut self) {
-        self.pending_attack = None;
+        self.end_attack_intent();
         self.pending_pickup = None;
         if self.world_ui.contains(self.cursor, self.viewport()) {
             return;
@@ -3454,6 +3487,7 @@ fn run() -> Result<()> {
         warmup_check: None,
         world_dialog: world_dialog::View::load(&mut assets)?,
         npc_dialog: npc_dialog::View::load(&mut assets)?,
+        scale: 1.0,
         npc_pressed: None,
         interaction_since: Instant::now(),
         front,
@@ -3473,6 +3507,7 @@ fn run() -> Result<()> {
         transfer_view: Default::default(),
         transfer_presented: false,
         world_started: None,
+        texture_floor: 0,
         world_handoff: None,
         npcs: npc::Scene::default(),
         initial_spawn,
@@ -3528,7 +3563,34 @@ fn run() -> Result<()> {
     }
     Ok(())
 }
+/// The Windows build has no console, so a panic would otherwise leave nothing
+/// behind but an exit code. Record it, with a backtrace, in the temp directory
+/// before the default handler runs.
+fn install_panic_log() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let seconds = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let text = format!(
+            "[unix {seconds}] thread '{}' panicked: {info}\n{}\n\n",
+            thread.name().unwrap_or("<unnamed>"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(std::env::temp_dir().join("conquer-sandbox-panic.log"))
+        {
+            let _ = std::io::Write::write_all(&mut file, text.as_bytes());
+        }
+        previous(info);
+    }));
+}
+
 fn main() {
+    install_panic_log();
     if let Err(error) = run() {
         eprintln!("Sandbox: {error}");
         std::process::exit(1);

@@ -19,6 +19,29 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The current map's walkable cells, shared with the worker for chase planning.
+type WalkGrid = Arc<Mutex<Option<(u32, Arc<crate::pathing::Grid>)>>>;
+/// Pending events the host may leave undrained (map loads, window drags).
+const EVENT_QUEUE: usize = 64;
+/// The worker holds a map-transfer pause at most this long waiting for the
+/// host's `world_ready`/`configure_portals`; the network side must not depend
+/// on a rendering callback to resume.
+const TRANSFER_PAUSE_LIMIT: Duration = Duration::from_secs(30);
+
+/// Delivers the terminal event even when the queue is momentarily full,
+/// giving up after about two seconds or when the receiver is gone.
+fn deliver_final(sender: &SyncSender<Event>, mut event: Event) {
+    for _ in 0..200 {
+        match sender.try_send(event) {
+            Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => return,
+            Err(mpsc::TrySendError::Full(returned)) => {
+                event = returned;
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     ConnectingAccount,
@@ -165,13 +188,15 @@ pub struct Session {
     commands: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
     paused: Arc<AtomicBool>,
     portals: Arc<Mutex<crate::portals::Portals>>,
+    chase: Arc<Mutex<Option<crate::chase::Chase>>>,
+    grid: WalkGrid,
 }
 impl Session {
     pub fn start(reference: PathBuf, login: Login) -> Result<Self> {
         let telemetry = Arc::new(Mutex::new(crate::telemetry::Telemetry::default()));
         let creation = Arc::new(Mutex::new(crate::creation::Credentials::default()));
         let state = Arc::new(Mutex::new(crate::state::State::default()));
-        let (sender, events) = mpsc::sync_channel(16);
+        let (sender, events) = mpsc::sync_channel(EVENT_QUEUE);
         let cancelled = Arc::new(AtomicBool::new(false));
         let socket = Arc::new(Mutex::new(None));
         let packets = Arc::new(AtomicU64::new(0));
@@ -183,7 +208,11 @@ impl Session {
         let paused = Arc::new(AtomicBool::new(false));
         let portals = Arc::new(Mutex::new(crate::portals::Portals::default()));
         let repeat = Arc::new(Mutex::new(None));
+        let chase = Arc::new(Mutex::new(None));
+        let grid: WalkGrid = Arc::new(Mutex::new(None));
         let worker = Worker {
+            chase: chase.clone(),
+            grid: grid.clone(),
             repeat: repeat.clone(),
             telemetry: telemetry.clone(),
             state: state.clone(),
@@ -208,7 +237,7 @@ impl Session {
                 if let Err(error) = worker.run(reference, login)
                     && !worker.cancelled.load(Ordering::Relaxed)
                 {
-                    let _ = worker.sender.try_send(Event::Failed(error.to_string()));
+                    deliver_final(&worker.sender, Event::Failed(error.to_string()));
                 }
                 worker.cancelled.store(true, Ordering::Relaxed);
                 if let Ok(mut socket) = worker.socket.lock()
@@ -237,6 +266,8 @@ impl Session {
             commands,
             paused,
             portals,
+            chase,
+            grid,
         })
     }
     pub fn create_character(&self, name: &str, body: u16, profession: u16) -> Result<()> {
@@ -631,6 +662,89 @@ impl Session {
     pub fn cancel_attack(&self) {
         cancel_attacks(&self.repeat, &self.commands);
     }
+    /// Shares the current map's walkable cells so the worker can re-plan a
+    /// chase between completed steps. Call once per map, with the portals.
+    pub fn set_walk_grid(&self, map: u32, grid: crate::pathing::Grid) {
+        if let Ok(mut slot) = self.grid.lock() {
+            *slot = Some((map, Arc::new(grid)));
+        }
+    }
+    /// Walk up to `target` and attack. The worker re-plans the approach between
+    /// completed steps and issues the attack itself, so nothing here depends on
+    /// frame pacing. Replaces any previous chase; cancelled by any new movement.
+    pub fn chase(
+        &self,
+        target: u32,
+        repeating: bool,
+        running: bool,
+        durations: [Duration; 4],
+        attack_clip: Duration,
+        reach: u16,
+    ) -> Result<()> {
+        if !(1..=crate::chase::MAXIMUM_REACH).contains(&reach) {
+            return Err("Unsupported attack reach".into());
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("Connection is closed".into());
+        }
+        if !(Duration::from_millis(100)..=Duration::from_secs(5)).contains(&attack_clip)
+            || !durations
+                .iter()
+                .all(|d| crate::movement::valid_duration(*d))
+        {
+            return Err("Unsupported chase timing".into());
+        }
+        let movement = self.movement().ok_or("World is not ready")?;
+        if !self
+            .grid
+            .lock()
+            .map_err(|_| "Walk grid lock failed")?
+            .as_ref()
+            .is_some_and(|(map, _)| *map == movement.location.map)
+        {
+            return Err("Map pathing data is not ready yet".into());
+        }
+        let mut chase = crate::chase::Chase::new(
+            target,
+            movement.location.map,
+            movement.epoch,
+            attack_clip,
+            Instant::now(),
+        );
+        chase.repeating = repeating;
+        chase.running = running;
+        chase.durations = durations;
+        chase.reach = reach;
+        *self.chase.lock().map_err(|_| "Chase lock failed")? = Some(chase);
+        Ok(())
+    }
+    /// True while a chase (approaching or attacking) is still active.
+    pub fn chasing(&self) -> bool {
+        self.chase.lock().is_ok_and(|chase| chase.is_some())
+    }
+    /// Cancels the chase. An approach stops its future steps (the committed
+    /// step finishes); an engaged chase cancels its attacks. Returns whether it
+    /// was still approaching.
+    pub fn cancel_chase(&self) -> bool {
+        let approaching = self
+            .chase
+            .lock()
+            .ok()
+            .and_then(|mut chase| chase.take())
+            .is_some_and(|chase| !chase.engaged);
+        if approaching {
+            self.stop();
+        } else {
+            self.cancel_attack();
+        }
+        approaching
+    }
+    /// Forgets the chase without touching movement or attacks.
+    pub fn end_chase(&self) {
+        if let Ok(mut chase) = self.chase.lock() {
+            *chase = None;
+        }
+    }
     pub fn set_attack_clip(&self, duration: Duration) -> Result<()> {
         if duration < Duration::from_millis(100) || duration > Duration::from_secs(5) {
             return Err("Unsupported attack clip duration".into());
@@ -699,6 +813,7 @@ impl Session {
         self.movement.lock().ok()?.snapshot
     }
     pub fn plan(&self, plan: crate::movement::Plan) -> Result<bool> {
+        self.end_chase();
         self.cancel_attack();
         plan.validate()?;
         if self.paused.load(Ordering::Relaxed)
@@ -732,6 +847,9 @@ impl Session {
             .unwrap_or_default()
     }
     fn queue(&self, bytes: Vec<u8>) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("The game session has ended".into());
+        }
         let mut queue = self
             .commands
             .lock()
@@ -870,6 +988,8 @@ struct Worker {
     commands: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
     paused: Arc<AtomicBool>,
     portals: Arc<Mutex<crate::portals::Portals>>,
+    chase: Arc<Mutex<Option<crate::chase::Chase>>>,
+    grid: WalkGrid,
     output: RefCell<Option<Output>>,
     portal_deadline: RefCell<Option<Instant>>,
 }
@@ -893,6 +1013,163 @@ fn cancel_attacks(
     }
 }
 impl Worker {
+    /// Advances the chase intent: re-plan between completed steps while
+    /// approaching, then stop, face and attack once adjacent.
+    fn pump_chase(&self) -> Result<()> {
+        use crate::chase::{Decision, Me, Target, decide};
+        let Some(chase) = self.chase.lock().map_err(|_| "Chase lock failed")?.clone() else {
+            return Ok(());
+        };
+        if self.paused.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let movement = self
+            .movement
+            .lock()
+            .map_err(|_| "Movement lock failed")?
+            .snapshot;
+        let status = self
+            .state
+            .lock()
+            .map_err(|_| "Character lock failed")?
+            .snapshot();
+        let (Some(movement), Some(status)) = (movement, status) else {
+            return Ok(());
+        };
+        let target = self
+            .entities
+            .lock()
+            .map_err(|_| "Entity lock failed")?
+            .actor(chase.target)
+            .map(|actor| Target {
+                position: actor.position,
+                alive: actor.motion != crate::actors::Motion::Dead
+                    && actor
+                        .attributes
+                        .get(&0)
+                        .copied()
+                        .unwrap_or(u64::from(actor.spawn.health))
+                        > 0,
+            });
+        let me = Me {
+            map: movement.location.map,
+            epoch: movement.epoch,
+            position: movement.destination(),
+            facing: movement.location.facing,
+            stepping: movement.step.is_some(),
+            alive: status
+                .attributes
+                .get(&0)
+                .copied()
+                .unwrap_or(u64::from(status.character.health))
+                > 0,
+        };
+        let grid = self
+            .grid
+            .lock()
+            .map_err(|_| "Walk grid lock failed")?
+            .as_ref()
+            .filter(|(map, _)| *map == me.map)
+            .map(|(_, grid)| grid.clone());
+        let now = Instant::now();
+        let repeating_active = self
+            .repeat
+            .lock()
+            .map_err(|_| "Attack lock failed")?
+            .is_some();
+        // A repeating chase whose attacks were cancelled (server correction,
+        // target gone) is over rather than silently idle.
+        let decision = if chase.engaged && chase.repeating && !repeating_active {
+            Decision::Cancel
+        } else {
+            decide(&chase, now, &me, target.as_ref(), grid.as_deref())
+        };
+        if decision == Decision::Wait {
+            return Ok(());
+        }
+        // Apply under the chase lock: a movement plan submitted meanwhile has
+        // already dropped the intent, and must not be overwritten by ours.
+        let mut slot = self.chase.lock().map_err(|_| "Chase lock failed")?;
+        if slot.as_ref() != Some(&chase) {
+            return Ok(());
+        }
+        match &decision {
+            Decision::Wait => {}
+            Decision::Cancel => cancel_attacks(&self.repeat, &self.commands),
+            Decision::Stop => {
+                *self.intent.lock().map_err(|_| "Intent lock failed")? =
+                    Some(crate::movement::Plan::Stop { epoch: me.epoch });
+            }
+            Decision::Engage { facing } => {
+                let flags = self
+                    .state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?
+                    .status_flags();
+                let request = if status
+                    .items
+                    .iter()
+                    .any(|i| i.slot == 4 && i.kind / 1000 == 500)
+                {
+                    crate::combat::shoot
+                } else {
+                    crate::combat::attack
+                };
+                let Ok(bytes) = request(movement.identity, chase.target, me.position) else {
+                    // An unbuildable request must not take the session down.
+                    *slot = None;
+                    return Ok(());
+                };
+                {
+                    let mut queue = self
+                        .commands
+                        .lock()
+                        .map_err(|_| "Command queue lock failed")?;
+                    if queue.len() >= 16 {
+                        return Ok(());
+                    }
+                    queue.push_back(bytes);
+                }
+                self.entities
+                    .lock()
+                    .map_err(|_| "Entity lock failed")?
+                    .set_attack_duration(chase.attack_clip);
+                *self.intent.lock().map_err(|_| "Intent lock failed")? = Some(match facing {
+                    Some(facing) => crate::movement::Plan::Face {
+                        epoch: me.epoch,
+                        facing: *facing,
+                    },
+                    None => crate::movement::Plan::Stop { epoch: me.epoch },
+                });
+                if chase.repeating {
+                    *self.repeat.lock().map_err(|_| "Attack lock failed")? =
+                        Some(crate::combat::Repeat {
+                            target: chase.target,
+                            epoch: me.epoch,
+                            map: me.map,
+                            interval: chase.attack_clip,
+                            next: now + crate::combat::attack_duration(chase.attack_clip, flags),
+                        });
+                }
+            }
+            Decision::Disengage => cancel_attacks(&self.repeat, &self.commands),
+            Decision::Approach { goal, cells } => {
+                if chase.goal != Some(*goal) {
+                    cancel_attacks(&self.repeat, &self.commands);
+                    *self.intent.lock().map_err(|_| "Intent lock failed")? =
+                        Some(crate::movement::Plan::Route {
+                            epoch: chase.epoch,
+                            from: me.position,
+                            cells: cells.clone(),
+                            running: chase.running,
+                            durations: chase.durations,
+                        });
+                }
+            }
+        }
+        *slot = chase.after(&decision, now);
+        Ok(())
+    }
     fn pump_attack(&self) -> Result<()> {
         let requested = self
             .repeat
@@ -1118,6 +1395,7 @@ impl Worker {
         if let Some(packet) = packet {
             self.send(packet)?;
         }
+        self.pump_chase()?;
         self.pump_attack()?;
         let active = self
             .movement
@@ -1280,7 +1558,10 @@ impl Worker {
             .lock()
             .map_err(|_| "Creation state lock failed")? = creation;
         let ip = std::str::from_utf8(packet::fixed(&redirect, 12)?)?.parse::<IpAddr>()?;
-        let game_address = login.game_override.unwrap_or(SocketAddr::new(ip, 5816));
+        let game_address = match login.game_override {
+            Some(address) => address,
+            None => redirect_address(ip)?,
+        };
         let mut ack = [0; 28];
         ack[..2].copy_from_slice(&28_u16.to_le_bytes());
         ack[2..4].copy_from_slice(&1052_u16.to_le_bytes());
@@ -1309,7 +1590,7 @@ impl Worker {
         self.read(&mut game, &mut hello[15..], deadline)?;
         bootstrap.decrypt(&mut hello[15..]);
         let greeting = packet::greeting(&hello)?;
-        let (public, mut key) = exchange(&greeting)?;
+        let (public, key) = exchange(&greeting)?;
         let mut prefix = [0; 7];
         random(&mut prefix)?;
         let mut junk = [0; 12];
@@ -1328,7 +1609,7 @@ impl Worker {
             iv: greeting.client_iv,
             index: 0,
         };
-        key.fill(0);
+        drop(key);
         let mut admission = vec![0; 28];
         admission[..2].copy_from_slice(&28_u16.to_le_bytes());
         admission[2..4].copy_from_slice(&1052_u16.to_le_bytes());
@@ -1475,7 +1756,10 @@ impl Worker {
                         facing: action.facing,
                     };
                     entry.location = Some(location);
-                    self.portal_deadline.take();
+                    // The pause below normally ends in `world_ready`; the
+                    // deadline resumes the worker if the host never calls it.
+                    self.portal_deadline
+                        .replace(Some(Instant::now() + TRANSFER_PAUSE_LIMIT));
                     {
                         let mut movement = self
                             .movement
@@ -1492,6 +1776,8 @@ impl Worker {
                         .lock()
                         .map_err(|_| "Command queue lock failed")?
                         .clear();
+                    *self.chase.lock().map_err(|_| "Chase lock failed")? = None;
+                    *self.grid.lock().map_err(|_| "Walk grid lock failed")? = None;
                     self.dialog
                         .lock()
                         .map_err(|_| "Dialog state lock failed")?
@@ -1535,6 +1821,7 @@ impl Worker {
                     self.send(packet)?;
                 }
                 if action.subtype == 132 {
+                    crate::trace::line(format_args!("1010/132 despawn id={}", action.identity));
                     self.entities
                         .lock()
                         .map_err(|_| "Entity state lock failed")?
@@ -1576,6 +1863,12 @@ impl Worker {
                     ));
             } else if packet::word(&packet, 2)? == 1022 {
                 let interaction = crate::combat::Interaction::decode(&packet)?;
+                if interaction.kind == 14 {
+                    crate::trace::line(format_args!(
+                        "1022 die actor={} target={}",
+                        interaction.actor, interaction.target
+                    ));
+                }
                 if interaction.kind == 14
                     && self
                         .movement
@@ -1631,8 +1924,28 @@ impl Worker {
                     .lock()
                     .map_err(|_| "Character state lock failed")?;
                 state.receive(&packet)?;
+                let leveled = state.take_level_up();
+                if leveled {
+                    // Server-confirmed rise: the native client prints StrRes 100035 and runs
+                    // the effect locally (0x4a8902); a full message list is not fatal.
+                    let _ = state.message(crate::state::LEVEL_UP_MESSAGE.to_owned());
+                }
                 if let Some(snapshot) = state.snapshot() {
                     character_info = Some(snapshot.character);
+                }
+                drop(state);
+                if leveled && let Some(identity) = character_info.as_ref().map(|c| c.identity) {
+                    self.entities
+                        .lock()
+                        .map_err(|_| "Entity state lock failed")?
+                        .combat(crate::combat::Event::RoleEffect(
+                            crate::combat::RoleEffect {
+                                actor: identity,
+                                command: 10,
+                                names: vec![crate::state::LEVEL_UP_EFFECT.to_owned()],
+                                raw: Vec::new(),
+                            },
+                        ));
                 }
             } else if packet::word(&packet, 2)? == 2064 {
                 self.state
@@ -1672,6 +1985,10 @@ impl Worker {
                     .guild(crate::guild::Guild::decode(&packet)?);
             } else if packet::word(&packet, 2)? == 1101 {
                 let item = crate::ground::Item::decode(&packet)?;
+                crate::trace::line(format_args!(
+                    "1101 action={} id={} kind={} at {},{}",
+                    item.action, item.identity, item.kind, item.x, item.y
+                ));
                 if item.action == 3 {
                     self.entities
                         .lock()
@@ -1796,7 +2113,32 @@ impl Entry {
     }
 }
 
-fn exchange(greeting: &packet::Greeting) -> Result<(String, Vec<u8>)> {
+/// The account server names the game host; it can be any reachable address, but
+/// never one that cannot be a single server (unspecified, broadcast, multicast).
+fn redirect_address(ip: IpAddr) -> Result<SocketAddr> {
+    let broadcast = matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());
+    if ip.is_unspecified() || ip.is_multicast() || broadcast {
+        return Err("Account server redirected to an unusable game address".into());
+    }
+    Ok(SocketAddr::new(ip, 5816))
+}
+
+/// Key material that is overwritten when dropped, including on error paths.
+struct Wiped(Vec<u8>);
+impl std::ops::Deref for Wiped {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+fn exchange(greeting: &packet::Greeting) -> Result<(String, Wiped)> {
     let p = BigUint::parse_bytes(greeting.prime.as_bytes(), 16).ok_or("Invalid DH prime")?;
     let peer =
         BigUint::parse_bytes(greeting.public.as_bytes(), 16).ok_or("Invalid DH public key")?;
@@ -1808,12 +2150,12 @@ fn exchange(greeting: &packet::Greeting) -> Result<(String, Vec<u8>)> {
     let private = BigUint::from_bytes_be(&exponent) + BigUint::from(2_u8);
     exponent.fill(0);
     let public = BigUint::from(5_u8).modpow(&private, &p);
-    let minimal = peer.modpow(&private, &p).to_bytes_be();
+    let minimal = Wiped(peer.modpow(&private, &p).to_bytes_be());
     if minimal.is_empty() || minimal.len() > 64 {
         return Err("Invalid native shared-secret width".into());
     }
-    let mut key = vec![0; 64];
-    key[..minimal.len()].copy_from_slice(&minimal);
+    let mut key = Wiped(vec![0; 64]);
+    key.0[..minimal.len()].copy_from_slice(&minimal);
     let mut public = public.to_str_radix(16).to_ascii_uppercase();
     if public.len() % 2 != 0 {
         public.insert(0, '0');
@@ -1842,6 +2184,43 @@ fn random(bytes: &mut [u8]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_redirects_reject_addresses_that_cannot_be_one_server() {
+        use super::redirect_address;
+        for bad in ["0.0.0.0", "255.255.255.255", "224.0.0.1", "::", "ff02::1"] {
+            assert!(redirect_address(bad.parse().unwrap()).is_err(), "{bad}");
+        }
+        for good in ["127.0.0.1", "192.168.1.20", "203.0.113.9", "2001:db8::1"] {
+            assert_eq!(
+                redirect_address(good.parse().unwrap()).unwrap().port(),
+                5816
+            );
+        }
+    }
+    #[test]
+    fn wiped_secret_derefs_as_a_slice() {
+        let wiped = super::Wiped(vec![7; 8]);
+        let alias: &[u8] = &wiped;
+        assert_eq!(alias, &[7; 8]);
+    }
+    #[test]
+    fn terminal_failure_is_delivered_after_a_full_queue_drains() {
+        use super::{Event, Phase, deliver_final};
+        use std::{sync::mpsc, thread, time::Duration};
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender
+            .try_send(Event::Phase(Phase::ConnectingAccount))
+            .unwrap();
+        let reader = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            let first = receiver.recv().unwrap();
+            (first, receiver.recv().unwrap())
+        });
+        deliver_final(&sender, Event::Failed("lost".into()));
+        let (first, second) = reader.join().unwrap();
+        assert!(matches!(first, Event::Phase(_)));
+        assert!(matches!(second, Event::Failed(message) if message == "lost"));
+    }
     #[test]
     fn cancelling_an_attack_discards_unsent_melee_and_bow_but_keeps_other_commands() {
         let repeat = std::sync::Mutex::new(Some(crate::combat::Repeat {

@@ -49,7 +49,8 @@ impl Entities {
             return Ok(());
         }
         if self.npcs.len() >= 512 && !self.npcs.contains_key(&npc.identity) {
-            return Err("NPC visibility set exceeds capacity".into());
+            // Over the visibility bound: show nothing new rather than end the session.
+            return Ok(());
         }
         self.npcs.insert(npc.identity, npc);
         self.revision = self.revision.wrapping_add(1);
@@ -126,6 +127,7 @@ impl Entities {
                 | crate::combat::Event::PickupStarted { actor, .. } => {
                     *actor == self.local_identity
                 }
+                crate::combat::Event::CastStarted { actor, .. } => *actor == self.local_identity,
                 crate::combat::Event::Interaction(p) | crate::combat::Event::AttackStarted(p) => {
                     p.actor == self.local_identity || p.target == self.local_identity
                 }
@@ -152,7 +154,8 @@ impl Entities {
     }
     pub fn spawn(&mut self, spawn: crate::actors::Spawn) -> Result<()> {
         if self.actors.len() >= 512 && !self.actors.contains_key(&spawn.identity) {
-            return Err("Actor visibility exceeds capacity".into());
+            // Over the visibility bound: show nothing new rather than end the session.
+            return Ok(());
         }
         if self
             .actors
@@ -210,6 +213,10 @@ impl Entities {
             a.attributes = attributes;
             a.attribute_trailer = batch.trailer;
             if let Some(flags) = flags {
+                crate::trace::line(format_args!(
+                    "1017 actor={} flags={flags:#x}",
+                    batch.identity
+                ));
                 a.status_flags(flags, std::time::Instant::now());
             }
             if let Some(value) = lookface {
@@ -337,13 +344,10 @@ mod tests {
                 )
                 .unwrap();
         }
-        assert!(
-            entities
-                .spawn(
-                    crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(513)).unwrap()
-                )
-                .is_err()
-        );
+        entities
+            .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(513)).unwrap())
+            .unwrap();
+        assert!(entities.actor(513).is_none());
         for _ in 0..80 {
             entities.combat(crate::combat::Event::Interaction(
                 crate::combat::Interaction::decode(
@@ -396,7 +400,15 @@ mod tests {
         assert_eq!(snapshot.npcs.len(), 512);
         entities.upsert(npc(1)).unwrap();
         assert!(entities.snapshot(Some(snapshot.revision)).is_none());
-        assert!(entities.upsert(npc(513)).is_err());
+        entities.upsert(npc(513)).unwrap();
+        assert!(
+            entities
+                .snapshot(None)
+                .unwrap()
+                .npcs
+                .iter()
+                .all(|n| n.identity != 513)
+        );
         let mut moved = npc(1);
         moved.x = 123;
         entities.upsert(moved).unwrap();

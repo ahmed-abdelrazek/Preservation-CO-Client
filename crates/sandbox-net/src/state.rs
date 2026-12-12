@@ -2,10 +2,20 @@
 use crate::{Result, packet};
 use std::collections::BTreeMap;
 
+/// Native level-up presentation (client 0x4a8902): StrRes 100035 on the system channel,
+/// role effect "LevelUp" and "sound/levelup.wav".
+pub const LEVEL_UP_MESSAGE: &str = "Congratulations! You've leveled up!";
+pub const LEVEL_UP_EFFECT: &str = "LevelUp";
+pub const LEVEL_UP_SOUND: &str = "sound/levelup.wav";
+
 #[derive(Clone)]
 pub struct Snapshot {
+    pub status_icons: Vec<StatusIcon>,
     /// Presentation clock only; expiry never changes received status flags.
     pub xp_active_started: Option<std::time::Instant>,
+    /// When the active XP status began (native +0xfe4); unlike the display anchor above
+    /// it never moves on kills. Only the extra-time blocks count from it.
+    pub xp_active_since: Option<std::time::Instant>,
     pub xp_started: Option<std::time::Instant>,
     pub proficiencies: Vec<crate::combat::Proficiency>,
     pub skills: Vec<crate::combat::Skill>,
@@ -31,9 +41,31 @@ impl Snapshot {
                 .is_some_and(|start| start.elapsed() < std::time::Duration::from_secs(20))
     }
 }
+/// One StatusTips.ini entry fed by a server attribute (UserAttribMgr, native
+/// Conquer.exe 0x4e80c8 -> 0x4ced67). `seconds` counts from `received`
+/// (native stores time() at receipt, 0x4cdb16); never from the host calendar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StatusIcon {
+    pub id: u32,
+    /// Native display mode: 1 = expiry date, 2 = time remaining.
+    pub mode: u8,
+    pub seconds: u64,
+    pub received: std::time::Instant,
+}
+impl StatusIcon {
+    /// Whole seconds left, never below zero.
+    pub fn remaining(&self, now: std::time::Instant) -> u64 {
+        self.seconds
+            .saturating_sub(now.saturating_duration_since(self.received).as_secs())
+    }
+}
+/// Lucky status flags that keep the icon alive without a timer (0x4e8026 case 0x1a).
+const LUCKY_FLAGS: u64 = 0xC000_0000;
 #[derive(Default)]
 pub struct State {
+    status_icons: BTreeMap<u32, StatusIcon>,
     xp_active_started: Option<std::time::Instant>,
+    xp_active_since: Option<std::time::Instant>,
     xp_started: Option<std::time::Instant>,
     xp_clear_sent: bool,
     proficiencies: BTreeMap<u32, crate::combat::Proficiency>,
@@ -50,6 +82,8 @@ pub struct State {
     attributes: BTreeMap<u32, u64>,
     items: BTreeMap<u32, packet::ItemInfo>,
     attribute_trailer: Vec<u8>,
+    /// Set when the server raised the character's level; drained by the session worker.
+    level_up: bool,
 }
 impl State {
     pub fn status_flags(&self) -> u64 {
@@ -93,7 +127,8 @@ impl State {
                     return Ok(());
                 }
                 if self.ground.len() >= 1024 && !self.ground.contains_key(&item.identity) {
-                    return Err("Excessive visible ground items".into());
+                    // Over the visibility bound: ignore the extra item rather than end the session.
+                    return Ok(());
                 }
                 self.ground.insert(item.identity, item);
                 self.revision = self.revision.wrapping_add(1);
@@ -161,15 +196,14 @@ impl State {
                 }
             }
             5 | 6 => {
-                let slot = if action.kind == 6 {
-                    0
-                } else {
-                    let slot = u8::try_from(action.parameter)?;
-                    if !(1..=9).contains(&slot) {
-                        return Err("Invalid acknowledged equipment slot".into());
-                    }
-                    slot
-                };
+                // Both acknowledgements name an equipment slot in the parameter;
+                // kind 6 looks the item up by it, so slot 0 would match any
+                // unequipped bag item.
+                let named = u8::try_from(action.parameter)?;
+                if !(1..=9).contains(&named) {
+                    return Err("Invalid acknowledged equipment slot".into());
+                }
+                let slot = if action.kind == 6 { 0 } else { named };
                 let item = if action.kind == 6 {
                     self.items
                         .values()
@@ -223,7 +257,9 @@ impl State {
     pub fn initialize(&mut self, character: packet::UserInfo) -> Result<()> {
         self.xp_started = None;
         self.xp_active_started = None;
+        self.xp_active_since = None;
         self.xp_clear_sent = false;
+        self.status_icons.clear();
         self.proficiencies.clear();
         self.skills.clear();
         self.guild = None;
@@ -265,10 +301,65 @@ impl State {
         self.appearance_revision = self.appearance_revision.wrapping_add(1);
         Ok(())
     }
+    /// True once after the server raised the level (never set locally).
+    pub fn take_level_up(&mut self) -> bool {
+        std::mem::take(&mut self.level_up)
+    }
+    fn track_status_icon(&mut self, kind: u32) {
+        let value = self.attributes.get(&kind).copied().unwrap_or(0);
+        let now = std::time::Instant::now();
+        match kind {
+            // 18 heaven blessing (date), 19 double EXP and 21 curse (time left).
+            18 | 19 | 21 => {
+                if value == 0 {
+                    self.status_icons.remove(&kind);
+                } else {
+                    self.status_icons.insert(
+                        kind,
+                        StatusIcon {
+                            id: kind,
+                            mode: if kind == 18 { 1 } else { 2 },
+                            seconds: value.min(u64::from(u32::MAX)),
+                            received: now,
+                        },
+                    );
+                }
+            }
+            // 29 lucky time is milliseconds; the lucky status flags also show it.
+            26 | 29 => {
+                let milliseconds = self.attributes.get(&29).copied().unwrap_or(0);
+                if milliseconds != 0 || self.status_flags() & LUCKY_FLAGS != 0 {
+                    let received = match self.status_icons.get(&29) {
+                        Some(old) if kind == 26 => old.received,
+                        _ => now,
+                    };
+                    let seconds = if kind == 26 && self.status_icons.contains_key(&29) {
+                        self.status_icons[&29].seconds
+                    } else {
+                        milliseconds / 1000
+                    };
+                    self.status_icons.insert(
+                        29,
+                        StatusIcon {
+                            id: 29,
+                            mode: 2,
+                            seconds,
+                            received,
+                        },
+                    );
+                } else {
+                    self.status_icons.remove(&29);
+                }
+            }
+            _ => {}
+        }
+    }
     pub fn snapshot(&self) -> Option<Snapshot> {
         Some(Snapshot {
+            status_icons: self.status_icons.values().copied().collect(),
             xp_started: self.xp_started,
             xp_active_started: self.xp_active_started,
+            xp_active_since: self.xp_active_since,
             proficiencies: self.proficiencies.values().cloned().collect(),
             skills: self.skills.values().cloned().collect(),
             guild: self.guild.clone(),
@@ -331,6 +422,33 @@ impl State {
         }
     }
     pub fn combat(&mut self, p: &crate::combat::Interaction) {
+        self.combat_at(p, std::time::Instant::now());
+    }
+    /// Native Conquer.exe 0x4be685 (kind 14, hero kills a creature) calls 0x4a8e8c,
+    /// which moves the active-XP display anchor forward by 800 ms (status 0x40000) or
+    /// 1000 ms (0x800000) and clamps it to the current time, so a kill refills the bar
+    /// by that amount up to a full window. Presentation only: the server still owns
+    /// the buff and its removal.
+    fn combat_at(&mut self, p: &crate::combat::Interaction, now: std::time::Instant) {
+        if p.kind == 14
+            && self
+                .character
+                .as_ref()
+                .is_some_and(|c| c.identity == p.actor)
+            && (400_001..500_000).contains(&p.target) | (500_001..600_000).contains(&p.target)
+            && let Some(start) = self.xp_active_started
+        {
+            let extension = match self.status_flags() {
+                f if f & 0x40000 != 0 => 800,
+                f if f & 0x800000 != 0 => 1000,
+                _ => 0,
+            };
+            let moved = (start + std::time::Duration::from_millis(extension)).min(now);
+            if extension != 0 && moved != start {
+                self.xp_active_started = Some(moved);
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
         if p.kind == 14
             && self
                 .character
@@ -445,8 +563,11 @@ impl State {
                 let current = value & mask;
                 if current == 0 {
                     self.xp_active_started = None;
+                    self.xp_active_since = None;
                 } else if previous != current {
-                    self.xp_active_started = Some(std::time::Instant::now());
+                    let now = std::time::Instant::now();
+                    self.xp_active_started = Some(now);
+                    self.xp_active_since = Some(now);
                 }
                 let ready = value & 16 != 0;
                 if !ready || self.attributes.get(&26).is_none_or(|old| old & 16 == 0) {
@@ -455,9 +576,17 @@ impl State {
                 }
             }
             self.attributes.insert(kind, value);
+            self.track_status_icon(kind);
             self.revision = self.revision.wrapping_add(1);
             if [7, 12, 27].contains(&kind) {
                 self.appearance_revision = self.appearance_revision.wrapping_add(1);
+            }
+            if kind == 13 {
+                let known = self.character.as_ref().map_or(0, |c| c.level);
+                // Only a rise above a known level counts; the first value is just state.
+                if known != 0 && value > u64::from(known) && value <= u64::from(u8::MAX) {
+                    self.level_up = true;
+                }
             }
             let c = self.character.as_mut().expect("checked local character");
             match kind {
@@ -582,15 +711,94 @@ mod tests {
                 .is_none()
         );
         assert_eq!(state.status_flags(), 0x800000);
+        // The block clock starts with the activation and ignores the repeated echo.
+        let since = state.snapshot().unwrap().xp_active_since;
+        assert_eq!(since, Some(active));
         bytes[16..24].fill(0);
         state.receive(&bytes).unwrap();
         assert!(state.snapshot().unwrap().xp_active_started.is_none());
+        assert!(state.snapshot().unwrap().xp_active_since.is_none());
         bytes[16..24].copy_from_slice(&0x800000u64.to_le_bytes());
         state.receive(&bytes).unwrap();
         assert!(state.snapshot().unwrap().xp_active_started.is_some());
+        assert!(state.snapshot().unwrap().xp_active_since.is_some());
         let character = state.snapshot().unwrap().character;
         state.initialize(character).unwrap();
         assert!(state.snapshot().unwrap().xp_active_started.is_none());
+        assert!(state.snapshot().unwrap().xp_active_since.is_none());
+    }
+    #[test]
+    fn hero_kills_refill_the_active_xp_bar_by_the_native_amount_and_clamp_at_full() {
+        use std::time::Duration;
+        let mut state = State::default();
+        state
+            .initialize(packet::UserInfo {
+                identity: 42,
+                name: "Fixture".into(),
+                mate: String::new(),
+                lookface: 1003,
+                level: 130,
+                profession: 15,
+                hair: 0,
+                health: 100,
+                raw: vec![0; 75],
+            })
+            .unwrap();
+        let kill = |actor: u32, target: u32, kind: u16| crate::combat::Interaction {
+            timestamp: 0,
+            actor,
+            target,
+            position: [0, 0],
+            kind,
+            value: 0,
+            extra: 0,
+            raw: Vec::new(),
+        };
+        let t0 = std::time::Instant::now();
+        let now = t0 + Duration::from_secs(10);
+        // Cyclone (0x800000): +1000 ms of remaining time per kill.
+        state.attributes.insert(26, 0x800000);
+        state.xp_active_started = Some(t0);
+        state.xp_active_since = Some(t0);
+        state.combat_at(&kill(42, 450_000, 14), now);
+        assert_eq!(
+            state.xp_active_started,
+            Some(t0 + Duration::from_millis(1000))
+        );
+        // The activation time (used by the extra-time blocks) never moves on kills.
+        assert_eq!(state.xp_active_since, Some(t0));
+        // Super (0x40000) wins over Cyclone and adds 800 ms.
+        state.attributes.insert(26, 0x840000);
+        state.combat_at(&kill(42, 550_000, 14), now);
+        assert_eq!(
+            state.xp_active_started,
+            Some(t0 + Duration::from_millis(1800))
+        );
+        // Not a hero kill, not a creature id (boundaries excluded), or not kind 14.
+        let before = state.xp_active_started;
+        for e in [
+            kill(7, 450_000, 14),
+            kill(42, 400_000, 14),
+            kill(42, 500_000, 14),
+            kill(42, 600_000, 14),
+            kill(42, 1_000_100, 14),
+            kill(42, 450_000, 2),
+        ] {
+            state.combat_at(&e, now);
+        }
+        assert_eq!(state.xp_active_started, before);
+        // The anchor never passes "now": a full bar stays full.
+        state.xp_active_started = Some(now - Duration::from_millis(300));
+        state.combat_at(&kill(42, 450_000, 14), now);
+        assert_eq!(state.xp_active_started, Some(now));
+        // No active buff: nothing to extend, and without either flag nothing moves.
+        state.xp_active_started = None;
+        state.combat_at(&kill(42, 450_000, 14), now);
+        assert!(state.xp_active_started.is_none());
+        state.attributes.insert(26, 0x10);
+        state.xp_active_started = Some(t0);
+        state.combat_at(&kill(42, 450_000, 14), now);
+        assert_eq!(state.xp_active_started, Some(t0));
     }
     #[test]
     fn removal_actions_cannot_remove_another_characters_skills() {
@@ -701,6 +909,16 @@ mod tests {
         let revision = s.revision;
         assert!(s.item_action(action(101, 99, 5)).is_err());
         assert_eq!(s.revision, revision);
+        // An unequip naming slot 0 must not rewrite an unrelated bag item.
+        s.item(item(102, 410339, 0)).unwrap();
+        let revision = s.revision;
+        assert!(s.item_action(action(0, 0, 6)).is_err());
+        assert!(s.item_action(action(0, 10, 6)).is_err());
+        assert_eq!(
+            (s.items[&102].slot, s.items[&102].mode, s.revision),
+            (0, 1, revision)
+        );
+        s.item_action(action(102, 0, 3)).unwrap();
         s.item_action(action(100, 4, 18)).unwrap();
         assert!(!s.items.contains_key(&100));
         s.item_action(action(101, 0, 3)).unwrap();
@@ -721,6 +939,109 @@ mod tests {
         let length = b.len() as u16;
         b[..2].copy_from_slice(&length.to_le_bytes());
         b
+    }
+    #[test]
+    fn attribute_batches_reject_every_truncation_and_bad_count() {
+        let valid = update(42, &[(0, 90), (1, 100), (26, 7)]);
+        assert_eq!(decode(&valid).unwrap().updates.len(), 3);
+        for n in 0..valid.len() {
+            assert!(decode(&valid[..n]).is_err(), "prefix of {n} bytes");
+        }
+        let mut longer = valid.clone();
+        longer.push(0);
+        let length = longer.len() as u16;
+        longer[..2].copy_from_slice(&length.to_le_bytes());
+        assert!(decode(&longer).is_err());
+        for count in [0_u32, 85, u32::MAX] {
+            let mut bad = valid.clone();
+            bad[8..12].copy_from_slice(&count.to_le_bytes());
+            assert!(decode(&bad).is_err(), "count {count}");
+        }
+    }
+    #[test]
+    fn only_a_confirmed_level_rise_flags_a_level_up_once() {
+        let mut s = State::default();
+        s.initialize(packet::UserInfo {
+            identity: 42,
+            name: "Fixture".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 50,
+            profession: 10,
+            hair: 0,
+            health: 100,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+        s.receive(&update(42, &[(13, 50)])).unwrap();
+        assert!(!s.take_level_up(), "equal level");
+        s.receive(&update(42, &[(13, 49)])).unwrap();
+        assert!(!s.take_level_up(), "lower level");
+        s.receive(&update(42, &[(13, 50)])).unwrap();
+        s.receive(&update(42, &[(13, 51)])).unwrap();
+        assert!(s.take_level_up());
+        assert!(!s.take_level_up(), "flag drains once");
+        s.receive(&update(77, &[(13, 99)])).unwrap();
+        assert!(!s.take_level_up(), "another actor");
+    }
+    #[test]
+    fn status_attributes_feed_icons_that_count_down_from_receipt() {
+        let mut s = State::default();
+        s.initialize(packet::UserInfo {
+            identity: 42,
+            name: "Fixture".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 50,
+            profession: 10,
+            hair: 0,
+            health: 100,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+        s.receive(&update(42, &[(19, 3600), (18, 90_000), (21, 5)]))
+            .unwrap();
+        let icons = s.snapshot().unwrap().status_icons;
+        let ids: Vec<_> = icons.iter().map(|i| (i.id, i.mode, i.seconds)).collect();
+        assert_eq!(ids, [(18, 1, 90_000), (19, 2, 3600), (21, 2, 5)]);
+        let later = icons[2].received + std::time::Duration::from_secs(8);
+        assert_eq!(icons[2].remaining(later), 0);
+        assert_eq!(icons[1].remaining(later), 3592);
+        // The server clearing a status removes its icon.
+        s.receive(&update(42, &[(19, 0)])).unwrap();
+        assert_eq!(s.snapshot().unwrap().status_icons.len(), 2);
+        // Lucky: milliseconds, kept alive by its flags, removed when both are gone.
+        s.receive(&update(42, &[(29, 120_000)])).unwrap();
+        assert_eq!(
+            s.snapshot().unwrap().status_icons.last().unwrap().seconds,
+            120
+        );
+        s.receive(&update(42, &[(26, 0x4000_0000), (29, 0)]))
+            .unwrap();
+        assert!(
+            s.snapshot()
+                .unwrap()
+                .status_icons
+                .iter()
+                .any(|i| i.id == 29)
+        );
+        s.receive(&update(42, &[(26, 0)])).unwrap();
+        assert!(
+            s.snapshot()
+                .unwrap()
+                .status_icons
+                .iter()
+                .all(|i| i.id != 29)
+        );
+        // Another actor's attributes never create local icons.
+        s.receive(&update(77, &[(19, 50)])).unwrap();
+        assert!(
+            s.snapshot()
+                .unwrap()
+                .status_icons
+                .iter()
+                .all(|i| i.id != 19)
+        );
     }
     #[test]
     fn unknown_64_bit_values_survive_and_bad_batches_never_partially_apply() {

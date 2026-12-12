@@ -37,16 +37,31 @@ pub struct Scene<'a> {
 }
 
 struct Texture {
+    texture: wgpu::Texture,
     bind: wgpu::BindGroup,
     size: [f32; 2],
+    /// Renderer frame that last submitted or uploaded this texture.
+    used: std::cell::Cell<u64>,
 }
 pub struct Renderer {
     map_effects: Vec<crate::world_effects::Instance>,
     ground_items: Vec<(sandbox_net::ground::Item, String)>,
+    ground_hover: Option<u32>,
+    hover_npc: Option<u32>,
+    hover_actor: Option<u32>,
+    ground_names: HashMap<u32, String>,
+    ground_labels: HashMap<u32, String>,
     hud: Option<(u64, [f32; 4])>,
     hud_foreground: bool,
+    hud_tooltip: Option<[f32; 4]>,
+    hud_drag: Option<(String, [f32; 4])>,
+    tooltip_revision: Option<u64>,
     hud_item_use: Option<(usize, [f32; 4])>,
     hud_xp_bar: Option<([f32; 4], usize)>,
+    /// Extra-time XP blocks: art frame and screen rectangles.
+    hud_xp_blocks: Option<(usize, Vec<[f32; 4]>)>,
+    hud_status: Vec<(String, [f32; 4])>,
+    status_fit: HashMap<String, ([f32; 2], f32)>,
     portrait_rect: Option<[f32; 4]>,
     portrait_fit: Option<crate::paperdoll::Fit>,
     equipment_revision: Option<u64>,
@@ -59,6 +74,9 @@ pub struct Renderer {
     warm_target: Option<wgpu::TextureView>,
     zoom: crate::scene_zoom::SceneZoom,
     zoom_anchor: [f32; 2],
+    /// Windows display scale (physical pixels per logical unit). All layout, input and
+    /// quads use logical units; only the surface, depth and scissors are physical.
+    scale: f32,
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -72,12 +90,16 @@ pub struct Renderer {
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: u64,
     textures: HashMap<String, Texture>,
+    linear_sampler: wgpu::Sampler,
+    nearest_sampler: wgpu::Sampler,
+    frame: u64,
     missing: HashSet<String>,
     minimap: Option<crate::minimap::Minimap>,
     minimap_map: Option<u32>,
     front_revision: Option<u64>,
     world_dialog_revision: Option<u64>,
     server_name: String,
+    banner_scale: f32,
     npc_labels: HashMap<u32, String>,
     actor_labels: HashMap<u32, String>,
     combat_labels: HashSet<String>,
@@ -96,6 +118,7 @@ impl Renderer {
             .request_device(&wgpu::DeviceDescriptor::default())
             .await?;
         let size = window.inner_size();
+        let scale = crate::display_scale::clamp_scale(window.scale_factor()) as f32;
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("No surface format")?;
@@ -205,12 +228,27 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let sampler = |filter| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: filter,
+                min_filter: filter,
+                ..Default::default()
+            })
+        };
+        let linear_sampler = sampler(wgpu::FilterMode::Linear);
+        let nearest_sampler = sampler(wgpu::FilterMode::Nearest);
         Ok(Self {
             map_effects: Vec::new(),
             hud: None,
             hud_foreground: false,
+            hud_tooltip: None,
+            hud_drag: None,
+            tooltip_revision: None,
             hud_item_use: None,
             hud_xp_bar: None,
+            hud_xp_blocks: None,
+            hud_status: Vec::new(),
+            status_fit: HashMap::new(),
             portrait_rect: None,
             portrait_fit: None,
             equipment_revision: None,
@@ -234,18 +272,31 @@ impl Renderer {
             vertex_buffer,
             vertex_capacity,
             textures: HashMap::new(),
+            linear_sampler,
+            nearest_sampler,
+            frame: 0,
             missing: HashSet::new(),
             minimap: None,
             minimap_map: None,
             front_revision: None,
             world_dialog_revision: None,
             server_name: "Local preview".into(),
+            banner_scale: 1.0,
             npc_labels: HashMap::new(),
             actor_labels: HashMap::new(),
             combat_labels: HashSet::new(),
             ground_items: Vec::new(),
+            ground_hover: None,
+            hover_npc: None,
+            hover_actor: None,
+            ground_names: HashMap::new(),
+            ground_labels: HashMap::new(),
             zoom: crate::scene_zoom::SceneZoom::default(),
-            zoom_anchor: [size.width as f32 * 0.5, size.height as f32 * 0.5],
+            zoom_anchor: [
+                size.width as f32 / scale * 0.5,
+                size.height as f32 / scale * 0.5,
+            ],
+            scale,
         })
     }
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -258,12 +309,44 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
         self.depth = depth(&self.device, &self.config);
     }
+    /// Viewport in logical units: the surface size divided by the display scale.
+    fn logical(&self) -> [f32; 2] {
+        [
+            self.config.width as f32 / self.scale,
+            self.config.height as f32 / self.scale,
+        ]
+    }
+    pub fn set_scale(&mut self, scale: f64) {
+        let scale = crate::display_scale::clamp_scale(scale) as f32;
+        if scale != self.scale {
+            // World labels are rasterized per scale; rebuild them on the next draw.
+            self.textures.retain(|name, _| {
+                !(name == "@label"
+                    || name.starts_with("@ground-name/")
+                    || name.starts_with("@actor-label/")
+                    || name.starts_with("@npc-label/")
+                    || name.starts_with("@damage/"))
+            });
+            self.actor_labels.clear();
+            self.ground_labels.clear();
+            self.npc_labels.clear();
+            self.combat_labels.clear();
+        }
+        self.scale = scale;
+    }
     pub fn set_server_name(&mut self, name: &str) -> Result<()> {
         self.set_world_info(&crate::world_info::line(name, None, None, None, None))
     }
     pub fn set_world_info(&mut self, line: &str) -> Result<()> {
-        if self.server_name != line || !self.textures.contains_key("@build") {
-            self.upload("@build", crate::labels::status_banner(line)?);
+        if self.server_name != line
+            || !self.textures.contains_key("@build")
+            || self.banner_scale != self.scale
+        {
+            self.upload(
+                "@build",
+                crate::labels::status_banner_scaled(line, self.scale)?,
+            );
+            self.banner_scale = self.scale;
             self.server_name = line.to_owned();
         }
         Ok(())
@@ -317,12 +400,30 @@ impl Renderer {
     ) {
         let crate::world_ui::GpuLayers {
             xp_bar,
+            xp_blocks: (block_art, blocks),
             image,
             foreground,
+            tooltip,
+            drag,
             revision,
             equipment,
+            status_effects,
             item_use: (use_frames, activation),
         } = layers;
+        self.hud_status = status_effects
+            .into_iter()
+            .map(|(name, r)| {
+                (
+                    name,
+                    [
+                        rect[0] + r[0] * rect[2] / image.width() as f32,
+                        rect[1] + r[1] * rect[3] / image.height() as f32,
+                        r[2] * rect[2] / image.width() as f32,
+                        r[3] * rect[3] / image.height() as f32,
+                    ],
+                )
+            })
+            .collect();
         if xp_bar.is_some() && !self.textures.contains_key("@xp-bar") {
             let palette = image::RgbaImage::from_fn(511, 1, |x, _| {
                 image::Rgba(crate::xp_timer::palette(x as usize))
@@ -340,9 +441,32 @@ impl Renderer {
                 index,
             )
         });
+        if !block_art.is_empty() && !self.textures.contains_key("@xp-block/0") {
+            for (frame, art) in block_art.iter().enumerate() {
+                self.upload(&format!("@xp-block/{frame}"), art);
+            }
+        }
+        self.hud_xp_blocks = blocks.and_then(|(frame, positions)| {
+            let art = block_art.get(frame)?;
+            let (w, h) = (art.width() as f32, art.height() as f32);
+            Some((
+                frame,
+                positions
+                    .into_iter()
+                    .map(|p| {
+                        [
+                            rect[0] + p[0] * rect[2] / image.width() as f32,
+                            rect[1] + p[1] * rect[3] / image.height() as f32,
+                            w * rect[2] / image.width() as f32,
+                            h * rect[3] / image.height() as f32,
+                        ]
+                    })
+                    .collect(),
+            ))
+        });
         if !self.textures.contains_key("@item-use/0") {
             for (frame, image) in use_frames.iter().enumerate() {
-                self.upload(&format!("@item-use/{frame}"), image.clone());
+                self.upload(&format!("@item-use/{frame}"), image);
             }
         }
         self.hud_item_use = activation.map(|(frame, r)| {
@@ -360,7 +484,7 @@ impl Renderer {
             if self.equipment_revision != Some(slot_revision) {
                 for (i, slot) in slots.iter().enumerate() {
                     for (frame, image) in slot.frames.iter().enumerate() {
-                        self.upload(&format!("@equipment-slot/{i}/{frame}"), image.clone());
+                        self.upload(&format!("@equipment-slot/{i}/{frame}"), image);
                     }
                 }
                 self.equipment_revision = Some(slot_revision);
@@ -393,19 +517,48 @@ impl Renderer {
             self.equipment_started = None;
         }
         if self.hud.is_none_or(|(previous, _)| previous != revision) {
-            self.upload("@hud", image.clone());
+            self.upload("@hud", image);
             if let Some(image) = foreground {
-                self.upload("@hud-foreground", image.clone());
+                self.upload("@hud-foreground", image);
             }
         }
         self.hud_foreground = foreground.is_some();
+        // Pointer-following layers: `revision` covers the tooltip image, and
+        // only their position changes per pointer move.
+        let to_screen = |origin: [f32; 2], size: [u32; 2]| {
+            [
+                rect[0] + origin[0] * rect[2] / image.width() as f32,
+                rect[1] + origin[1] * rect[3] / image.height() as f32,
+                size[0] as f32 * rect[2] / image.width() as f32,
+                size[1] as f32 * rect[3] / image.height() as f32,
+            ]
+        };
+        if let Some((tip, origin)) = tooltip {
+            if self.tooltip_revision != Some(revision) {
+                self.upload("@hud-tooltip", tip);
+                self.tooltip_revision = Some(revision);
+            }
+            self.hud_tooltip = Some(to_screen(origin, [tip.width(), tip.height()]));
+        } else {
+            self.tooltip_revision = None;
+            self.hud_tooltip = None;
+        }
+        self.hud_drag = match drag {
+            Some((key, art, origin)) => {
+                if !self.textures.contains_key(&key) {
+                    self.upload(&key, art);
+                }
+                Some((key, to_screen(origin, [art.width(), art.height()])))
+            }
+            None => None,
+        };
         self.portrait_rect = portrait;
         self.hud = Some((revision, rect));
     }
     pub fn prepare_minimap(&mut self, map: u32, minimap: Option<crate::minimap::Minimap>) {
         if let Some(minimap) = &minimap {
             for (key, image) in &minimap.images {
-                self.upload(key, image.clone());
+                self.upload(key, image);
             }
         }
         self.minimap_map = Some(map);
@@ -455,11 +608,40 @@ impl Renderer {
         self.stream = Some(crate::texture_stream::Stream::start(assets)?);
         Ok(())
     }
-    fn upload(&mut self, path: &str, image: image::RgbaImage) {
+    fn upload(&mut self, path: &str, image: impl std::borrow::Borrow<image::RgbaImage>) {
+        let image: &image::RgbaImage = image.borrow();
         if image.width() > self.device.limits().max_texture_dimension_2d
             || image.height() > self.device.limits().max_texture_dimension_2d
         {
             self.missing.insert(path.to_owned());
+            return;
+        }
+        // Same-size refresh (animated front page, HUD revisions): write into
+        // the resident texture instead of creating a new texture, view and
+        // bind group every time.
+        if let Some(existing) = self.textures.get(path)
+            && existing.size == [image.width() as f32, image.height() as f32]
+        {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &existing.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                image.as_raw(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * image.width()),
+                    rows_per_image: Some(image.height()),
+                },
+                wgpu::Extent3d {
+                    width: image.width(),
+                    height: image.height(),
+                    depth_or_array_layers: 1,
+                },
+            );
+            existing.used.set(self.frame);
             return;
         }
         let texture = self.device.create_texture_with_data(
@@ -482,16 +664,11 @@ impl Renderer {
             image.as_raw(),
         );
         let view = texture.create_view(&Default::default());
-        let filter = if matches!(path, "@label" | "@build") {
-            wgpu::FilterMode::Nearest
+        let sampler = if matches!(path, "@label" | "@build") {
+            &self.nearest_sampler
         } else {
-            wgpu::FilterMode::Linear
+            &self.linear_sampler
         };
-        let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: filter,
-            min_filter: filter,
-            ..Default::default()
-        });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.layout,
@@ -502,25 +679,44 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(sampler),
                 },
             ],
         });
         self.textures.insert(
             path.to_owned(),
             Texture {
+                texture,
                 bind,
                 size: [image.width() as f32, image.height() as f32],
+                used: std::cell::Cell::new(self.frame),
             },
         );
     }
+    /// Marks resident textures as in use now, so a later trim keeps them.
+    pub fn touch_textures(&self, paths: &HashSet<String>) {
+        for path in paths {
+            if let Some(texture) = self.textures.get(path) {
+                texture.used.set(self.frame);
+            }
+        }
+    }
+    /// Frame counter for `trim_textures`; advances once per submitted frame.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+    /// Frees path-keyed textures (map, scene and actor art) that were neither
+    /// uploaded nor drawn since `floor`. Reserved `@` textures (HUD, labels,
+    /// shadow) are kept. Anything still needed is requested again on demand.
+    pub fn trim_textures(&mut self, floor: u64) -> usize {
+        let before = self.textures.len();
+        self.textures
+            .retain(|path, texture| path.starts_with('@') || texture.used.get() >= floor);
+        before - self.textures.len()
+    }
     pub fn camera(&self, map: &Map, position: [f32; 2]) -> [f32; 2] {
         let p = map.project(position);
-        crate::map::camera_origin(
-            p,
-            map.extent,
-            [self.config.width as f32, self.config.height as f32],
-        )
+        crate::map::camera_origin(p, map.extent, self.logical())
     }
     pub fn scroll_zoom(&mut self, lines: f32) {
         self.zoom.scroll(lines);
@@ -532,21 +728,15 @@ impl Renderer {
         self.zoom.unzoom_about(position, self.zoom_anchor)
     }
     pub fn minimap_contains(&self, position: [f32; 2]) -> bool {
-        self.minimap.as_ref().is_some_and(|m| {
-            m.contains(
-                position,
-                [self.config.width as f32, self.config.height as f32],
-            )
-        })
+        self.minimap
+            .as_ref()
+            .is_some_and(|m| m.contains(position, self.logical()))
     }
     pub fn minimap_pointer(&mut self, position: [f32; 2], down: bool) -> bool {
-        self.minimap.as_mut().is_some_and(|minimap| {
-            minimap.pointer(
-                position,
-                down,
-                [self.config.width as f32, self.config.height as f32],
-            )
-        })
+        let viewport = self.logical();
+        self.minimap
+            .as_mut()
+            .is_some_and(|minimap| minimap.pointer(position, down, viewport))
     }
     pub fn draw(
         &mut self,
@@ -574,7 +764,7 @@ impl Renderer {
         } = scene;
         let stream_done = started.elapsed();
         let camera = self.camera(map, player.position);
-        let viewport = [self.config.width as f32, self.config.height as f32];
+        let viewport = self.logical();
         let mut draws = Vec::new();
         for sprite in &map.sprites {
             let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
@@ -708,7 +898,11 @@ impl Renderer {
                 && p.kind == 14
                 && character.health == 0
             {
-                action = crate::action::Action::Dead;
+                action = scene
+                    .npcs
+                    .actors
+                    .death_actions(scene.npcs.local_identity)
+                    .air;
                 action_progress = Some(
                     (received.elapsed().as_secs_f32() / character.duration(action).as_secs_f32())
                         .min(1.),
@@ -720,6 +914,11 @@ impl Renderer {
             {
                 let elapsed = received.elapsed().as_secs_f32();
                 let attack = crate::action::Action::Attack;
+                if !crate::action::reaction_allowed(action, attack) {
+                    // Still stepping: the movement pose wins, never a swing pose
+                    // that would slide along the steps.
+                    break;
+                }
                 let duration = sandbox_net::combat::attack_duration(
                     character.duration(attack),
                     scene.npcs.actors.local_flags,
@@ -747,15 +946,7 @@ impl Renderer {
             player.position,
             character,
             std::time::Instant::now(),
-        ) && !(reaction == crate::action::Action::Pickup
-            && matches!(
-                player.action,
-                crate::action::Action::WalkLeft
-                    | crate::action::Action::WalkRight
-                    | crate::action::Action::RunLeft
-                    | crate::action::Action::RunRight
-                    | crate::action::Action::Jump
-            ))
+        ) && crate::action::reaction_allowed(action, reaction)
         {
             action = reaction;
             action_progress = Some(progress);
@@ -840,7 +1031,10 @@ impl Renderer {
             });
         }
         if !self.textures.contains_key("@label") {
-            self.upload("@label", crate::labels::image(character)?);
+            self.upload(
+                "@label",
+                crate::labels::image_scaled(character, self.scale)?,
+            );
         }
         draws.push(Draw {
             texture: "@label".into(),
@@ -862,10 +1056,14 @@ impl Renderer {
         self.draw_actors(assets, scene, time, &mut draws)?;
         self.draw_combat(assets, scene, &mut draws)?;
         if !self.show_names {
+            let npc = self.hover_npc.map(|id| format!("@npc-label/{id}"));
+            let actor = self.hover_actor.map(|id| format!("@actor-label/{id}"));
             draws.retain(|draw| {
                 draw.texture != "@label"
-                    && !draw.texture.starts_with("@npc-label/")
-                    && !draw.texture.starts_with("@actor-label/")
+                    && (!draw.texture.starts_with("@npc-label/")
+                        || Some(&draw.texture) == npc.as_ref())
+                    && (!draw.texture.starts_with("@actor-label/")
+                        || Some(&draw.texture) == actor.as_ref())
             });
         }
         let actors_done = started.elapsed();
@@ -883,7 +1081,12 @@ impl Renderer {
         }
         draws.push(Draw {
             texture: "@build".into(),
-            vertices: quad([4.0, 3.0], self.textures["@build"].size, viewport),
+            vertices: {
+                // Texture pixels are physical: draw 1:1 on whole device pixels.
+                let size = self.textures["@build"].size.map(|v| v / self.scale);
+                let origin = [4.0, 3.0].map(|v: f32| (v * self.scale).round() / self.scale);
+                quad(origin, size, viewport)
+            },
             depth_test: false,
             depth_group: 0,
             scissor: None,
@@ -896,7 +1099,7 @@ impl Renderer {
             match crate::minimap::Minimap::load(assets, map.id) {
                 Ok(Some(minimap)) => {
                     for (key, image) in &minimap.images {
-                        self.upload(key, image.clone());
+                        self.upload(key, image);
                     }
                     self.minimap = Some(minimap);
                 }
@@ -930,6 +1133,8 @@ impl Renderer {
         }
         let mut ui = Vec::new();
         if let Some((_, rect)) = self.hud {
+            // Beneath the HUD image: open windows (Status, Inventory...) cover the icons.
+            self.draw_status_icons(assets, scene, time, &mut ui);
             ui.push(Draw {
                 texture: "@hud".into(),
                 vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
@@ -968,6 +1173,19 @@ impl Renderer {
                     sort_depth: f32::INFINITY,
                 });
             }
+            if let Some((frame, blocks)) = &self.hud_xp_blocks {
+                for r in blocks {
+                    ui.push(Draw {
+                        texture: format!("@xp-block/{frame}"),
+                        vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
+                        depth_test: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                        sort_depth: f32::INFINITY,
+                    });
+                }
+            }
             if let Some((r, index)) = self.hud_xp_bar {
                 let mut vertices = quad([r[0], r[1]], [r[2], r[3]], viewport);
                 for vertex in &mut vertices {
@@ -994,10 +1212,26 @@ impl Renderer {
                     sort_depth: f32::INFINITY,
                 });
             }
+            let pointer_layers = self
+                .hud_tooltip
+                .map(|r| ("@hud-tooltip".to_owned(), r))
+                .into_iter()
+                .chain(self.hud_drag.clone());
+            for (texture, r) in pointer_layers {
+                ui.push(Draw {
+                    texture,
+                    vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
+                    depth_test: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                    sort_depth: f32::INFINITY,
+                });
+            }
         }
         if let Some((image, revision, rect)) = overlay {
             if self.world_dialog_revision != Some(revision) {
-                self.upload("@world-dialog", image.clone());
+                self.upload("@world-dialog", image);
                 self.world_dialog_revision = Some(revision);
             }
             let dialog = Draw {
@@ -1053,6 +1287,96 @@ impl Renderer {
         }
         result
     }
+    /// Native status icons are looping 3D effects (StatusTips.ini `Effect=`).
+    /// The framing of the effect inside its 30x30 cell is not recovered from the
+    /// original, so each effect is fitted to its cell from sampled bounds.
+    fn draw_status_icons(
+        &mut self,
+        assets: &mut Assets,
+        scene: Scene<'_>,
+        time: f32,
+        draws: &mut Vec<Draw>,
+    ) {
+        let viewport = self.logical();
+        let physical = [self.config.width, self.config.height];
+        let cells = std::mem::take(&mut self.hud_status);
+        for (name, cell) in &cells {
+            let Some(effect) = scene.npcs.actors.effects.get(name) else {
+                continue;
+            };
+            let Some(scissor) = scaled_scissor(*cell, self.scale, physical) else {
+                continue;
+            };
+            let (center, scale) = *self.status_fit.entry(name.clone()).or_insert_with(|| {
+                let mut bounds = [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ];
+                let span = effect.duration.clamp(0.5, 8.);
+                for step in 0..12 {
+                    for batch in crate::world_effects::Model::sample_oriented(
+                        &effect.parts,
+                        &effect.particles,
+                        span * step as f32 / 12.,
+                        true,
+                        0.,
+                    ) {
+                        for (p, _, _) in &batch.vertices {
+                            bounds[0] = bounds[0].min(p[0]);
+                            bounds[1] = bounds[1].min(p[1]);
+                            bounds[2] = bounds[2].max(p[0]);
+                            bounds[3] = bounds[3].max(p[1]);
+                        }
+                    }
+                }
+                if bounds.iter().any(|v| !v.is_finite()) {
+                    return ([0., 0.], 1.);
+                }
+                let extent = (bounds[2] - bounds[0]).max(bounds[3] - bounds[1]).max(1.);
+                (
+                    [(bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5],
+                    (cell[2].min(cell[3]) * 0.9 / extent).clamp(0.02, 4.),
+                )
+            });
+            let middle = [cell[0] + cell[2] * 0.5, cell[1] + cell[3] * 0.5];
+            for batch in crate::world_effects::Model::sample_oriented(
+                &effect.parts,
+                &effect.particles,
+                time,
+                true,
+                0.,
+            ) {
+                self.texture(assets, &batch.texture);
+                draws.push(Draw {
+                    texture: batch.texture,
+                    vertices: batch
+                        .vertices
+                        .into_iter()
+                        .map(|(p, uv, opacity)| Vertex {
+                            position: clip(
+                                [
+                                    middle[0] + (p[0] - center[0]) * scale,
+                                    middle[1] + (p[1] - center[1]) * scale,
+                                ],
+                                0.5,
+                                viewport,
+                            ),
+                            uv,
+                            opacity,
+                        })
+                        .collect(),
+                    depth_test: false,
+                    depth_group: 0,
+                    scissor: Some(scissor),
+                    blend: batch.blend,
+                    sort_depth: f32::INFINITY,
+                });
+            }
+        }
+        self.hud_status = cells;
+    }
     fn draw_portrait(
         &mut self,
         assets: &mut Assets,
@@ -1061,8 +1385,10 @@ impl Renderer {
         rect: [f32; 4],
         draws: &mut Vec<Draw>,
     ) -> Result<()> {
-        let viewport = [self.config.width as f32, self.config.height as f32];
-        let Some(scissor) = scissor_rect(rect, [self.config.width, self.config.height]) else {
+        let viewport = self.logical();
+        let Some(scissor) =
+            scaled_scissor(rect, self.scale, [self.config.width, self.config.height])
+        else {
             return Ok(());
         };
         let fit = match self.portrait_fit {
@@ -1142,6 +1468,19 @@ impl Renderer {
         self.textures.remove("@label");
         self.portrait_fit = None;
     }
+    /// The floor item under the cursor. Native 0x493a94 draws a floor item's name in
+    /// yellow above it; with names disabled that only happens on hover.
+    pub fn set_ground_hover(&mut self, hover: Option<u32>) {
+        self.ground_hover = hover;
+    }
+    /// Creature/NPC/player under the cursor: with names disabled only it keeps its label.
+    pub fn set_name_hover(&mut self, npc: Option<u32>, actor: Option<u32>) {
+        self.hover_npc = npc;
+        self.hover_actor = actor;
+    }
+    pub fn set_ground_names(&mut self, names: HashMap<u32, String>) {
+        self.ground_names = names;
+    }
     pub fn set_ground(&mut self, items: Vec<(sandbox_net::ground::Item, String)>) {
         let keep: HashSet<_> = items.iter().map(|(_, p)| p.as_str()).collect();
         for (_, path) in &self.ground_items {
@@ -1176,7 +1515,7 @@ impl Renderer {
     }
     fn draw_ground(&mut self, assets: &mut Assets, scene: Scene<'_>, draws: &mut Vec<Draw>) {
         let camera = self.camera(scene.map, scene.player.position);
-        let viewport = [self.config.width as f32, self.config.height as f32];
+        let viewport = self.logical();
         let items = std::mem::take(&mut self.ground_items);
         for (item, path) in &items {
             if u32::from(item.x) >= scene.map.data.width
@@ -1210,6 +1549,41 @@ impl Renderer {
                     sort_depth: f32::from(item.x) + f32::from(item.y) - 0.02,
                 });
             }
+            if (self.show_names || self.ground_hover == Some(item.identity))
+                && let Some(name) = self.ground_names.get(&item.identity).cloned()
+            {
+                let texture = format!("@ground-name/{}", item.identity);
+                if (self.ground_labels.get(&item.identity) != Some(&name)
+                    || !self.textures.contains_key(&texture))
+                    && let Ok(label) = crate::labels::ground_name_scaled(&name, self.scale)
+                {
+                    self.upload(&texture, label);
+                    self.ground_labels.insert(item.identity, name);
+                }
+                if self.textures.contains_key(&texture) {
+                    draws.push(Draw {
+                        texture,
+                        vertices: quad([p[0] - 128.0, p[1] - 35.0], [256.0, 18.0], viewport),
+                        depth_test: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                        sort_depth: f32::INFINITY,
+                    });
+                }
+            }
+        }
+        // Forget labels of items that are gone.
+        let live: HashSet<u32> = items.iter().map(|(i, _)| i.identity).collect();
+        let stale: Vec<u32> = self
+            .ground_labels
+            .keys()
+            .filter(|id| !live.contains(id))
+            .copied()
+            .collect();
+        for id in stale {
+            self.ground_labels.remove(&id);
+            self.textures.remove(&format!("@ground-name/{id}"));
         }
         self.ground_items = items;
     }
@@ -1265,7 +1639,7 @@ impl Renderer {
         time: f32,
         draws: &mut Vec<Draw>,
     ) -> Result<()> {
-        let viewport = [self.config.width as f32, self.config.height as f32];
+        let viewport = self.logical();
         let camera = self.camera(scene.map, scene.player.position);
         let stale: Vec<_> = self
             .actor_labels
@@ -1382,7 +1756,9 @@ impl Renderer {
                     sort_depth: depth,
                 });
             }
-            if !self.show_names || !top.is_finite() {
+            if !top.is_finite()
+                || !self.show_names && self.hover_actor != Some(actor.spawn.identity)
+            {
                 continue;
             }
             let name = actor.spawn.name();
@@ -1403,7 +1779,10 @@ impl Renderer {
                 .get(&actor.spawn.identity)
                 .is_none_or(|old| *old != label_key)
             {
-                self.upload(&label, crate::labels::actor_name(name, health, maximum)?);
+                self.upload(
+                    &label,
+                    crate::labels::actor_name_scaled(name, health, maximum, self.scale)?,
+                );
                 self.actor_labels.insert(actor.spawn.identity, label_key);
             }
             draws.push(Draw {
@@ -1434,7 +1813,7 @@ impl Renderer {
         scene: Scene<'_>,
         draws: &mut Vec<Draw>,
     ) -> Result<()> {
-        let viewport = [self.config.width as f32, self.config.height as f32];
+        let viewport = self.logical();
         let camera = self.camera(scene.map, scene.player.position);
         let mut labels = HashSet::new();
         let mut numbers = Vec::new();
@@ -1446,19 +1825,24 @@ impl Renderer {
                 {
                     numbers.push((p.target, p.value, elapsed))
                 }
-                sandbox_net::combat::Event::Spell(p) if elapsed < 1. => numbers.extend(
-                    p.targets
-                        .iter()
-                        .take(16)
-                        .map(|(id, value, _)| (*id, *value, elapsed)),
-                ),
+                sandbox_net::combat::Event::Spell(p) if elapsed < 3. => {
+                    for (id, value, delay) in scene.npcs.actors.spell_numbers(p) {
+                        let shown = elapsed - delay;
+                        if (0. ..1.).contains(&shown) {
+                            numbers.push((id, value, shown));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         for (visual_index, visual) in scene.npcs.actors.visuals().into_iter().enumerate() {
             let actor_id = visual.actor;
             let elapsed = visual.started.elapsed().as_secs_f32() - visual.delay;
-            let (position, height) = if let Some(position) = visual.fixed_position {
+            let (position, height) = if visual.xp_fire.is_some() {
+                // Screen-anchored (resolved below); no map tile involved.
+                ([0., 0.], 0.)
+            } else if let Some(position) = visual.fixed_position {
                 (position, 0.)
             } else if actor_id == scene.npcs.local_identity {
                 (scene.player.position, scene.player.height)
@@ -1476,10 +1860,24 @@ impl Renderer {
                 (pose.position, pose.height)
             };
             let point = scene.map.project(position);
-            let ground = [
-                point[0] - camera[0] + visual.offset[0],
-                point[1] - camera[1] - height + visual.offset[1],
-            ];
+            let ground = if let Some(remaining) = visual.xp_fire {
+                // Native 0x4db4ab: the indicator rides along the bottom of the screen.
+                let Some(screen) = crate::xp_timer::fire_position(
+                    remaining,
+                    [viewport[0] as u32, viewport[1] as u32],
+                ) else {
+                    continue;
+                };
+                screen
+            } else {
+                [
+                    point[0] - camera[0] + visual.offset[0],
+                    point[1] - camera[1] - height + visual.offset[1],
+                ]
+            };
+            if !visual.visible {
+                continue;
+            }
             let Some(effect) = scene.npcs.actors.effects.get(&visual.name) else {
                 continue;
             };
@@ -1487,6 +1885,13 @@ impl Renderer {
             if seconds < 0. || !visual.looping && seconds >= effect.duration {
                 continue;
             }
+            // The screen-anchored indicator keeps its authored offset: the strip is
+            // modelled around its centre, so the offset puts its left end at the anchor.
+            let ground = if visual.xp_fire.is_some() {
+                [ground[0] + effect.offset[0], ground[1] + effect.offset[1]]
+            } else {
+                ground
+            };
             for batch in crate::world_effects::Model::sample_oriented(
                 &effect.parts,
                 &effect.particles,
@@ -1535,13 +1940,16 @@ impl Renderer {
             };
             let name = format!("@damage/{value}");
             if labels.insert(name.clone()) && !self.combat_labels.contains(&name) {
-                let mut label = image::RgbaImage::new(128, 32);
+                let mut label = image::RgbaImage::new(
+                    (128. * self.scale).round() as u32,
+                    (32. * self.scale).round() as u32,
+                );
                 crate::labels::write_sized(
                     &mut label,
                     crate::labels::font()?.as_ref(),
                     &value.to_string(),
-                    [2., 2.],
-                    20.,
+                    [2. * self.scale, 2. * self.scale],
+                    20. * self.scale,
                     [255, 255, 255],
                 );
                 self.upload(&name, label);
@@ -1578,7 +1986,7 @@ impl Renderer {
         draws: &mut Vec<Draw>,
     ) -> Result<()> {
         let camera = self.camera(scene.map, scene.player.position);
-        let viewport = [self.config.width as f32, self.config.height as f32];
+        let viewport = self.logical();
         let stale: Vec<_> = self
             .npc_labels
             .keys()
@@ -1670,7 +2078,7 @@ impl Renderer {
                 .get(&npc.identity)
                 .is_none_or(|previous| previous != name)
             {
-                self.upload(&label, crate::labels::npc_name(name)?);
+                self.upload(&label, crate::labels::npc_name_scaled(name, self.scale)?);
                 self.npc_labels.insert(npc.identity, name.to_owned());
             }
             if top.is_finite() {
@@ -1704,10 +2112,10 @@ impl Renderer {
         movie: bool,
     ) -> Result<bool> {
         if self.front_revision != Some(revision) {
-            self.upload("@front", image.clone());
+            self.upload("@front", image);
             self.front_revision = Some(revision);
         }
-        let viewport = [self.config.width as f32, self.config.height as f32];
+        let viewport = self.logical();
         let (origin, size) = if movie {
             let r = crate::frontend_layout::intro_movie_rect(viewport);
             ([r.0, r.1], [r.2, r.3])
@@ -1725,6 +2133,7 @@ impl Renderer {
         }])
     }
     fn present(&mut self, mut draws: Vec<Draw>) -> Result<bool> {
+        self.frame = self.frame.wrapping_add(1);
         draws.sort_by(|a, b| a.sort_depth.total_cmp(&b.sort_depth));
         // All draw vertices share one growable GPU buffer. Creating one
         // buffer per draw every frame is disproportionately expensive on
@@ -1833,6 +2242,7 @@ impl Renderer {
                 let Some(texture) = self.textures.get(&draw.texture) else {
                     continue;
                 };
+                texture.used.set(self.frame);
                 pass.set_pipeline(match draw.blend {
                     Blend::Additive => &self.additive,
                     Blend::ColorAdditive => &self.color_additive,
@@ -1861,6 +2271,10 @@ fn quality_frame(seconds: f32, count: usize) -> usize {
         return 0;
     }
     (seconds * 10.0).floor() as usize % count
+}
+/// A scissor for a rectangle in logical units, in physical surface pixels.
+fn scaled_scissor(rect: [f32; 4], scale: f32, physical: [u32; 2]) -> Option<[u32; 4]> {
+    scissor_rect(rect.map(|v| v * scale), physical)
 }
 fn scissor_rect(rect: [f32; 4], viewport: [u32; 2]) -> Option<[u32; 4]> {
     if !rect.iter().all(|v| v.is_finite()) || rect[2] <= 0.0 || rect[3] <= 0.0 {
@@ -2001,6 +2415,28 @@ mod actor_depth_tests {
                 .into_iter()
             ),
             vec![0..2, 2..5]
+        );
+    }
+    #[test]
+    fn logical_scissors_become_physical_pixels_at_every_scale() {
+        // Unscaled: unchanged.
+        assert_eq!(
+            super::scaled_scissor([45.0, 125.0, 140.0, 205.0], 1.0, [1366, 768]),
+            super::scissor_rect([45.0, 125.0, 140.0, 205.0], [1366, 768])
+        );
+        // 125%: the same logical panel covers 1.25x as many physical pixels.
+        assert_eq!(
+            super::scaled_scissor([40.0, 80.0, 80.0, 40.0], 1.25, [1920, 1200]),
+            Some([50, 100, 100, 50])
+        );
+        // A rectangle partly outside the logical window is still clamped to the surface.
+        let clipped =
+            super::scaled_scissor([1500.0, 900.0, 200.0, 200.0], 1.25, [1920, 1200]).unwrap();
+        assert_eq!(clipped[0] + clipped[2], 1920);
+        assert_eq!(clipped[1] + clipped[3], 1200);
+        assert_eq!(
+            super::scaled_scissor([0.0, 0.0, 0.0, 10.0], 1.5, [100, 100]),
+            None
         );
     }
     #[test]

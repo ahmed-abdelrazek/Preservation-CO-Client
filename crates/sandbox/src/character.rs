@@ -33,6 +33,10 @@ pub struct Character {
     pub guild_rank: String,
     pub health: u32,
     pub maximum_health: u32,
+    /// Monster.dat `ActResCtrl` bit 0 (the bats): such creatures always use the plain
+    /// fall. Native 0x4be685 tests bit 0 of record+0x18; that this key is the field is a
+    /// hypothesis (the loader's key names are not strings in the executable).
+    pub plain_death: bool,
 }
 #[derive(Clone)]
 pub struct CoolEffect {
@@ -41,6 +45,8 @@ pub struct CoolEffect {
     pub particles: Vec<crate::weapon_effects::ParticleEffect>,
     pub delay: f32,
     pub duration: f32,
+    /// Authored 3DEffect.ini `OffsetX`/`OffsetY` (pixels).
+    pub offset: [f32; 2],
 }
 impl CoolEffect {
     pub fn load(
@@ -61,6 +67,7 @@ impl CoolEffect {
             .fold(0., f32::max);
         Ok(Self {
             delay: effects.delay(&name)?,
+            offset: effects.offset(&name),
             name,
             parts,
             particles,
@@ -234,6 +241,10 @@ impl Character {
                     .parse::<f32>()?
                     / 100.;
                 character.maximum_health = definition.first("MaxLife").unwrap_or("0").parse()?;
+                character.plain_death = definition
+                    .first("ActResCtrl")
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .is_some_and(|v| v & 1 != 0);
             }
             if !(0.05..=10.).contains(&character.display_scale) {
                 return Err("Invalid monster display scale".into());
@@ -329,6 +340,7 @@ impl Character {
         let mut motion = |action: Action| -> Result<C3Document> {
             let path = std::iter::once(action)
                 .chain(action.paired_action())
+                .chain(action.fallback())
                 .flat_map(|action| {
                     let action = action.catalog_id();
                     let keys = [
@@ -465,6 +477,7 @@ impl Character {
         let intervals = Action::ALL.map(|action| {
             std::iter::once(action)
                 .chain(action.paired_action())
+                .chain(action.fallback())
                 .flat_map(|action| {
                     let action = action.catalog_id();
                     [
@@ -560,6 +573,7 @@ impl Character {
             },
             health: number("Health")?,
             maximum_health: number("MaximumHealth")?,
+            plain_death: false,
         })
     }
     pub fn textures(&self) -> impl Iterator<Item = &str> {

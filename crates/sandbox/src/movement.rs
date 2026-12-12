@@ -2,11 +2,8 @@
 use crate::action::Action;
 use crate::map::Map;
 use crate::motion_math::*;
-use std::{
-    cmp::Reverse,
-    collections::{BinaryHeap, HashMap, VecDeque},
-    time::Duration,
-};
+use sandbox_net::pathing::route;
+use std::{collections::VecDeque, time::Duration};
 
 struct Segment {
     start: [f32; 2],
@@ -204,7 +201,8 @@ impl Player {
                 .saturating_duration_since(step.started)
                 .min(step.duration);
             {
-                let progress = elapsed.as_secs_f32() / step.duration.as_secs_f32();
+                let progress =
+                    elapsed.as_secs_f32() / step.duration.as_secs_f32().max(f32::EPSILON);
                 let peak = if step.kind == Kind::Jump {
                     jump_motion(from, to, step.duration).peak_screen_pixels
                 } else {
@@ -388,14 +386,7 @@ fn line(start: [i32; 2], end: [i32; 2]) -> Vec<[i32; 2]> {
         .collect()
 }
 pub fn network_route(map: &Map, from: [u16; 2], target: [i32; 2]) -> Option<Vec<[u16; 2]>> {
-    let route = route(from.map(i32::from), target, |p| map.walkable(p))?;
-    if route.len() > 256 {
-        return None;
-    }
-    route
-        .into_iter()
-        .map(|p| Some([p[0].try_into().ok()?, p[1].try_into().ok()?]))
-        .collect()
+    sandbox_net::pathing::network_route(from, target, |p| map.walkable(p))
 }
 pub fn network_jump(map: &Map, from: [u16; 2], target: [i32; 2]) -> Option<[u16; 2]> {
     let start = from.map(i32::from);
@@ -429,57 +420,6 @@ fn jump_allowed(map: &Map, start: [i32; 2], target: [i32; 2]) -> bool {
             .cell(p[0] as u32, p[1] as u32)
             .is_some_and(|c| i32::from(c.elevation) <= ceiling)
     })
-}
-fn route(
-    start: [i32; 2],
-    goal: [i32; 2],
-    open: impl Fn([i32; 2]) -> bool,
-) -> Option<Vec<[i32; 2]>> {
-    if !open(goal) {
-        return None;
-    }
-    let heuristic = |p: [i32; 2]| (p[0] - goal[0]).abs().max((p[1] - goal[1]).abs()) * 10;
-    let mut queue = BinaryHeap::from([Reverse((heuristic(start), 0, start))]);
-    let mut costs = HashMap::from([(start, 0)]);
-    let mut parents = HashMap::new();
-    for _ in 0..100_000 {
-        let Reverse((_, cost, p)) = queue.pop()?;
-        if cost != costs[&p] {
-            continue;
-        }
-        if p == goal {
-            let mut path = Vec::new();
-            let mut p = p;
-            while p != start {
-                path.push(p);
-                p = parents[&p];
-            }
-            path.reverse();
-            return Some(path);
-        }
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                let q = [p[0] + dx, p[1] + dy];
-                if !open(q)
-                    || (dx != 0
-                        && dy != 0
-                        && (!open([p[0] + dx, p[1]]) || !open([p[0], p[1] + dy])))
-                {
-                    continue;
-                }
-                let next = cost + if dx != 0 && dy != 0 { 14 } else { 10 };
-                if costs.get(&q).is_none_or(|old| next < *old) {
-                    costs.insert(q, next);
-                    parents.insert(q, p);
-                    queue.push(Reverse((next + heuristic(q), next, q)));
-                }
-            }
-        }
-    }
-    None
 }
 #[cfg(test)]
 mod tests {

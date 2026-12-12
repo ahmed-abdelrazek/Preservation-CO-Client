@@ -741,9 +741,12 @@ impl View {
         } else {
             key.to_owned()
         };
-        let image = fs::read(self.root.join(&source))
+        let path = self.root.join(&source);
+        // Check the size before reading so an oversized file is never loaded.
+        let image = fs::metadata(&path)
             .ok()
-            .filter(|b| b.len() < 8 * 1024 * 1024)
+            .filter(|m| m.len() < 8 * 1024 * 1024)
+            .and_then(|_| fs::read(&path).ok())
             .and_then(|b| {
                 let mut r = image::ImageReader::new(std::io::Cursor::new(b))
                     .with_guessed_format()

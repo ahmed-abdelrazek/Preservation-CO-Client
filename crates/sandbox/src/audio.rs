@@ -138,6 +138,15 @@ impl MovementAudio {
                         .push_back((*received + std::time::Duration::from_secs_f32(delay), path));
                 }
             }
+            if crate::actors::is_local_level_up(event, identity)
+                && received.elapsed() < std::time::Duration::from_secs(1)
+            {
+                if self.pending_sounds.len() >= 32 {
+                    self.pending_sounds.pop_front();
+                }
+                self.pending_sounds
+                    .push_back((*received, sandbox_net::state::LEVEL_UP_SOUND.to_owned()));
+            }
             if let sandbox_net::combat::Event::Interaction(p) = event
                 && p.kind == 14
                 && received.elapsed() < std::time::Duration::from_secs(1)

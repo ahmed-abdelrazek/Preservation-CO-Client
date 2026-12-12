@@ -179,4 +179,17 @@ impl Catalog {
         }
         Ok(delay as f32 / 1000.)
     }
+    /// The section's authored `OffsetX`/`OffsetY` in pixels (0 when absent). Only the
+    /// screen-anchored active-XP indicator applies it so far; world effects ignore it.
+    pub fn offset(&self, name: &str) -> [f32; 2] {
+        let section = self.definitions.section(name);
+        let value = |key: &str| {
+            section
+                .and_then(|s| s.first(key))
+                .and_then(|v| v.trim().parse::<f32>().ok())
+                .filter(|v| v.abs() <= 4096.)
+                .unwrap_or(0.)
+        };
+        [value("OffsetX"), value("OffsetY")]
+    }
 }

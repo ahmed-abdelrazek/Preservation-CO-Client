@@ -610,3 +610,86 @@ sockets and plus fields supply offer details; no owned item or network state is
 created. The owner's 231657 recording and the new shopping-mall.png export were
 inspected. Shortcut follow-up details, native geometry/ItemUse registration,
 full-vital silence and server findings are recorded in actions-hotbar.md.
+
+## Status-window tab tooltips and previews (December 12)
+
+- Controls whose tooltip text is empty draw no tooltip. The Weapons and Skills tab buttons
+  use the original English strings "Proficiency" (StrRes.ini 10318) and "Skills" (10324),
+  next to "Status" (10316) and "Equipment" (10317). REA could not confirm that the original
+  tab buttons use those IDs: `rea search/trace` match strings and procedure names only, so a
+  `push 0x284e` style immediate cannot be searched without decompiling the whole program.
+  Treat the wording as the original string table, not as a verified call site.
+- The weapon info box and the skill description box change only on a click
+  (`selected_proficiency`, `selected_skill`); hovering a row no longer changes them.
+- Status Skills tab (owner, December 12): a click on **any** skill shows its description
+  (`viewed_skill`), including skills the character cannot currently use. Unusable skills stay
+  dark and otherwise silent: they never become the active skill, close the tray or cast.
+  Usable skills keep the previous behavior (active skill, self-target casts). The footer tray is
+  unchanged.
+- Skill and weapon rows keep the normal cursor (`hand_cursor` excludes `SelectSkill` and
+  `Proficiency`); category buttons and page arrows keep the hand. `hovered()` is unchanged because
+  it also gates pointer input.
+- Status Skills and Weapons tabs each own their selected category and page (`Browse`); choosing
+  one in a tab never affects the other. The Skills tab starts on the physical-skill category (2) for
+  every class and only Taoists (professions 100..=145) start on magic (0); that class default is
+  applied the first time the tab opens and afterwards the tab keeps its own choice for the session
+  (`default_skill_category`). Weapons start on category 0. Native numbering: 0 magic, 1 XP,
+  2 physical (`actors-combat.md`).
+- The minimap starts on the whole map in the small box (`fitted`); the plus button zooms in on the
+  player and the expand button enlarges it. It resets to the whole map on each map load.
+
+## Display scaling (December 12)
+
+The client follows the Windows display scale. Everything - world, HUD, dialogs, login - is laid out
+and hit-tested in **logical units** (`physical / scale_factor`, `display_scale.rs`) and the GPU maps
+them onto the physical surface, so the game has the same apparent size at 100%, 125% or 150%.
+Before this the window was created at a fixed physical size and drawn 1:1, so on a denser display
+the same pixel-sized HUD, text and world looked smaller.
+
+- The window opens at 1366x768 **logical** (minimum 640x480 logical); the Options window sizes
+  (800x600, 1024x768) are logical too. At 125% the client area is 1708x960 physical.
+- `Renderer::logical()` replaces the old physical viewport; scissors convert to physical pixels once
+  (`scaled_scissor`); the surface, depth buffer and warm-up target stay physical.
+- `CursorMoved` is converted once (`self.cursor` is logical); `ScaleFactorChanged` (moving the window
+  between monitors) re-derives the viewport. Mouse-wheel deltas are unchanged.
+- Tradeoff: HUD and login images are composed at logical size and stretched, so non-integer scales are
+  slightly soft. Composing the HUD at native resolution is a possible later refinement.
+- New code must not use `window.inner_size()` or `config.width/height` as layout or input units.
+
+## Level-up presentation (December 12)
+
+Native hero method 0x4a8902 (vtable 0x535930 +0x98) prints StrRes 100035 "Congratulations! You've leveled up!", calls 0x4b71b2 (role effect `LevelUp` from 3DEffect.ini plus `sound/levelup.wav`, params 2000/0/100), posts UI message 0x402 and recalculates battle power (0x4aac39).
+
+- Observation: the exact server trigger was not located. Working hypothesis (not verified): a server-confirmed rise of attribute 13 on the local character.
+- Implementation: `State` flags a 1017 level rise only above a known level (first value, equal or lower values never count; `take_level_up` drains once). The session worker then adds the system message and a local `LevelUp` role effect for the local actor; the audio worker plays `sound/levelup.wav` for a fresh local event. No levels are granted locally.
+- Tests: `only_a_confirmed_level_rise_flags_a_level_up_once`, `level_up_event_matches_only_the_local_actor_and_effect`. Interactive visual/audio confirmation is pending (GM level change in the lab).
+- Status icons (StatusTips.ini, ctor 0x4cded8), skill/proficiency notices and item expiry/upgrade tooltips remain unimplemented; the status-id feed and draw code need further REA.
+
+## Status icons (December 12)
+
+Evidence (Conquer.exe SHA-256 `97ccc327...0a89`, REA 7.1.0; raw output in ignored
+`private-validation/rea/*status-icons.json`). The `UserAttribMgr` singleton is
+`0x4cfa3e` (data `0x5729c0`); its constructor `0x4cded8` reads `ini/StatusTips.ini`.
+
+| Item | Native evidence |
+| --- | --- |
+| Feed | Attribute handler `0x4e7f2c`/`0x4e80c8`: kind 18 -> `0x4ced67(id 18, mode 1)`, kind 19 -> `(19, mode 2)`, kind 21 -> `(21, mode 2)`. Kind 29 (lucky) shows when the value or status flags `0x40000000`/`0x80000000` are set; its value is divided by 1000 (seconds). Kinds 32-35 (online training, anti-addiction) and 36-43 (knight icons) have their own sub-value rules and are **not implemented**. |
+| Storage | `0x4ced67` creates an entry (`0x4cd3b4`) and `0x4cdb16` stores the value with `time()` at receipt; the text is formatted by `0x4cdb84` on demand. |
+| Slots | Entries sort by `PriorityLevel` (higher first), then larger value first. Slot `n` sits at column `n % Col`, row `n / Col`, `IconWidth/Height` apart (`0x4cda7b`). |
+| Mode 2 text | Hours are `(s/3600)%24`; a zero hour drops the hour field, then a zero minute drops the minute field (`0x4cdb84`). |
+| Mode 1 text | Expiry = value seconds after receipt, shown as `%04u/%02u/%02u/%02u` (year/month/day/hour). We use the server 1033 calendar, never the host date; without it the line is omitted. |
+| Art | `Effect=` is a 3DEffect.ini name (DblExpFlag, BlessFlag, CurseFlag, Lucky) and wins over `Icon=`. |
+
+Implementation: `sandbox-data/status_tips.rs` (reader), `sandbox-net/state.rs`
+(`StatusIcon`, fed from received 1017 attributes for the local character only; a
+server value of 0 removes the icon - hypothesis, the native clear path was not
+traced), `sandbox/status_panel.rs` (slots and text), hover tooltips through the
+normal HUD tooltip path (with a once-per-second refresh while hovered) and a GPU
+effect layer per cell in `renderer.rs`.
+
+Not verified / gaps: the panel origin (`PannelOffsetX/Y` = 30,95) is assumed to be
+the viewport's top-left in HUD space; how the original frames a 3D effect inside
+its 30x30 cell is unknown, so each effect is fitted to the cell from sampled
+bounds; the fold/expand button and `Bare`/`ExpendTime` behavior are not needed
+below six icons and are not implemented; kinds 32-43 are not fed. Visual checks
+need a lab character with Double EXP (a GM-granted attribute 19) and are pending.

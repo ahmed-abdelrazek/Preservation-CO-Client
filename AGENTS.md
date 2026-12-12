@@ -14,9 +14,13 @@ files import or point here; maintain shared instructions in this file.
   target role effects follow actor translation without inheriting actor size or
   facing. Persistent effects loop until received status removal, preserving their
   clocks through movement. Camera clamping and zoom picking share the displaced
-  player anchor. The XP bar is raised 10px by owner request. Active-XP extra time,
-  kill extensions, projectile/special playback and full skill visual parity remain
-  explicit gaps; never clear server buffs from a presentation timeout.
+  player anchor. The XP bar is raised 10px by owner request. Active-XP kill extensions
+  are implemented (native 0x4a8e8c); playback-2 projectile flight is implemented
+  (assumed 33 ms cadence); playback-0 and flag-0x10 spells show nothing and RapidFire
+  splits its numbers (98/99 are unreachable in the data); the hero plays its skill's
+  intone effect (record+468) when the cast request is written (native 0x4c48e8/
+  0x4c4c9e); the XP extra-time blocks (attribute 22) and the active-XP fire indicator (KOfire01, with
+  its kill extension) are drawn; full skill visual parity remains an explicit gap; never clear server buffs from a presentation timeout.
 
 - Before implementing or changing a game feature, use the repository's Docker
   REA/rea-agents 7.1.0 tools to investigate how the original 5065 client and
@@ -66,8 +70,11 @@ files import or point here; maintain shared instructions in this file.
   artwork is absent from the frozen English corpus; do not claim corrected icons
   from metadata names or substitute unrelated item art as native parity.
   Self-targeting XP selections activate without replacing the regular footer
-  skill. Disabled/passive skills are dark and silent in both UI locations; clear
-  an unusable/removed selection. Native 1025 proficiency and owned 109/110 removal
+  skill. Disabled/passive skills are dark and silent in both UI locations, except
+  that a click in the Status Skills tab shows any skill's description (owner,
+  December 12); they never become the active skill or cast. Clear
+  an unusable/removed selection. Skill and weapon rows keep the normal cursor, and
+  the weapon/skill info boxes change only on click. Native 1025 proficiency and owned 109/110 removal
   are server-driven, not local awards. Sent attack cues are presentation only,
   separate from damage; preserve the committed clip and defer new locomotion on
   the worker. See docs/actors-combat.md for native evidence and remaining limits.
@@ -79,8 +86,13 @@ files import or point here; maintain shared instructions in this file.
   closes every tray. Unavailable skills use dark icons and silently ignore input;
   explicit server resources/equipment determine eligibility. Use native attack
   sound mappings through the shared mixer. Moving actors need the ground-shadow
-  pass too. Ordinary death uses authored 330 -> 331, not hit reaction 320;
-  severity/moving variants and full corpse lifecycle visual parity remain pending.
+  pass too. Ordinary death uses authored 330 -> 331 (or 336/337, 332/333, 334/335 by
+  native fall direction), not hit reaction 320; removing status 0x20 plays revive
+  action 180. Creature knockback flights (severity types 2-4, 4/6/8 cells, clips
+  340-347/370/371) follow the native thresholds and path rules, and a creature's fall
+  waits the native DieDelay (300 ms on a matching swing from ActionDelay.ini, else
+  200 ms; player victims fall at once); full corpse lifecycle visual parity remains
+  pending.
   Creature bars
   start from spawn HP and are red; dead actors have no empty bar. Unknown maxima
   remain unknown even when an alive status bar is shown. Ctrl-left-click latches
@@ -409,6 +421,10 @@ files import or point here; maintain shared instructions in this file.
   panel/button art and red Courier text. Gate input/hit testing as well as drawing;
   Enter accepts/acknowledges and Escape cancels/dismisses. Persist history changes
   only after confirmation. Preserve the separate portrait creation confirmation.
+- Display scaling: the window opens at 1366x768 logical and all layout, input and
+  quads use logical units (physical / Windows scale factor); see docs/world-ui.md and
+  display_scale.rs. Never use `inner_size()` or `config.width/height` as layout or input
+  units; convert scissors once with `scaled_scissor`.
 - Scene wheel zoom is presentation-only, centered on the player's ground position,
   clamped to 100-250% with 10 percentage points per notch. Invert zoom for movement
   picking; leave HUD/minimap/dialogs unscaled and block wheel changes in modals,

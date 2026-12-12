@@ -243,8 +243,8 @@ that does not prove every requested action has distinct authored animation.
 
 Left-clicking an actor starts a bounded chase/attack intent. New clicks, movement,
 focus loss, modals and map/epoch changes cancel pending targeting. The current
-chase closes to an adjacent cell; original weapon-specific reach remains to be
-calibrated. Skills shows server-learned records with original English catalog
+chase closes to an adjacent cell for melee and to the equipped bow's `atk_range` for bows (see "Attack reach" below).
+Skills shows server-learned records with original English catalog
 names; selecting one enables right-click world casting. The server's learned
 level is used, not a UI-selected or locally granted level. Full native skill
 icons, tabs, hotbar bindings, passive/XP eligibility UI and tooltips remain pending.
@@ -434,16 +434,16 @@ is not fabricated. Native wide-window insets and irregular blank puzzle regions
 still need visual comparison. No server change applies to this local camera rule.
 The owner-requested XP bar lift is 10px (viewport height minus 95 instead of 85).
 Active XP has a presentation-only 20-second baseline countdown; server flags own
-actual expiry. Native extra-duration blocks, kill extensions and exact repeated
-flag timer resets remain unimplemented and must not be described as full timer
-parity. No local timeout removes a server buff or grants speed independently.
+actual expiry. Kill extensions are implemented (see "Active-XP clock" below); native
+extra-duration blocks and exact repeated flag timer resets remain unimplemented and
+must not be described as full timer parity. No local timeout removes a server buff or grants speed independently.
 Commit review additionally separates XP-ready expiry from the active XP display
 clock: timing out the ready prompt preserves an overlapping active buff clock;
 initializing a new character clears both clocks. Regressions cover both cases.
 
 `content.ps1 -Action CombatAssets` / `content.sh combat-assets` now report every
 MagicType identity/level, playback type, role/sound/TME dependencies and explicit
-renderer gaps. Playback 2 projectiles, special handlers 98/99, intone presentation
+renderer gaps. Playback 2 projectiles are now handled (see "Projectile spells" below); special handlers 98/99, intone presentation
 and unrecognized cast actions remain incomplete. Nonzero TME jitter uses stable
 per-cast sampling instead of native per-tick resampling; the reported Fast Blade
 and Scent Sword sequences have zero jitter. The audited catalog is not proof that
@@ -474,3 +474,378 @@ Windows/Linux builds and the MSVC cross-check. The world-UI export checked icon
 selection and drawing/picking at both widths, plus the independent synthetic
 XP row. Exported screenshots were inspected against the owner's references;
 this is not a live online chase/repeat or XP-use verification.
+
+## Worker-owned chase (December 11)
+
+Clicking a creature submits one `Session::chase` intent. The session worker, not
+the frame tick, re-plans the approach between completed steps (at most every
+200 ms), then stops, faces the target and issues the native attack; Ctrl-click
+hands the hits to the existing repeat machinery. The UI only mirrors the intent
+(`pending_attack`) and cancels it on focus loss, modals or any new movement.
+
+- Pathfinding lives in `sandbox-net/src/pathing.rs`; the client sends the map's
+  walkable cells once per map (`set_walk_grid`, alongside `configure_portals`).
+- `sandbox-net/src/chase.rs::decide` is a pure function of the observed state
+  (local/target position, liveness, map/epoch, grid) and is unit-tested. A
+  correction, map transfer, dead participant or unreachable target ends it.
+- This is a relocation of the previous UI logic, not new native behavior: it has
+  only been checked by unit tests. Live approach/attack timing against a server
+  is still unverified, as are chases around moving obstacles.
+
+## Hits on the local player and jumping (December 12)
+
+Docker REA 7.1.0 (Ghidra 12.2) on the frozen binaries: Conquer.exe SHA-256
+`97ccc327...0a89` and MsgServer.exe `38c676e1...8351`. Raw evidence stays in the
+ignored `private-validation/rea/`.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4be685 (MsgInteract receiver), hero-target branch | For a damaging hit (value > 0) or a miss, the hero's hit command is posted with action 0x140 (320) or 0x136 (310) through 0x4d755b **only if both 0x4b4ad5 and 0x4b4b91 return false**; otherwise the function returns without playing a reaction. The floating damage text (0x4d47b6) is drawn before these checks. |
+| Client 0x4b4ad5 | True for the hero's current action 110, 115, 120, 121, 125, 126, 130, 131, 132 (walk/run/jump family) and 140, 320 (already in a hit), 470, 510. |
+| Client 0x4b4b91 -> 0x4b4b5f | True for attack actions 401..404, 470, 520 and 620. |
+| Client 0x4d755b | Builds a type-7 command {action, direction} and posts it through the role's virtual method at +0x5c; the dispatcher 0x4a4082 routes type 7/0x13 to 0x4d59d1, which sets the role's busy state (+0x128 = 6) and uses the role's current cell as the target (it holds the role in place). The same dispatcher sends type 0x10 to the jump handler 0x4d6669 and 0x14/0x16 to the attack setup 0x4d5cf4 (state 6, combo 401..404 via +0x3dc). |
+| Server 0x476bd8 (MsgInteract) -> 0x41e013 -> 0x452254 | Player attacks run a timed battle loop. Checks seen: target lookup by position, a `CMsgInteract::SynPosition` consistency failure, attack range (0x452976), attackability virtual (+0x164), hit-rate roll (0x452aa0, "lev hit rate"). No explicit test of a jumping/in-air target was found. |
+| Server 0x45d64a (MsgAction dispatcher), case 0x85 (jump, subtype 133) | Validates a time stamp (0x413862, "invalid jump time stamp") and distance (< 19 cells), then moves the role through virtual calls (+0x104, +0x158). There is no airborne duration state; the destination is applied when the packet is processed. |
+
+Conclusions (verified for the client; server conclusion limited by unresolved virtual calls):
+
+- The original client does **not** interrupt walking or jumping when the hero is hit, and
+  does not cancel queued movement. It skips the hit reaction while the hero is in a
+  locomotion, hit or attack action, so a hit "does not land" visually mid-jump or
+  mid-step. Damage and HP remain server-owned (1017).
+- The original server has no mid-jump immunity that REA found. This session did not
+  resolve the virtual attackability check at +0x164, so absence of immunity is not proven.
+- The rewrite mirrors this in `action::reaction_allowed`: hit/miss reactions are not shown
+  over walk/run/jump, an existing hit, or a swing, and pickup/swing/cast overrides never
+  replace a moving pose. The previous behavior drew the hit/swing pose while the position
+  kept following network steps (a pose with no foot motion: the "slide").
+- Receipt-time suppression (implemented): `Scene::intake_hits` (called from `update_npcs`
+  after each snapshot) evaluates `reaction_allowed` once per newly received hero hit/miss
+  using the hero's pose at that moment (stepping, an active swing, or a hit already
+  playing). A blocked reaction is recorded in `suppressed` and never appears later, matching
+  0x4be685. Only the hero-target branch is verified; remote actors keep the per-frame
+  rule. Covered by two unit tests; not exercised against a live server.
+- Owner request that a hit stop a walk or jump was **not** implemented because the original
+  does not do it (owner decision: original wins).
+
+## Active-XP clock: kill extensions (December 12)
+
+REA 7.1.0 (Ghidra 12.2) on Conquer.exe SHA-256 `97ccc327...0a89` (hash verified).
+Raw output is in the ignored `private-validation/rea/`. Server MsgServer code was not
+analysed for this item; server buff ownership and removal stay authoritative.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4a9066 (status-flag update, param = new flags) | For 0x40000 (SuperSoldier) or 0x800000 (Tornado/Cyclone) set in the new flags: if not previously set, the kill counter (+0xfec) is zeroed; then start (+0xfe4) = now and anchor (+0xfe0) = extra-seconds(+0xe30)*1000 + now, immediately clamped to `now` when it is not in the past (so the anchor starts at now). When both bits clear, the kill total is shown as a system message. 0x4a8fe4 (action 139) runs only on the transition off. |
+| Client 0x4a8a52 (HUD draw) | Active bar: remaining = (anchor - now) + 20000 ms over a 20000 ms bar (0x4db4ab); XpBlock icons (35 px apart, one per remaining extra second, +0xe30 = 1..3) are drawn before it. The ready-state bar uses a separate clock (+0xfd0 via 0x4db40c). |
+| Client 0x4a8e8c (hero kill hook) | If status 0x40000: kill counter++, per-creature-type tally, anchor += 800. Else if 0x800000: same with anchor += 1000. Else (no XP buff) only the tally/counter-without-XP path runs and the anchor is untouched. The anchor is then clamped: if `now <= anchor` it is set to `now`. Net effect: each kill refills the bar by 0.8 s / 1.0 s, never beyond a full window. |
+| Client 0x4be685 (1022 receiver), kind 14 branch, call at 0x4beaf5 | Only caller of 0x4a8e8c. Runs when the interaction's actor (wire 8) is the hero and the victim (wire 12) id is in (400000, 500000) or (500000, 600000); passes the victim's creature type and count 1. |
+
+Implemented: `State::combat_at` (sandbox-net) moves `xp_active_started` forward by the
+native amount, clamped to now, on exactly that condition. CORRECTION (later on December 12):
+nothing drew this clock when this was written. The GPU bar only follows the XP-ready window; the
+original's active indicator is the 3D effect `KOfire01` moving along the bottom of the screen,
+which is now rendered (see "Active-XP indicator `KOfire01`" below). Unit test:
+`hero_kills_refill_the_active_xp_bar_by_the_native_amount_and_clamp_at_full`.
+
+Remaining gaps: the extra-seconds source is resolved below; per-creature kill tallies and the system
+message on buff end are not implemented; live timing against a server is unverified;
+whether the server also extends the buff on kills was not analysed.
+
+## Attack reach (December 12)
+
+Evidence classes are kept apart. **Verified (frozen binaries):** MsgServer.exe SHA-256
+`38c676e1...8351`, 0x452254 (battle loop) calls 0x452976, which compares
+`attacker.distance(target) <= attacker.GetAttackRange(target size term)`, using two
+virtual calls (+0x84/+0x80 distance, +0x18c range, +0x194/+400 target size). The range
+check failing triggers the cancel path 0x452a9b. The client attack setup 0x4d5cf4 only
+starts the swing animation (action 0x191..0x194 combo); it contains no range test.
+The server's `cq_itemtype` schema (verified in `server/baseline/cq.sql`) has
+`atk_range` at column 31, and the client `itemtype.dat` uses the same column order
+(price 12, amount 21/22, sockets 24/25 already match), so column 31 is the range.
+Supplied table values: every sword/blade/club/axe/etc. family (410xxx..490xxx) is 1;
+bows (500xxx) are 8..25 and fall within a family as quality tier rises.
+
+**Unresolved:** the concrete implementation behind vtable slot 0x18c (the player's
+`GetAttackRange`, plus the size-add terms) was not located. The vtable scan only found
+the base-class stubs (0x4506bf asserts "GetAttackRange") and could not pin the player
+class table, so the exact formula, the distance metric and the unit of `atk_range` are
+not verified for 5065.
+
+**Secondary (not authority):** Redux 3.05 `IsInAttackRange` uses
+`max(2, weapon AttackRange) >= Chebyshev distance` with `AttackRange` read from the
+same item column. Using it was the owner's decision on December 12.
+
+Implemented (hypothesis-backed, server-validated): `Chase.reach` (sandbox-net) is the
+Chebyshev engage distance and the approach goal is any open tile within reach nearest
+to the character; reach 1 keeps the exact previous adjacent behavior. The client
+supplies `Catalog::attack_reach`: the equipped main-hand (slot 4) bow's `atk_range`,
+otherwise 1. Melee stays adjacent on purpose (data is 1 and Redux's melee 2 is not
+confirmed). Ranged engagement faces the nearest of eight directions. Skill casts do
+not use this (their MagicType distance is a separate item), and line of sight is not
+modelled. Risk: if the native size terms make the true reach smaller than `atk_range`,
+shots at the edge are rejected by the server; it is never a client-side authority.
+Tests: `chase::tests::a_ranged_weapon_engages_from_its_reach_and_faces_the_target`,
+`melee_reach_stays_adjacent_and_unknown_reach_falls_back_to_one`,
+`item_catalog::tests::attack_reach_comes_from_the_equipped_bow_and_defaults_to_adjacent`.
+
+## Death variants, corpse and revive (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified); raw output in ignored
+`private-validation/rea/`. Action IDs: 0x14a/0x14b = 330/331, 0x14c/0x14d = 332/333,
+0x14e/0x14f = 334/335, 0x150/0x151 = 336/337, 0x154..0x15b = 340..347, 0x172/0x173 =
+370/371, 0x226 = 550, 0xb4 = 180.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4be685, kind 14 branch | Posts death command 27 on the victim with `type` (+0x14c) and `direction` (+0x150). Victims below id 1000000 are delayed by the attacker's action-record delay (default 200 ms; a per-attacker `ActionDelay.ini` `DieDelay`, e.g. 300, via the key 0x4b5351 builds); players get an immediate command with type 1. Type is chosen from the killing hit as a percent of the victim's max life: <30% -> 1; 30-69% -> 2 with 30% chance else 1; 70-99% -> 2 with 50% chance else 1; 100-199% -> 2; 200-399% -> 3; >=400% -> 4. Forced 2 when the packet value word at wire 24 is 2, and forced 1 unless the victim id is a creature (400001..499999) or if its record flag bit 0 is set. |
+| Client 0x4b53fc | Direction = f((attacker-to-victim direction - victim facing + 8) % 8): folded to 0..4; 0/1 -> 2 (attacker behind the victim: the victim faces away), 2 -> 3 (one side) or 4 (other side), 3/4 -> 1 (attacker in front) -- corrected December 12: the clip mapping is native, only the earlier "front/behind" wording was inverted. An unknown attacker gives -1. |
+| Client 0x4d687a | Dispatch on type: 1/default -> ordinary 0x4d68c6; 2/3/4 -> knockback flight 0x4d6b4e with 4/6/8 cells; 5 and 7 -> 0x4d6a74 (hit 320 then 330 or 332, then 331/333); 6 or flag +0x234 -> 0x4d69f0 (action 550, then 331). |
+| Client 0x4d68c6 | Ordinary fall by direction: 1 -> 330->331, 2 -> 336->337, 3 -> 332->333, 4 -> 334->335, otherwise 330->331. |
+| Client 0x4d6b4e | Flight: actions 340/342/344/346 by direction (then 341/343/345/347), moving the corpse up to 4/6/8 cells opposite the attacker and stopping at the first blocked cell (0x4b48a6); 340 becomes 370/371 when the flight is cut to half or less. |
+| Client 0x4b7305 | When status 0x20 (dead) is removed it posts action 180 (once) and, for the hero, the role effect `bless`. |
+
+Implemented: the type-1 direction falls (`death_direction` and
+`Scene::death_actions`, chosen once from positions known when the kill is received, so
+later movement never changes the clip), the new actions 332-337 and 180 with a safe
+fallback to 330/331/standby for bodies lacking a clip (`Action::fallback`), and
+`Motion::Revive` for actors whose received flags drop 0x20 (only when the actor had the
+status, matching the native transition test). Entity removal stays server 132. Tests:
+`fall_direction_follows_the_native_front_side_and_back_rule`,
+`kills_fix_their_fall_clips_from_the_positions_known_at_receipt`,
+`removing_the_dead_status_revives_once_and_only_from_a_status_death`; the asset check
+loads all new clips with authored durations (330/331 660/66 ms, 332-337 likewise, 180
+660 ms).
+
+Not implemented (explicit gaps): severity types 2-4 and the knockback flight (needs the
+victim's max life, the native random rolls, the 340+ clips and obstacle stops), types
+5/6/7 (their trigger was not found), the per-attacker `DieDelay` (resolved later on
+December 12: see "Kill delay" below), the local hero's revive pose and `bless` effect, monster/NPC death sounds, and
+any live comparison. Corpse removal remains purely server 132.
+
+## Projectile spells, playback 2 (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified); raw output in ignored
+`private-validation/rea/`. The server resolves damage; flight is presentation only.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x491e6e | Reads the playback type at record+140 and dispatches 1 -> 0x4921e2, 2 -> 0x492b93, 3 -> 0x49271d, 98 -> 0x4a251b, 99 -> 0x491eeb. |
+| Client 0x492b93 (state 0) | On the first update: caster plays cast action record+144 facing the target, caster effect record+792 and cast sound record+856; creates one missile effect named at **record+1508** at the caster, orients it toward the primary target (target ground y + 50 px), and enters flight. |
+| Client 0x492b93 (flight) | Every frame: `t` = seconds since the cast; the missile advances toward the primary target by `trunc(trunc(t*300 + 100) * t)` screen pixels (floats 0.001 at 0x5351f8, 300 at 0x5351f4, 100 at 0x52bf10; helper 0x491a08, distance 0x4919d4), drawn 50 px above the stored point; rotation = atan angle (0x491a82) + 1.57. It arrives when the step covers the remaining distance. |
+| Client 0x492b93 (arrival) | For every listed target: hit reaction 0x140 (320) when the sort is 1, 3, 4 or 5 and the target is not dead; target effect record+1120; the floating damage number; the HP update; hit sound record+1184. Then the missile is destroyed. |
+| Data (`assets/5065/ini/MagicType.dat`) | All 39 playback-2 records (27 skills) name a missile: dianjian, huojian, fireball-fly, fireball-fly2, zf2-e008/e009/e010/e036; every one maps in `3DEffect.ini`. Their hit effects map except `hitlight`. Intone effects are at record+468. |
+
+Implemented: `projectile.rs` (the speed law evaluated at a nominal 33 ms cadence and
+interpolated between frames, independent of redraw rate; arrival time; rotation using
+the existing directional convention), `Definition::projectile()`, and
+`Scene::projectile_visuals`/`flight` in `actors.rs`. One missile flies from the caster's
+position (worker-captured, else the actor record) toward the first listed target (its
+record, else the packet coordinates), hidden on arrival while its effect stays
+prepared. Target effects and the 320 hit reaction now start at the missile's arrival time
+instead of the fixed record delay. `audit-combat-assets` now reports the 39 records as
+"projectile" with their mapped missile names. Tests: four in `projectile.rs` and
+`projectile_spells_fly_from_the_caster_and_hide_after_arrival`.
+
+Not implemented or unverified: the original frame cadence (the 33 ms step is an
+assumption; arrival time scales with it), re-aiming at a moving target (positions are
+those known at cast), the missile's 3D pitch (second output of 0x491a82), the
+record+1572 mode bits (0x493175, probably camera effects), floating damage numbers at
+arrival (they still appear at receipt), the caster's cast sound, the intone effect
+(Phase 6), and any live or visual comparison against the original client.
+
+## Special playbacks and intone (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified); raw output in ignored
+`private-validation/rea/`. Evidence from `assets/5065/ini/MagicType.dat`: the 651 records
+use playback 0 (2), 1 (460), 2 (39) and 3 (156); **no record uses 98 or 99**.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x491e6e | Playback 0 matches no case and returns 1, so the spell object ends at once with no effect, action or sound. The two such records are 1210 Disguise (sort 19) and 1230 Strike (sort 16). |
+| Client 0x491eeb (playback 99) | Creates one effect from a fixed string at the caster, rises it for 1500 ms, then flies it to the target with the 0x491a08 speed law; on arrival at the hero it plays role effect `GreenGlow`, calls 0x4a8d65(hero, 1) and posts UI message 0x40f. Unreachable from any MagicType record. |
+| Client 0x4a251b (playback 98) | Waits 800 ms plus a delay, then builds an object from a role-data row (names copied from the row, scale from the row) and flies it from the caster to the target position. Unreachable from any MagicType record. |
+| Client 0x4e6e34 (1105 receiver) | Returns before any presentation when record byte +75 has bit 0x10 (only 9000 Intensify, cast action 630). Cast action 800 (8000 RapidFire) posts action 620 on the caster and creates `level + 2` objects 150 ms apart carrying `total / (level + 2)` of the first target's damage, the last holding the remainder; 801 (Scatter) and the rest use action 401 and one object. Playback 3 builds a terrain object (0x492686), the others a role/projectile object (0x491d78) and add every target (0x491e34). |
+| Client 0x4921e2 (playback 1) | Uses record+792/856 for the caster, record+1116 as the target-effect delay and record+1580 for the reaction delay; it never reads record+468. |
+| Client 0x4c46fc | The skill-learn update plays the role-data `learn` effect and sound for skill*100+level; it is not the intone effect. |
+
+Implemented: `shows_presentation` suppresses role effects, the terrain/projectile visuals,
+the hit reaction and the cast pose for playback-0 and flag-0x10 records, and
+`volley`/`Scene::spell_numbers` split RapidFire's floating numbers over level+2 hits at
+150 ms. `audit-combat-assets` now reports all 651 records as role 455, terrain 155,
+projectile 39 and none 2, with 98/99 recorded as unreachable. Tests:
+`playback_zero_and_flagged_records_have_no_presentation` and
+`volleys_split_damage_over_level_plus_two_hits_with_the_remainder_last`.
+
+**Intone was unresolved when this section was written; it is resolved in "Intone" below.** 24 distinct effect names sit at record+468 (for example
+`Intone-1`, `fireball-Intone15`, `zf2-e024`), populated on 296 records, but none of the
+playback handlers, the 1105 receiver or the learn update reads that field, neither binary
+contains an "Intone" string, and a literal search for the offset found nothing. Where the
+original plays it (likely a hero-side cast-start or server-sent role effect) is unknown, so
+no intone presentation was added. The 150 ms RapidFire spacing assumes the fourth argument
+of 0x4a234f is a millisecond start delay (hypothesis); sub-object visuals other than the
+damage numbers were not reproduced; the 98/99 handlers need a trigger that was not
+found, so they are documented but not implemented. No live comparison was made.
+
+## Knockback death flights (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified) plus byte-level scans of the
+executable; raw output in ignored `private-validation/rea/`.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4be685, kind 14 branch | For a creature victim (id < 1000000) the severity is `lastDamage * 100 / maxLife` (max life divided by 1 when zero): < 30 -> 1; 30..69 -> 2 with a 30% chance (`rand(100) < 30`) else 1; 70..99 -> 2 with a 50% chance else 1; 100..199 -> 2; 200..399 -> 3; >= 400 -> 4. The packet value word equal to 2 forces 2. The type is forced to 1 unless the victim id is 400001..499999, and when bit 0 of the monster record's +0x18 field is set. The type goes to command 27 (role+0x14c) with the 0x4b53fc direction (role+0x150) and the victim's facing (role+0x138). Only types 1..4 are produced here: types 5 and 7 (0x4d6a74) and 6 (0x4d69f0) are never built by a kill packet. |
+| Client 0x4be685, hit branch | The last damaging hit on a non-hero victim stores its packet value in role+0xdac (the only stores are 0x4b56f7 and 0x4bef53); a kill's severity uses that value, not the killing blow. |
+| Client 0x4ea441 (1014 spawn) | For creatures sets the maximum life through the role virtual at +0x94 (0x4b768e, field role+0x888, read back by the +0x90 virtual 0x4abd39) from the Monster.dat record at +0x10: the rewrite already reads `MaxLife` from the matching section. The unmatched (translated) names keep an unknown maximum, so those victims use the plain fall. |
+| Client 0x4d687a / 0x4d6b4e | Type 2/3/4 calls the flight handler with 4/6/8 cells. Direction 1 selects clip 340 and heading (facing + 4) % 8, 2 -> 346 along the facing, 3 -> 342 at (facing + 2) % 8, 4 -> 344 at (facing + 6) % 8. The handler walks up to the limit one cell at a time and stops before the first cell that fails 0x4b48a6 (outside the map, or the cell's access word equals 1: 0x482297 returns 1 for a missing cell). Clip 340 becomes 370 when the stop counter is at most half the limit. After the flight clip the landed clip is 341/343/345/347/371. Heading tables at 0x53636c/0x53638c are the same eight steps as `DIRECTIONS`. |
+| Data | Clips 340 and 330-337 exist for 664 body keys, 342/344/346/370 for 220. The 90 `ActResCtrl=1` creatures in Monster.dat are bats. |
+
+Implemented: `Action::FlightAir/FlightLanded(Flight)` (ten new clips with the usual
+fallback to 330/331), the native `death_type` rules, `plan_flight`, the per-victim last
+damage, `Character::plain_death`, and a pose that slides the body from its tile to the
+landing tile over the flight clip, then holds the landed clip. The native passability
+(`access != 1`) is passed in from the loaded map. All results are fixed when the kill is
+received. Tests: `severity_follows_the_native_thresholds_and_exclusions`,
+`flights_travel_along_the_native_heading_and_stop_before_walls`,
+`a_thrown_body_slides_over_the_flight_clip_and_then_stays`,
+`the_last_damaging_hit_on_a_creature_is_remembered_in_order`. The asset check loads all ten
+flight clips with authored durations.
+
+Hypotheses and gaps: that the +0x18 flag is Monster.dat `ActResCtrl` bit 0 (the loader's key
+names are not strings in the executable; correlated only by the bats being the 90 flagged
+creatures); the deterministic substitute for `rand(100)`; that the body slides linearly over
+the whole flight clip; the kill delay (resolved: see "Kill delay" below);
+spell kills (they do not update the stored last damage in the native code either, so they
+use the previous melee hit or 0); kind-25 shots do not update it in this implementation
+(not located in the native kind-25 path); hero deaths stay type 1. No live or visual
+comparison was made.
+
+## Intone effect (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified) plus a byte scan of the
+executable for accesses at skill-object offset +0x1e0 (the record copy sits at +0xc, so
+record+468 = object+0x1e0). Only two instructions in the whole binary touch it: 0x4c4b73
+and 0x4c5306.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4c48e8 (hero cast at a position) | After the validations (not already casting, equipment, MP at +0x38, stamina at +0x84, range at +0x50) it builds the 0x15 magic request (0x4be42e) and sends it (0x4be64f); then, if the hero's role-effect component (hero+0x84c) exists, calls its +0x10 method (the same "add effect, 1" used for `bless`, status and spell role effects) with the name at object+0x1e0, and starts the skill cooldown (0x4c4c2c with record+0x94 + record+0x40). |
+| Client 0x4c4c9e (hero cast at a target) | The same sequence for a target (including the range check, the self/ground cases and the special-skill branches 0x41a/0x41b/0x44c/0x45b/2000): request sent, then the intone role effect, then the cooldown. |
+| Playback handlers 0x4921e2/0x492b93 and the 1105 receiver 0x4e6e34 | Never read record+468; they play record+792 on the caster for every received spell. |
+
+So the intone effect is presentation of the **local hero only**, fired when the request is
+written and independent of the server's reply, success or failure; remote casters show
+nothing until their 1105 arrives.
+
+Implemented: `Event::CastStarted` is recorded by the worker when a kind-21 request is
+written. The request is already stamped at that point, so `unstamp_cast` inverts the
+rotation/xor/offset obfuscation (including the extra 0x6279 level mask that
+`stamp_request` applies when the stored skill field falls in its list); `Scene::visuals`
+then plays the record+468 role effect on the hero once, unconditionally on the spell's
+playback type or flags. Tests: `a_written_cast_request_yields_its_skill_and_level_for_the_intone_cue`
+and `the_intone_effect_plays_for_the_local_hero_when_the_cast_is_sent`.
+
+Data: 284 records name one of 19 readable intone effects and all 19 map in `3DEffect.ini`.
+Ten Snow records name `1-bomb4` ... `5-bomb1` with a full-width GBK dash; those sections
+exist in `3DEffect.ini` neither with that spelling nor with an ASCII hyphen, so nothing
+plays (the original's add-effect call would find nothing too; its failure handling was not
+read).
+
+Gaps: the meaning of the second argument (1) of the add-effect method is assumed to be the
+same non-looping presentation as the other role effects; the intone is not removed when a
+cast is later rejected by the server (the native code does not remove it either, as far
+as the two functions show); sounds are separate (record+856/1184). No live or visual
+comparison was made.
+
+## XpBlock extra-seconds icons (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified) plus byte scans of the
+executable. The hero is a global (0x56e0b0), so its fields are also addressed absolutely.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4e7f2c, case 0x16 | In the 1017 attribute handler, attribute **22** for the hero stores its value in hero+0xe30 (the absolute store at 0x4e883e to 0x56eee0). That field is the "extra seconds" of the active XP status; its only other write is the constructor's 0 (0x4a56bd). |
+| Client 0x4a9066 | On entering 0x40000 or 0x800000 the display start (+0xfe4) is set to now; the anchor (+0xfe0) is separate (see the kill extension). |
+| Client 0x4a8a52 | Not in the ready state (0x10) with 0x40000 or 0x800000 active: `n = extra - (now - start) / 1000` (whole seconds). If `n >= 1` it draws `n` XpBlock images, rightmost first: the first at x = screenWidth - 150 + 35 n, then 35 px to the left each, y = screenHeight - 0x8c, art frame by the extra total (1, 2, 3 -> Common.Ani `XpBlock` Frame0 xpBlockG, Frame1 xpBlockB, Frame2 xpBlockR; any other total draws nothing); then the active indicator at the *full* position 0x4db4ab(..., 20000, y, 20000). With `n < 1` the indicator uses the real remaining time. |
+| Client 0x4db4ab / 0x4db4ec | The active indicator is not a bar but the 3D effect `KOfire01` (3DEffect.ini, looping) placed at x = (screenWidth - 100) * elapsed / 20000 + 100, y = screenHeight - 0x55, so it travels left to right as time runs out (a kill extension moves it back). The ready prompt (0x4db40c) is the separate coloured bar. |
+
+Implemented: `State` keeps `xp_active_since` (the activation time, fixed; the anchor still
+moves on kills), `xp_timer::blocks` computes the native layout, `world_ui` loads the three
+frames from Common.Ani and exposes them as a GPU layer, and the renderer draws them above the
+HUD (cached texture upload, no HUD recomposition). The lift is +10 px like the bar. The
+headless world-UI check now also writes `synthetic-xp-blocks-*.png`. Tests:
+`extra_time_blocks_count_down_from_the_right_and_pick_their_colour` and the extended
+activation/kill clock tests.
+
+**Not implemented here:** the `KOfire01` indicator (done in the next section); the original's use of the three frames is only
+verified for totals 1..3; whether the server ever sends attribute 22 > 0 for the supplied
+server was not checked (the data path is correct but unexercised online); block art is drawn
+at its native size with its top-left at the computed point (the native draw anchor was not
+read); no live or visual comparison with the original client.
+
+## Active-XP indicator `KOfire01` (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified); the decompilations of 0x4a8a52,
+0x4db4ab and 0x4db4ec are recorded above. The indicator is the looping 3D effect
+`KOfire01` (3DEffect.ini: EffectId0/TextureId0 4171, ASB 5 / ADB 2, LoopTime 999999,
+FrameInterval 33, OffsetX 460, OffsetY -35), moved by 0x4db4ec with the engine's screen-to-world
+round trip (0x48129c, 0x481b65) and shown at white (0xffffffff).
+
+Implemented: `xp_timer::fire_remaining` (not ready, an active bit set; the full window while
+extra-time seconds remain, even totals without block art; otherwise `20000 - time since the
+kill-extended anchor`, parked at the native 50 ms floor), `xp_timer::fire_position`
+(`x = (width - 100) * elapsed / 20000 + 100` in integer arithmetic, `y = height - 95`, the
+bar's lifted slot), `Scene::set_xp_fire`/`Visual::xp_fire`, a renderer branch that anchors the
+effect to that screen point and adds its authored `OffsetX/OffsetY` (new
+`Catalog::offset`/`CoolEffect::offset`; other effects still ignore theirs), and a main-loop
+input from the status snapshot (flags, attribute 22, the two clocks). The looping animation
+clock persists while the indicator stays on. The kill extension from the XP section is now
+visible: each hero kill moves the flame back toward the left. Tests:
+`the_active_indicator_follows_the_native_window_and_blocks`,
+`the_active_xp_indicator_is_a_screen_anchored_looping_effect_with_a_steady_clock`. The headless
+actor check exports `xp-fire-{20000,10000,1000}.png` and the effect's sampled bounds.
+
+Measured geometry: five meshes, 1.023 s loop, about 718 px wide (x -369..349, y -23..50
+around its anchor); with the offset its left end sits roughly 90 px right of the moving
+point and the strip runs off the right edge as the window shrinks.
+
+Gaps: that the section offsets are applied by the original's effect engine as pixels is
+inferred (460 is about half of the 924 px travel range, which fits a strip centred 460 px right
+of its left anchor), not read from the engine; the screen-to-world-to-screen snap of
+0x48129c/0x481b65 (which could quantise the position to tiles) was not reproduced; the
+indicator is drawn in the world pass, under the HUD panels, at the lifted bar slot (+10 px);
+whether the supplied server sends attribute 22 and the status flags in the same order as the
+native client expects is unverified; no live or visual comparison with the original client.
+
+## Kill delay: `DieDelay` (December 12)
+
+REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified); the death branch is the one
+decompiled under "Knockback death flights". Raw output stays in ignored `private-validation/rea/`.
+
+| Address | Finding |
+| --- | --- |
+| Client 0x4be685, kind 14 | For a victim below id 1000000 the death command is posted for `now + delay`, where `delay` is record+8 of the RoleData table (vtable +0x78) entry for the key 0x4b5351 builds, or 200 ms without a record. A player victim (id >= 1000000) gets the command at once. The same lookup supplies record+0 (`WoundDelay`) to the delayed hit reaction (command 9) and record+4 (`BlockDelay`) to the delayed miss pose (0x136), also 200 ms without a record. |
+| Client 0x4b5351 | `key = ((u1 % 10 + (distance % 10 + relative * 10) * 10) * 1000 + weapon) * 1000 + action % 1000`. `u1` is role+0x40, set by 0x4a34a5 to `lookface % 1000` (so the body digit is `lookface % 10`); `distance` is 0x4b4826, the Chebyshev distance between attacker and victim cells; `relative` is `(0x4b47f4 direction + 8 - facing) % 8`; `weapon` is the role view's property 0x12 (in Role3D); `action` is the attacker's current action id (role+0xd4). |
+| `assets/5065/ini/ActionDelay.ini` | 2712 sections named by that key, all with `WoundDelay=50`, `BlockDelay=50`, `DieDelay=300`. Body digit 1..4, relative direction 0 (attacker facing the victim, which the native attack command guarantees), distance 1..2 for every weapon code and 3 only for the long-reach classes 500, 510, 530, 540, 560, 561, 562 and 580; weapon codes are 0, the 19 single weapon classes 410..580 and about 90 two-weapon codes (6xx/7xx); actions 401, 402 and 403. |
+
+So a creature's death waits 300 ms when the attacker is a body 1-4 character swinging 401-403
+within reach of a known weapon code, and 200 ms otherwise.
+
+Implemented: `sandbox_data::action_delay::Table` parses the table (bounded, validated) and builds
+the native key; `Scene::die_delay` evaluates it when a kill is received (attacker lookface, right
+and left hand, Chebyshev distance, and whether the attacker's latest action was a spell); the
+result is stored in the kill's `Death` record and `pose` starts the fall after it. Kills of players
+now fall at once (they were delayed 200 ms before). `audit-combat-assets` reports that the
+supplied table parses (2712 records). Tests: `native_keys_are_built_from_body_distance_relative_weapon_and_action`,
+`records_parse_by_key_and_missing_ones_stay_absent`, `malformed_or_oversized_tables_are_rejected`,
+`creature_deaths_wait_for_the_attackers_die_delay_or_the_native_fallback`,
+`a_spell_is_not_a_swing_and_player_victims_fall_at_once`.
+
+Assumptions and gaps: the weapon code is the right-hand item class (`kind / 1000`), or any
+two-weapon record when a weapon class is also held in the left hand (the pair code itself is not
+decoded, because the role view that produces it is in Role3D.dll, which was not analysed);
+the relative direction is taken as 0; the swing is action 401 (the 402/403/404 combo is not
+modelled: 404 has no record, so a native fourth swing would use 200 ms); distance is computed
+from the tiles known when the kill arrives; monsters use the same key from their lookface
+digit, which most monsters will not match (200 ms); `WoundDelay` and `BlockDelay` are parsed but
+the hit and miss reactions still play at once; no live or visual comparison was made.

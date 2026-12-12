@@ -241,7 +241,9 @@ fn raw(value: &serde_json::Value, max: usize) -> Result<Vec<u8>> {
         return Err("Invalid bounded packet hex".into());
     }
     hex.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|b| Ok(u8::from_str_radix(std::str::from_utf8(b)?, 16)?))
         .collect()
 }

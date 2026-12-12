@@ -46,7 +46,9 @@ fn unhex(s: &str) -> Result<Vec<u8>> {
         return Err("Invalid hex text length".into());
     }
     s.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|v| Ok(u8::from_str_radix(std::str::from_utf8(v)?, 16)?))
         .collect()
 }

@@ -35,7 +35,7 @@ impl Sequence {
             return Err("Invalid native TME count/size".into());
         }
         let mut entries = Vec::with_capacity(count);
-        for row in bytes[4..].chunks_exact(144) {
+        for row in bytes[4..].as_chunks::<144>().0.iter() {
             let end = row[..128]
                 .iter()
                 .position(|b| *b == 0)
@@ -60,7 +60,7 @@ impl Sequence {
                 delay_ms: delay as u32,
                 parameter: word(132),
                 offset: [-(x as f32), y as f32],
-                raw: row.try_into()?,
+                raw: *row,
             });
         }
         Ok(Self { entries })

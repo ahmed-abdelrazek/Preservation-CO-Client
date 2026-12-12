@@ -4126,7 +4126,7 @@ impl View {
             }
         }
         if self.inventory {
-            for i in 0..40 {
+            for (i, identity) in self.bag.0.iter().enumerate() {
                 controls.push((
                     0,
                     [
@@ -4135,7 +4135,7 @@ impl View {
                         40.0,
                         40.0,
                     ],
-                    self.bag.0[i].and_then(|id| items.iter().find(|item| item.identity == id)),
+                    identity.and_then(|id| items.iter().find(|item| item.identity == id)),
                 ));
             }
         }

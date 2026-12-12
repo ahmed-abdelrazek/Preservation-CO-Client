@@ -3,7 +3,7 @@
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 select_engine
-image=preservation-co-lab-rust:1.77.2-x86
+image=preservation-co-lab-rust:1.100.1-x86
 if [[ "${1:-}" = --build-image && $# = 1 ]]; then
     "$ENGINE" build -f "$REPO_ROOT/tools/server-lab/Dockerfile.windows-x86" -t "$image" "$REPO_ROOT"
 elif [[ $# -gt 0 ]]; then

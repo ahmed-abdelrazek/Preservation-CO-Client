@@ -53,11 +53,11 @@ fresh-install defaults; it never resets a running database.
   observations of disposable legacy-server copies; no services start during tests.
 - `flash/Dockerfile`: pinned JPEXS for static inspection of the original login,
   creation and loading movies. This is a development tool, not a game dependency.
-- `legacy-account/`: bounded Rust account fixture for the old reference VM.
+- `legacy-account/`: bounded Rust account fixture; new builds require Windows 10+.
 - `reference-hook/`: Rust x86 connection routing for the original client, keeping
   its Flash login/creation/loading pages. See [build, tests and VM use](../docs/reference-hook.md).
-- `server-lab/Dockerfile.windows-x86`: the separate Rust 1.77.2 cross-build image
-  for the old guest's account helper and reference hook.
+- `server-lab/Dockerfile.windows-x86`: the separate Rust 1.100.1 cross-build image
+  for the account helper and reference hook; new builds require Windows 10+.
 - `source-package.txt`: public source allowlist used by the Rust ZIP writer.
 - `localization/monster-names.json`: reviewed monster identities backed by native
   and imported 5721 spawn regions. Rust tools import the reference, review names,

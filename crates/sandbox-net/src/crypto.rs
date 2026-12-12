@@ -14,8 +14,8 @@ pub fn native_seed(bytes: &[u8]) -> Result<Blowfish> {
         .get(0x136bc0..0x136bc0 + 1042 * 4)
         .ok_or("Missing initial Blowfish constants")?;
     let mut words = [0; 1042];
-    for (word, chunk) in words.iter_mut().zip(table.chunks_exact(4)) {
-        *word = u32::from_le_bytes(chunk.try_into()?);
+    for (word, chunk) in words.iter_mut().zip(table.as_chunks::<4>().0.iter()) {
+        *word = u32::from_le_bytes(*chunk);
     }
     let result = Blowfish { words };
     if result.clone().keyed(&[0; 8])?.block([0; 8])
@@ -173,8 +173,8 @@ pub const PASSWORD_KEY: [u8; 16] = [
 ];
 pub fn rc5_encrypt(key: [u8; 16], mut bytes: [u8; 16]) -> [u8; 16] {
     let mut l = [0u32; 4];
-    for (i, b) in key.chunks_exact(4).enumerate() {
-        l[i] = u32::from_le_bytes(b.try_into().unwrap());
+    for (i, b) in key.as_chunks::<4>().0.iter().enumerate() {
+        l[i] = u32::from_le_bytes(*b);
     }
     let mut s = [0u32; 26];
     s[0] = 0xb7e15163;
@@ -193,7 +193,7 @@ pub fn rc5_encrypt(key: [u8; 16], mut bytes: [u8; 16]) -> [u8; 16] {
         i = (i + 1) % 26;
         j = (j + 1) % 4;
     }
-    for block in bytes.chunks_exact_mut(8) {
+    for block in bytes.as_chunks_mut::<8>().0.iter_mut() {
         a = u32::from_le_bytes(block[..4].try_into().unwrap()).wrapping_add(s[0]);
         b = u32::from_le_bytes(block[4..].try_into().unwrap()).wrapping_add(s[1]);
         for r in 1..=12 {

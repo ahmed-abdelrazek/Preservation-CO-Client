@@ -1,8 +1,8 @@
-# REA 7.0.0 in this project
+# REA 7.1.0 in this project
 
-The maintained static-analysis image is `preservation-co-rea:7.0.0`.
+The maintained static-analysis image is `preservation-co-rea:7.1.0`.
 `rea` and `rea-agents` are two executable names from the **same**
-`rea-agents@7.0.0` package. The Docker build checks both commands' versions.
+`rea-agents@7.1.0` package. The Docker build checks both commands' versions.
 Ghidra remains the verified local 12.2 installation; Java 25 and Node 24.22.1
 base images are pinned by digest. This toolchain is separate from game builds.
 For decompilation, function dossiers and traces the maintained wrappers request `--detail complete`, so large results are
@@ -14,8 +14,8 @@ string with no matches is not proof that a function has no callers. Windows reus
 an existing built validator; run verify.ps1 -Action BuildTools after changing it.
 
 The upstream release is
-[rea-agents-7.0.0](https://github.com/morluto/rea/releases/tag/rea-agents-7.0.0),
-dated November 30, 2026, commit `fc6867c`. The package is MIT licensed and
+[rea-agents-7.1.0](https://github.com/morluto/rea/releases/tag/rea-agents-7.1.0),
+dated December 9, 2026, commit `57fb885`. The package is MIT licensed and
 includes third-party notices. The official package's runtime requirement accepts
 Node 24.22.1. Do not use a moving `latest` tag for reproducible project analysis.
 
@@ -48,24 +48,24 @@ partial completed archive.
 
 | Cache | Identity |
 | --- | --- |
-| `rea-agents-7.0.0.tgz` | Official npm artifact; SHA-512 below |
-| `rea-agents-7.0.0-source.tar.gz` | Official tagged GitHub source; SHA-256 below |
+| `rea-agents-7.1.0.tgz` | Official npm artifact; SHA-512 below |
+| `rea-agents-7.1.0-source.tar.gz` | Official tagged GitHub source; SHA-256 below |
 | `ghidra_12.2.zip` | Existing verified Ghidra 12.2 archive; SHA-256 in Dockerfile |
 
 Package integrity, from the official npm distribution metadata:
 
 ```text
-sha512-aIQx6EVG94lYF0B6CR9LZY0Su+rfhekljIgEdCrAvB/YwIeL9heJYgDDXvKn/2XIbuggNLAs512JmWmAodGMng==
+sha512-hUVnKHWF5V2E6S8qFzNsCb80Zy4agVynuv1+4ZzHV0Wt8vVZx2M3OESjrOKORLi5fPYysCnWhAoz4mh+obBkFg==
 ```
 
 Source archive SHA-256:
 
 ```text
-2a7a08642669cf28f153e8600fbbc1206ca21ea94986c337d7b5a54e6ff67434
+cab118f0114b133d39ec76f771de4de609c88dda05e4da0238011d5cc523004e
 ```
 
-`Docs` copies or verifies **238** upstream documentation/workflow files under
-`references/tool-docs/rea/7.0.0/`:
+`Docs` copies or verifies **272** upstream documentation/workflow files under
+`references/tool-docs/rea/7.1.0/`:
 
 | Path within the mirror | Contents |
 | --- | --- |
@@ -92,7 +92,7 @@ MCP servers or modify an agent's global configuration.
 
 REA's upstream interactive integration instructions are in the mirrored
 `docs/getting-started/installation.md` and `client-configuration.md`, or the
-[tagged installation guide](https://github.com/morluto/rea/blob/rea-agents-7.0.0/docs/getting-started/installation.md).
+[tagged installation guide](https://github.com/morluto/rea/blob/rea-agents-7.1.0/docs/getting-started/installation.md).
 Host MCP/plugin integration is a distinct setup step with runtime/path requirements.
 The project currently exercises the container CLI; it does not claim a refreshed
 host-global REA installation or successful integration in every agent application.
@@ -101,8 +101,8 @@ host-global REA installation or successful integration in every agent applicatio
 
 Analysis disables container networking, mounts the selected binary directory
 read-only and saves snapshots/results under the chosen `private-validation/`
-output. Keys now contain `rea7.0.0` and the exact image ID prefix; Ghidra checkpoints use
-`checkpoints/rea7.0.0`. Existing 6.10.1 JSON, checkpoints and conclusions are
+output. Keys now contain `rea7.1.0` and the exact image ID prefix; Ghidra checkpoints use
+`checkpoints/rea7.1.0`. Existing 6.10.1 and 7.0.0 JSON, checkpoints and conclusions are
 preserved. Earlier audit findings retain their historical tool version.
 The image ID also separates snapshots when a provider setting changes within
 the same REA release. A mismatched snapshot must remain an integrity error;
@@ -139,3 +139,26 @@ The container is for static PE/Ghidra research. Its npm installation reported
 Frida's native install script as not enabled by the package-manager policy.
 Live Frida/Windows-process instrumentation was not verified by this upgrade;
 the existing Rust reference hook remains a separate, explicitly scoped tool.
+
+## December 10, 2026 upgrade verification
+
+The 7.1.0 image built successfully and both `rea --version` and
+`rea-agents --version` returned `7.1.0`. The offline scoped Ghidra Doctor
+returned `healthy: true` with Ghidra 12.2, Node 24.22.1 and a 64-bit Java 25 JDK.
+Optional providers and host workflow registration remain informational gaps.
+The documentation copier created and then verified all 272 mirrored files.
+A read-only offline PE-import check of the frozen `Net.dll` passed the existing
+`client-tools validate-evidence` validator; receipts are under ignored
+`private-validation/rea-upgrade-7.1.0/`.
+
+PowerShell parsing, Bash syntax, scoped UTF-8/whitespace checks, guide link checks and `git diff --check` passed. Direct Docker checks were
+used because the session denied Docker access from the Docs/Imports host
+wrapper invocations. This does not claim an end-to-end wrapper analysis run
+or a new Ghidra decompilation of the 5065 client/server. Historical findings
+retain their original tool versions.
+
+Release 7.1 adds bounded summaries for oversized imports/resources and package
+inventories, clearer retry classifications, instruction searching and additional
+firmware, managed-code and archive readers. Continue checking delivery shape
+and canonical completeness before accepting evidence; a summary is not a full
+result. Keep existing complete-detail selectors in the maintained wrappers.

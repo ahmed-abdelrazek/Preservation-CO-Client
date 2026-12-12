@@ -374,7 +374,12 @@ fn blit_in(dst: &mut RgbaImage, src: &RgbaImage, x: i32, y: i32, clip: Rect) {
             ..((sy * src.width() as i32 + end) * 4) as usize];
         let begin = ((dy * dst.width() as i32 + x + start) * 4) as usize;
         let d = &mut dst.as_mut()[begin..begin + s.len()];
-        for (a, b) in d.chunks_exact_mut(4).zip(s.chunks_exact(4)) {
+        for (a, b) in d
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(s.as_chunks::<4>().0.iter())
+        {
             match b[3] {
                 0 => {}
                 255 => a.copy_from_slice(b),

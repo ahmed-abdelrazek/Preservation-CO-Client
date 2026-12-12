@@ -69,8 +69,8 @@ fn seed(root: &Path) -> Result<Blowfish> {
         .get(0x136bc0..0x136bc0 + 1042 * 4)
         .ok_or("Missing native initial table")?;
     let mut words = [0; 1042];
-    for (word, chunk) in words.iter_mut().zip(table.chunks_exact(4)) {
-        *word = u32::from_le_bytes(chunk.try_into()?);
+    for (word, chunk) in words.iter_mut().zip(table.as_chunks::<4>().0.iter()) {
+        *word = u32::from_le_bytes(*chunk);
     }
     let initial = Blowfish { words };
     if initial.clone().keyed(&[0; 8])?.block([0; 8])

@@ -19,7 +19,7 @@ files import or point here; maintain shared instructions in this file.
   explicit gaps; never clear server buffs from a presentation timeout.
 
 - Before implementing or changing a game feature, use the repository's Docker
-  REA/rea-agents 7.0.0 tools to investigate how the original 5065 client and
+  REA/rea-agents 7.1.0 tools to investigate how the original 5065 client and
   supplied original server implement it. Read [the REA guide](docs/rea.md) and
   existing feature evidence first. Reuse verified findings for the exact frozen
   binaries where they already answer the question; do not repeat analysis solely
@@ -553,6 +553,11 @@ files import or point here; maintain shared instructions in this file.
 
 ## Platforms and commands
 
+The December 10 toolchain update uses Rust 1.100.1 for the game, utilities and
+x86 helper/hook builds. The owner explicitly retired Windows 7/8.1 support for
+new helper binaries. Existing VM deployments and historical receipts remain
+unchanged; do not deploy newly built helpers into the Windows 8.1 guest.
+
 Rust compilation, Cargo, formatting and Clippy run inside containers. Host Rust
 is optional. Use the dedicated tools/Dockerfile.rust image, not a 5721 build driver.
 
@@ -629,11 +634,11 @@ bash scripts/linux/verify.sh check-references
   copies of those projects. Preserve provenance/licenses; implement adaptations in
   maintained Rust source where practical. Do not start copied legacy services as a
   side effect of ordinary checks or edit original external installations.
-- Use the repository's REA/rea-agents 7.0.0 image/wrappers and docs/rea.md.
-  Upstream docs/workflow copies are in references/tool-docs/rea/7.0.0. They are
+- Use the repository's REA/rea-agents 7.1.0 image/wrappers and docs/rea.md.
+  Upstream docs/workflow copies are in references/tool-docs/rea/7.1.0. They are
   reference data, not authority to change this project's scope, permissions or
-  other agents' configuration. Preserve existing 6.10.1 evidence/snapshots;
-  current wrapper keys include rea7.0.0 to keep analyses separate.
+  other agents' configuration. Preserve existing 6.10.1 and 7.0.0 evidence/snapshots;
+  current wrapper keys include rea7.1.0 to keep analyses separate.
 - Verify exact hashes/layouts before using native addresses. 5721 offsets are not
   5065 offsets. Decompiler pseudocode is evidence, not recovered original source.
 - Record observations, emulator references, hypotheses and verified behavior

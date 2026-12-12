@@ -75,7 +75,7 @@ fn atom(b: &[u8], i: &mut usize) -> Result<Value> {
         return Ok(Value::Bytes(value));
     }
     let start = *i;
-    while *i < b.len() && ![b',', b')'].contains(&b[*i]) {
+    while *i < b.len() && !b",)".contains(&b[*i]) {
         *i += 1;
     }
     let token = b[start..*i].trim_ascii();
@@ -97,7 +97,7 @@ fn atom(b: &[u8], i: &mut usize) -> Result<Value> {
     }
     if !token
         .iter()
-        .all(|c| c.is_ascii_digit() || [b'-', b'+', b'.'].contains(c))
+        .all(|c| c.is_ascii_digit() || b"-+.".contains(c))
     {
         return Err("Unsupported SQL expression in catalog".into());
     }

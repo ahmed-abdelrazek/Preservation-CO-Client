@@ -8,15 +8,15 @@ import { pipeline } from 'node:stream/promises';
 const require = createRequire('/usr/local/lib/node_modules/npm/package.json');
 const tar = require('tar');
 
-const version = '7.0.0';
-const integrity = 'aIQx6EVG94lYF0B6CR9LZY0Su+rfhekljIgEdCrAvB/YwIeL9heJYgDDXvKn/2XIbuggNLAs512JmWmAodGMng==';
+const version = '7.1.0';
+const integrity = 'hUVnKHWF5V2E6S8qFzNsCb80Zy4agVynuv1+4ZzHV0Wt8vVZx2M3OESjrOKORLi5fPYysCnWhAoz4mh+obBkFg==';
 const [cache, destination] = process.argv.slice(2);
 if (!cache || !destination || process.argv.length !== 4) throw Error('Usage: sync-docs.mjs cache new-or-verified-destination');
 const packageArchive = path.join(cache, `rea-agents-${version}.tgz`);
 const sourceArchive = path.join(cache, `rea-agents-${version}-source.tar.gz`);
 const digest = (bytes, algorithm = 'sha256', encoding = 'hex') => crypto.createHash(algorithm).update(bytes).digest(encoding);
 if (digest(fs.readFileSync(packageArchive), 'sha512', 'base64') !== integrity) throw Error('Official npm package integrity mismatch');
-if (digest(fs.readFileSync(sourceArchive)) !== '2a7a08642669cf28f153e8600fbbc1206ca21ea94986c337d7b5a54e6ff67434') throw Error('Tagged source archive identity mismatch');
+if (digest(fs.readFileSync(sourceArchive)) !== 'cab118f0114b133d39ec76f771de4de609c88dda05e4da0238011d5cc523004e') throw Error('Tagged source archive identity mismatch');
 async function members(file, prefix, select) {
   const rows = []; const seen = new Set(); let total = 0;
   const Parser = tar.Parser ?? tar.Parse;

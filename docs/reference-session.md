@@ -79,18 +79,23 @@ and [recording evidence](login-ui-reference.md#owner-recordings). GM access has
 not been verified; the owner created character Test, without a GM name marker.
 
 The x86 helper reuses tools/client-tools/src/lab_account.rs. Its separate
-tools/legacy-account crate has no external dependencies and uses Rust 1.77.2
-only for the old reference OS: Rust raised the regular Windows target baseline
-to Windows 10 in 1.78 ([Rust announcement](https://blog.rust-lang.org/2024/02/26/Windows-7/)).
-The game and normal tools remain on Rust 1.95. The native fixture uses Windows
-RtlGenRandom rather than /dev/urandom. The Linux build wrapper is:
+tools/legacy-account crate now uses Rust 1.100.1 and the shared sandbox-net
+calendar decoder required by the account probe. The game and other tools use
+the same Rust release. The owner authorized dropping Windows 7/8.1 support on
+December 10, 2026; standard Windows targets require Windows 10+
+([Rust announcement](https://blog.rust-lang.org/2024/02/26/Windows-7/)).
+Earlier VM sessions used older binaries; new helper builds must not be deployed
+into that Windows 8.1 guest. Its deployed files are unchanged. Dependency
+downloads require networking on the first build. The native fixture uses
+Windows RtlGenRandom rather than /dev/urandom. The Linux build wrapper is:
 
 ```sh
 bash scripts/linux/legacy-account.sh --build-image
 ```
 
 Hyper-V host operations require Windows; they do not have a working Linux host
-equivalent. Build success must be followed by execution in the reference VM.
+equivalent. New helper runtime verification requires a Windows 10+ test host;
+prior Windows 8.1 observations remain historical.
 
 ## Earlier Docker experiment and verified limits
 

@@ -4,8 +4,8 @@ param(
     [ValidateSet('Image','Docs','Version','Analyze','Imports','Search','Trace','Decompile','Function','Xrefs')][string]$Action = 'Analyze',
     [string]$Query,
     [string]$OutputDirectory = 'private-validation/rea',
-    [string]$Image = 'preservation-co-rea:7.0.0',
-    [string]$DocsDirectory = 'references/tool-docs/rea/7.0.0'
+    [string]$Image = 'preservation-co-rea:7.1.0',
+    [string]$DocsDirectory = 'references/tool-docs/rea/7.1.0'
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 function Get-ReaArchive([string]$Name,[string]$Url) {
@@ -17,10 +17,10 @@ function Get-ReaArchive([string]$Name,[string]$Url) {
         Move-Item -LiteralPath ($archive+'.download') -Destination $archive
     }
 }
-if ($Action -in @('Image','Docs')) {Get-ReaArchive 'rea-agents-7.0.0.tgz' 'https://registry.npmjs.org/rea-agents/-/rea-agents-7.0.0.tgz'}
+if ($Action -in @('Image','Docs')) {Get-ReaArchive 'rea-agents-7.1.0.tgz' 'https://registry.npmjs.org/rea-agents/-/rea-agents-7.1.0.tgz'}
 if ($Action -eq 'Version') {Invoke-Container @('run','--rm','--network','none',$Image,'--version');return}
 if ($Action -eq 'Docs') {
-    Get-ReaArchive 'rea-agents-7.0.0-source.tar.gz' 'https://codeload.github.com/morluto/rea/tar.gz/refs/tags/rea-agents-7.0.0'
+    Get-ReaArchive 'rea-agents-7.1.0-source.tar.gz' 'https://codeload.github.com/morluto/rea/tar.gz/refs/tags/rea-agents-7.1.0'
     $cache=Resolve-ProjectPath 'references/tool-downloads' -MustExist
     $docs=Resolve-ProjectPath $DocsDirectory
     New-Item -ItemType Directory -Force -Path $docs | Out-Null
@@ -48,11 +48,11 @@ $stream = $binary.OpenRead(); $hasher = [Security.Cryptography.SHA256]::Create()
 try { $digest = ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
 finally { $stream.Dispose(); $hasher.Dispose() }
 $version=& $script:Engine run --rm --network none $Image --version
-if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch '(?<!\d)7\.0\.0(?!\d)') {throw 'Expected REA 7.0.0. Rebuild with -Action Image.'}
+if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch '(?<!\d)7\.1\.0(?!\d)') {throw 'Expected REA 7.1.0. Rebuild with -Action Image.'}
 $imageIdentity=& $script:Engine image inspect --format '{{.Id}}' $Image
 $imageIdentity=($imageIdentity -join '').Trim().Replace('sha256:','')
 if ($LASTEXITCODE -ne 0 -or $imageIdentity -notmatch '^[a-f0-9]{64}$') {throw 'Could not identify the exact REA image.'}
-$key = ($binary.Name -replace '[^a-zA-Z0-9_.-]','_') + "-$digest-rea7.0.0-"+$imageIdentity.Substring(0,12)
+$key = ($binary.Name -replace '[^a-zA-Z0-9_.-]','_') + "-$digest-rea7.1.0-"+$imageIdentity.Substring(0,12)
 $target = "/target/$($binary.Name)"
 $reaArgs = switch ($Action) {
     'Analyze' { @('analyze',$target) }

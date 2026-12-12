@@ -21,7 +21,7 @@ fn decode(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
         _ => return Err("Unexpected VM thumbnail length".into()),
     };
     let mut rgb = Vec::with_capacity(pixels * 3);
-    for pixel in bytes[offset..].chunks_exact(2) {
+    for pixel in bytes[offset..].as_chunks::<2>().0.iter() {
         let value = u16::from_le_bytes([pixel[0], pixel[1]]);
         rgb.extend_from_slice(&[
             (((value >> 11) & 31) * 255 / 31) as u8,

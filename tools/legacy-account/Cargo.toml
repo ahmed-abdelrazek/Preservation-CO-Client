@@ -1,8 +1,11 @@
-# Development-only Windows 7/8.1 x86 reference-VM build; the game stays on Rust 1.95.
+# Development-only Windows 10+ x86 account helper; Rust 1.100.1.
 [workspace]
 [package]
 name = "legacy-account"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.100.1"
 license = "Apache-2.0"
+
+[dependencies]
+sandbox-net = { path = "../../crates/sandbox-net" }

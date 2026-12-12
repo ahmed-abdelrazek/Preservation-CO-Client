@@ -1,7 +1,8 @@
 # Original 5065 reference hook
 
 This Rust hook is a development aid for running the original 32-bit 5065 client
-beside the supplied native server in the isolated Windows 8.1 VM. The owner
+beside the supplied native server. Earlier runs used the isolated Windows 8.1 VM;
+new builds require Windows 10+ after the authorized Rust 1.100.1 upgrade. The owner
 explicitly requires the original Flash login, dynamic server selection,
 character creation and loading pages to remain in use. The hook does not skip
 those pages or replace their native host callbacks. The separate Rust game
@@ -17,9 +18,12 @@ Server-side account validation remains in the existing lab fixture.
 ## Scope and checks
 
 Source lives in tools/reference-hook, with no external Rust dependencies. It
-uses the same Docker Rust 1.77.2 x86 toolchain as legacy-account because the
-reference OS predates Rust's current Windows baseline. The rewritten game stays
-on its normal toolchain.
+uses the same Docker Rust 1.100.1 x86 toolchain as legacy-account, in
+`preservation-co-lab-rust:1.100.1-x86`. On December 10, 2026 the owner authorized
+retiring Windows 7/8.1 support for new helper builds. Standard Windows targets
+now require Windows 10+. Historical VM results below describe older binaries;
+do not deploy new helper/hook builds into that Windows 8.1 guest or treat
+cross-build success as runtime compatibility. The existing VM is unchanged.
 
 The launcher accepts only a prepared ConquerLab client directory. It holds
 read-only file locks and checks the frozen SHA-256 identities before starting:

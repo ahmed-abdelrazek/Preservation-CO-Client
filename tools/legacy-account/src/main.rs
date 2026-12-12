@@ -1,4 +1,4 @@
-//! Compatibility build for the isolated 32-bit Windows 8.1 reference VM.
+//! Development account helper for Windows 10+ x86; earlier VM runs are historical.
 #[path="../../client-tools/src/lab_account.rs"]
 #[allow(dead_code)]
 mod lab_account;

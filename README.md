@@ -85,7 +85,7 @@ The default build exports `dist/windows-x64/debug/conquer-sandbox.exe`. Add
 and server are not needed for the current offline sandbox. See the
 [tool guide](docs/tools.md) for checks, Linux builds and reference tools.
 
-The upstream native development route requires Rust 1.95 or newer plus Visual
+The upstream native development route requires Rust 1.100.1 or newer plus Visual
 Studio C++ Build Tools and the Windows SDK. Coding agents in this workspace use
 the Docker workflow above.
 
@@ -172,7 +172,7 @@ format-tool references, asset inventories, DAT checks and REA investigation comm
 ## Tools and coding agents
 
 - [Project and reference tools](docs/tools.md): commands, outputs, local path setup and compatibility limits.
-- [REA 7.0.0](docs/rea.md): pinned analysis container, local upstream docs and agent workflow snapshot.
+- [REA 7.1.0](docs/rea.md): pinned analysis container, local upstream docs and agent workflow snapshot.
 - [Native GM/PM commands](docs/server-admin.md) and [prison diagnosis](docs/server-prison.md): the private original-server lab.
 - [Skills and class equipment](docs/server-catalog.md): weapon proficiencies, all native magic types and level caps, maximum-level Super items and upgraded grant commands.
 - [Final fixed class attributes](docs/attribute-points.md): non-reborn class baselines and free points above the fixed-stat cap.

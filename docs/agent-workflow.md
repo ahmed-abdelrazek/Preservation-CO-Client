@@ -59,7 +59,7 @@ This workspace already contains the imported references:
 | references/conquer/Loader.rar | Original loader archive for static inspection |
 | references/felixco/ | Selected Scene, DAT, map, launcher and research sources |
 | references/tool-downloads/ | Cached pinned Ghidra, REA, FFDec and translation-model archives |
-| references/tool-docs/rea/7.0.0/ | Verified upstream REA docs and published agent workflow snapshot |
+| references/tool-docs/rea/7.1.0/ | Verified upstream REA docs and published agent workflow snapshot |
 | private-validation/ | Local logs, captures, inventories and REA evidence |
 | references/recordings/ | Owner-supplied videos copied locally for UI/animation comparisons; private, excluded from packaging |
 | references/felixco/monster-reference-5721/ | Imported monster definitions, spawns and source context; no sibling-checkout runtime dependency |

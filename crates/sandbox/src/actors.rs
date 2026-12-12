@@ -867,7 +867,9 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
         }
         let bytes = hex
             .as_bytes()
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| {
                 let text = std::str::from_utf8(c)?;
                 Ok(u8::from_str_radix(text, 16)?)

@@ -48,7 +48,9 @@ fn unhex(text: &str) -> Result<Vec<u8>> {
         return Err("Invalid/bounded vector hex length".into());
     }
     text.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let high = (pair[0] as char).to_digit(16).ok_or("Invalid vector hex")?;
             let low = (pair[1] as char).to_digit(16).ok_or("Invalid vector hex")?;

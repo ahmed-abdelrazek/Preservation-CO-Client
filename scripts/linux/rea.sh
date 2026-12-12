@@ -13,7 +13,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 select_engine
-image=preservation-co-rea:7.0.0
+image=preservation-co-rea:7.1.0
 label=""; if [[ -r /sys/fs/selinux/enforce ]] && [[ "$(cat /sys/fs/selinux/enforce)" = 1 ]]; then label=",z"; fi
 cache="$REPO_ROOT/references/tool-downloads"
 download_rea_archive() {
@@ -27,11 +27,11 @@ download_rea_archive() {
         mv -- "$cache/$name.download" "$cache/$name"
     fi
 }
-if [[ "$action" = image || "$action" = docs ]]; then download_rea_archive rea-agents-7.0.0.tgz https://registry.npmjs.org/rea-agents/-/rea-agents-7.0.0.tgz; fi
+if [[ "$action" = image || "$action" = docs ]]; then download_rea_archive rea-agents-7.1.0.tgz https://registry.npmjs.org/rea-agents/-/rea-agents-7.1.0.tgz; fi
 if [[ "$action" = version ]]; then "$ENGINE" run --rm --network none "$image" --version; exit; fi
 if [[ "$action" = docs ]]; then
-    download_rea_archive rea-agents-7.0.0-source.tar.gz https://codeload.github.com/morluto/rea/tar.gz/refs/tags/rea-agents-7.0.0
-    docs="$REPO_ROOT/references/tool-docs/rea/7.0.0"
+    download_rea_archive rea-agents-7.1.0-source.tar.gz https://codeload.github.com/morluto/rea/tar.gz/refs/tags/rea-agents-7.1.0
+    docs="$REPO_ROOT/references/tool-docs/rea/7.1.0"
     mkdir -p -- "$docs"
     ownership=(--user "$(id -u):$(id -g)"); if [[ "$ENGINE" = podman ]]; then ownership=(--userns=keep-id "${ownership[@]}"); fi
     "$ENGINE" run --rm --network none --memory 1g --entrypoint node "${ownership[@]}" -v "$REPO_ROOT/tools/rea:/tool:ro$label" -v "$cache:/cache:ro$label" -v "$docs:/mirror:rw$label" "$image" /tool/sync-docs.mjs /cache /mirror
@@ -51,11 +51,11 @@ binary="$(resolve_project_path "$binary")"; [[ -f "$binary" ]] || { echo "Import
 output="$(resolve_project_path "$output")"; mkdir -p -- "$output"
 name="$(basename -- "$binary")"; digest="$(sha256sum -- "$binary")"; digest="${digest%% *}"
 version=$("$ENGINE" run --rm --network none "$image" --version)
-[[ "$version" =~ 7\.0\.0 ]] || { echo 'Expected REA 7.0.0; rebuild the image.' >&2; exit 1; }
+[[ "$version" =~ 7\.1\.0 ]] || { echo 'Expected REA 7.1.0; rebuild the image.' >&2; exit 1; }
 image_identity=$("$ENGINE" image inspect --format '{{.Id}}' "$image")
 image_identity="${image_identity#sha256:}"
 [[ "$image_identity" =~ ^[a-f0-9]{64}$ ]] || { echo 'Cannot identify the exact REA image.' >&2; exit 1; }
-key="$(printf '%s' "$name" | tr -c '[:alnum:]_.-' '_')-$digest-rea7.0.0-${image_identity:0:12}"
+key="$(printf '%s' "$name" | tr -c '[:alnum:]_.-' '_')-$digest-rea7.1.0-${image_identity:0:12}"
 target="/target/$name"
 case "$action" in
     analyze) args=(analyze "$target");;

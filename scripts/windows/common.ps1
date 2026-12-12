@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $script:Repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$script:RustImage = 'preservation-co-rust:1.95.0'
+$script:RustImage = 'preservation-co-rust:1.100.1'
 $script:Engine = $env:CONTAINER_ENGINE
 if (-not $script:Engine) { $script:Engine = 'docker' }
 if ($script:Engine -notin @('docker','podman')) { throw 'CONTAINER_ENGINE must be docker or podman.' }

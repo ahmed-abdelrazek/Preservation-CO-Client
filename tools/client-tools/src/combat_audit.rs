@@ -182,11 +182,15 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
             .and_then(|p| assets.read(p.as_str()).ok())
             .and_then(|b| C3Document::parse(&b).ok());
         let words: Vec<_> = timing[4..]
-            .chunks_exact(20)
+            .as_chunks::<20>()
+            .0
+            .iter()
             .filter(|b| u32::from_le_bytes(b[4..8].try_into().unwrap()) == id)
             .map(|b| {
-                b.chunks_exact(4)
-                    .map(|n| u32::from_le_bytes(n.try_into().unwrap()))
+                b.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|n| u32::from_le_bytes(*n))
                     .collect::<Vec<_>>()
             })
             .collect();

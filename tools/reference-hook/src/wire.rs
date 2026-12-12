@@ -83,7 +83,7 @@ mod tests {
         assert_eq!(journal.used.load(Ordering::Acquire), 19);
         unsafe {
             assert_eq!(
-                &(*journal.bytes.get())[..19],
+                &(&*journal.bytes.get())[..19],
                 &[2, 0, 0, 0, 7, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, b'a', b'b', b'c']
             );
         }

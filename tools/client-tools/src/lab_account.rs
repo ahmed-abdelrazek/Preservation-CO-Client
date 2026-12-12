@@ -111,8 +111,8 @@ pub(crate) const PASSWORD_KEY: [u8; 16] = [
 ];
 pub(crate) fn rc5_encrypt(key: [u8; 16], mut bytes: [u8; 16]) -> [u8; 16] {
     let mut l = [0u32; 4];
-    for (i, b) in key.chunks_exact(4).enumerate() {
-        l[i] = u32::from_le_bytes(b.try_into().unwrap());
+    for (i, b) in key.as_chunks::<4>().0.iter().enumerate() {
+        l[i] = u32::from_le_bytes(*b);
     }
     let mut s = [0u32; 26];
     s[0] = 0xb7e15163;
@@ -131,7 +131,7 @@ pub(crate) fn rc5_encrypt(key: [u8; 16], mut bytes: [u8; 16]) -> [u8; 16] {
         i = (i + 1) % 26;
         j = (j + 1) % 4;
     }
-    for block in bytes.chunks_exact_mut(8) {
+    for block in bytes.as_chunks_mut::<8>().0.iter_mut() {
         a = u32::from_le_bytes(block[..4].try_into().unwrap()).wrapping_add(s[0]);
         b = u32::from_le_bytes(block[4..].try_into().unwrap()).wrapping_add(s[1]);
         for r in 1..=12 {
@@ -174,13 +174,13 @@ fn database_row(name: &str, text: &str) -> io::Result<Option<Account>> {
     if id == 0
         || hex.is_empty()
         || hex.len() > 32
-        || !hex.as_bytes().chunks_exact(2).remainder().is_empty()
+        || !hex.as_bytes().as_chunks::<2>().1.is_empty()
         || !hex.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return Err(invalid("Unsupported account password representation"));
     }
     let mut plain = [0; 16];
-    for (i, pair) in hex.as_bytes().chunks_exact(2).enumerate() {
+    for (i, pair) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         let pair = std::str::from_utf8(pair).map_err(|_| invalid("Invalid password bytes"))?;
         plain[i] =
             u8::from_str_radix(pair, 16).map_err(|_| invalid("Invalid password encoding"))?;

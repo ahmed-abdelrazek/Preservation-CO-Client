@@ -130,7 +130,7 @@ pub fn render_batches(
     let mut depth = vec![f32::INFINITY; (size[0] * size[1]) as usize];
     for batch in batches {
         let texture = assets.image(&batch.texture)?;
-        for v in batch.vertices.chunks_exact(3) {
+        for v in batch.vertices.as_chunks::<3>().0.iter() {
             raster(
                 &mut image,
                 &mut depth,
@@ -244,8 +244,10 @@ pub fn export_cool(
             for ids in part
                 .mesh
                 .opaque_indices
-                .chunks_exact(3)
-                .chain(part.mesh.alpha_indices.chunks_exact(3))
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .chain(part.mesh.alpha_indices.as_chunks::<3>().0.iter())
             {
                 let v = ids
                     .iter()
@@ -273,7 +275,9 @@ pub fn export_cool(
             let texture = assets.image(&p.texture)?;
             for v in character
                 .particle_vertices(p, time, action, 0., progress)
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
             {
                 raster(
                     &mut image,

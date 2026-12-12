@@ -219,8 +219,8 @@ frame/contact-sheet evidence under private-validation. See
 | scripts/windows/ | PowerShell container/bootstrap/native-launch entry points |
 | scripts/linux/ | Bash equivalents for Debian, Ubuntu, Fedora, Arch and Bazzite |
 | tools/client-tools/ | Rust importer, reference checker, asset/DAT auditors, ZIP writer and REA JSON validator |
-| tools/Dockerfile.rust | Rust 1.95, Linux libraries and Windows GNU/MSVC target support |
-| tools/rea/Dockerfile | Pinned REA/rea-agents 7.0.0, Ghidra 12.2, Java, Node and archive-inspection environment |
+| tools/Dockerfile.rust | Rust 1.100.1, Linux libraries and Windows GNU/MSVC target support |
+| tools/rea/Dockerfile | Pinned REA/rea-agents 7.1.0, Ghidra 12.2, Java, Node and archive-inspection environment |
 | tools/source-package.txt | Explicit public source-package allowlist |
 | assets/5065/ | Imported original game installation, ignored |
 | references/ | Imported tools/source/server/archive/cache inputs, ignored |
@@ -263,11 +263,49 @@ Game outputs are dist/windows-x64/debug/conquer-sandbox.exe and
 dist/linux-x64/debug/conquer-sandbox. Utility outputs are
 dist/tools/windows-x64/client-tools.exe and dist/tools/linux-x64/client-tools.
 
-The Rust image is preservation-co-rust:1.95.0. Windows uses the existing dedicated
+The Rust image is preservation-co-rust:1.100.1. Windows uses the existing dedicated
 registry/build volumes. Linux uses preservation-client-linux-cargo and
 preservation-client-linux-target with host UID ownership. Source is mounted
 read-only except Format; exports mount only their dist directory writable.
 An initial build/dependency download requires networking.
+
+### Rust 1.100.1 update (December 10, 2026)
+
+All maintained Rust-based recipes use the official `rust:1.100.1-bookworm`
+image at digest
+`sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85`.
+The game workspace and standalone helper manifests require Rust 1.100.1.
+PowerShell and Bash wrappers select the matching versioned build images.
+
+| Image | Role |
+| --- | --- |
+| `preservation-co-rust:1.100.1` | Game and normal utility builds; Linux, Windows GNU and MSVC checks |
+| `preservation-co-lab-rust:1.100.1-x86` | Account helper and 32-bit reference hook builds |
+| `preservation-co-video:bookworm` | FFmpeg recording inspection on the updated Rust base |
+| `preservation-co-localization:zh-en` | Offline translation on the updated Rust base |
+
+The owner authorized dropping Windows 7/8.1 support for new helper binaries.
+Their standard Windows target now requires Windows 10+. Existing reference VM
+deployments and dated observations remain unchanged. The hook is still x86
+because it is loaded into the original 32-bit client. The standalone account
+helper retains its existing packaging; its shared account probe now declares
+the `sandbox-net` dependency that supplies calendar validation. Its initial
+build can download dependencies into the normal registry cache.
+
+The toolchain update also replaces constant-size `chunks_exact` loops with
+array chunks while preserving ignored remainders, uses byte strings for byte
+sets, and removes one index-only inventory loop to satisfy newer Clippy checks.
+The hook journal test now makes its raw-pointer reference explicit. These are
+compiler/lint compatibility changes, not new gameplay behavior.
+
+All four images built and reported Rust 1.100.1. FFmpeg and the pinned translation
+modules loaded successfully. The main workspace passed formatting, locked tests,
+strict Clippy and the Windows MSVC type check. The x86 account helper passed its
+three tests; the reference hook passed six tests and static import inspection.
+Both helpers cross-linked release Windows GNU binaries. The hook linker still
+reports stdcall export fixups; no guest deployment or live game session was run.
+
+Upstream: [Rust 1.100.1 release](https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/).
 
 ## Native run
 
@@ -369,10 +407,10 @@ Decompile/decompile, Function/function and Xrefs/xrefs use Ghidra;
 Imports/imports reads PE imports directly. Function returns a complete dossier
 including instructions; Xrefs accepts an address, while Trace searches literals.
 Search is literal. For advanced regex, mapping, instruction, bulk-export or
-archive work use the [REA 7.0.0 CLI](https://github.com/morluto/rea/blob/rea-agents-7.0.0/docs/getting-started/cli.md)
+archive work use the [REA 7.1.0 CLI](https://github.com/morluto/rea/blob/rea-agents-7.1.0/docs/getting-started/cli.md)
 inside the local image. Addresses above belong to the executable in the audit.
 
-The image is preservation-co-rea:7.0.0 and its maintained recipe is here.
+The image is preservation-co-rea:7.1.0 and its maintained recipe is here.
 The `rea` and `rea-agents` commands come from the same pinned npm package.
 See [REA version and local documentation](rea.md) for the release identity,
 offline docs/workflow snapshot and version-specific evidence paths.

@@ -1,6 +1,6 @@
 [CmdletBinding()]param([switch]$BuildImage)
 . (Join-Path $PSScriptRoot 'common.ps1')
-$image='preservation-co-lab-rust:1.77.2-x86'
+$image='preservation-co-lab-rust:1.100.1-x86'
 if ($BuildImage) { Invoke-Container @('build','-f',(Join-Path $script:Repository 'tools/server-lab/Dockerfile.windows-x86'),'-t',$image,$script:Repository) }
 $output=Resolve-ProjectPath 'dist/tools/windows-x86/reference-hook'
 New-Item -ItemType Directory -Force $output | Out-Null

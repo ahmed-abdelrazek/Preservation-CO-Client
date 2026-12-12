@@ -2,7 +2,7 @@
 # Shared Bash container setup for Debian/Ubuntu, Fedora, Arch and Bazzite.
 set -euo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
-RUST_IMAGE=preservation-co-rust:1.95.0
+RUST_IMAGE=preservation-co-rust:1.100.1
 resolve_project_path() {
     local path="$1"
     [[ "$path" = /* ]] || path="$REPO_ROOT/$path"

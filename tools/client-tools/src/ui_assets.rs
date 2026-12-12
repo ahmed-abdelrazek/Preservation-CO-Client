@@ -247,7 +247,7 @@ fn bitmap(kind: u16, b: &[u8]) -> Result<RgbaImage> {
                 b.get(7..).ok_or("Truncated SWF bitmap")?,
                 width as usize * height as usize * 4,
             )?;
-            for (p, b) in image.pixels_mut().zip(bytes.chunks_exact(4)) {
+            for (p, b) in image.pixels_mut().zip(bytes.as_chunks::<4>().0.iter()) {
                 *p = if kind == 36 {
                     rgba(b[1], b[2], b[3], b[0])
                 } else {

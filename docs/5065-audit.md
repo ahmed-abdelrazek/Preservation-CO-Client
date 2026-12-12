@@ -418,8 +418,8 @@ inventory and [agent workflow](agent-workflow.md) for shared instructions and
 ChatGPT/Codex, Claude, Gemini and Cursor entry files. The commands below summarize
 the original audit workflows; the tool guide also covers native build/export/run.
 
-`tools/Dockerfile.rust` builds `preservation-co-rust:1.95.0` from the official
-Rust 1.95.0 Debian image with ALSA, udev, Wayland and xkbcommon development
+`tools/Dockerfile.rust` builds `preservation-co-rust:1.100.1` from the official
+Rust 1.100.1 Debian image with ALSA, udev, Wayland and xkbcommon development
 dependencies, rustfmt and Clippy. It is independent of the 5721 build image.
 It also installs the Windows x64 MSVC Rust standard library for cross type checks
 and the GNU Windows target/linker for executable build/export.
@@ -453,12 +453,12 @@ uses no container network, and retains separate hash-keyed 5065 checkpoints:
 ./scripts/windows/rea.ps1 -BinaryPath 'assets/5065/Conquer.exe' -Action Decompile -Query 0x004e34ce
 ```
 
-Read [REA 7.0.0's documentation](https://github.com/morluto/rea/blob/rea-agents-7.0.0/README.md)
+Read [REA 7.1.0's documentation](https://github.com/morluto/rea/blob/rea-agents-7.1.0/README.md)
 for the CLI/provider model. Keep raw decompilation and game files in ignored local
 storage; the report and tools contain no bundled game assets.
-The maintained toolchain has since moved to REA/rea-agents 7.0.0; see
+The maintained toolchain has since moved to REA/rea-agents 7.1.0; see
 [the current tool guide](rea.md). Earlier analysis observations above remain
-attributed to 6.10.1 rather than being relabeled as fresh 7.0.0 evidence.
+attributed to 6.10.1 rather than being relabeled as fresh 7.1.0 evidence.
 
 ## Verification results
 

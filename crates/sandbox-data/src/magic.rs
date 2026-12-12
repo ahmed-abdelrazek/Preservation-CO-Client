@@ -21,6 +21,10 @@ impl Definition {
             && !text.chars().any(char::is_control))
         .then(|| text.replace('\\', "/"))
     }
+    /// Native 0x492b93 reads the missile effect name at record+1508 for playback 2.
+    pub fn projectile(&self) -> Option<String> {
+        (self.playback() == 2).then(|| self.asset(1508)).flatten()
+    }
     pub fn category(&self) -> u32 {
         self.number(88)
     }

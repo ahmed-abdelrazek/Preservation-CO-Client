@@ -38,6 +38,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<PuzzleLayout, ContentError> {
         .iter()
         .map(|group| group.tile_id)
         .collect::<HashSet<_>>();
+    // Every cell stores at least its one-byte layer count.
+    super::ensure_payload(reader.remaining(), cell_count, 1, "PUX")?;
     let mut tiles = Vec::with_capacity(cell_count);
     let mut cell_layers = Vec::with_capacity(cell_count);
     for cell_index in 0..cell_count {

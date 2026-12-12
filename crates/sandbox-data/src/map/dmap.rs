@@ -148,6 +148,8 @@ impl DMap {
         let width = reader.read_u32_le()?;
         let height = reader.read_u32_le()?;
         let cell_count = checked_area(width, height, "DMap")?;
+        // Six bytes per cell; row checksums are read afterwards.
+        super::ensure_payload(reader.remaining(), cell_count, 6, "DMap")?;
         let mut cells = Vec::with_capacity(cell_count);
         let mut row_checksums = Vec::with_capacity(height as usize);
         for _ in 0..height {
@@ -352,6 +354,16 @@ mod tests {
         bytes.resize(bytes.len() + width - value.len(), 0);
     }
 
+    #[test]
+    fn declared_grid_larger_than_the_payload_is_rejected() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0);
+        push_fixed_string(&mut bytes, "map/puzzle/test.pul", 260);
+        push_u32(&mut bytes, 4096);
+        push_u32(&mut bytes, 4096);
+        assert!(DMap::parse(&bytes).is_err());
+    }
     #[test]
     fn preserves_exact_sound_alignment_and_classifies_inert_covers() {
         let mut bytes = Vec::new();

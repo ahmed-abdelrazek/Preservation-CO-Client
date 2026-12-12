@@ -105,6 +105,17 @@ impl C3Mesh {
         let alpha_triangle_count = reader.read_u32_le()?;
         let opaque_indices = read_indices(&mut reader, opaque_triangle_count)?;
         let alpha_indices = read_indices(&mut reader, alpha_triangle_count)?;
+        // Renderers index `vertices` directly with these values.
+        if let Some(index) = opaque_indices
+            .iter()
+            .chain(&alpha_indices)
+            .find(|&&index| usize::from(index) >= vertices.len())
+        {
+            return Err(invalid(format!(
+                "mesh {name} index {index} exceeds its {} vertices",
+                vertices.len()
+            )));
+        }
         let texture_name = read_sized_string(&mut reader)?;
         let bounds_minimum = read_vector3(&mut reader)?;
         let bounds_maximum = read_vector3(&mut reader)?;
@@ -335,5 +346,43 @@ mod tests {
         let result =
             mesh.transformed_vertex_position(&mesh.vertices[0], &motion, Matrix4::IDENTITY, 0.0);
         assert_eq!(result.x, 4.0);
+    }
+
+    fn mesh_bytes(index: u16) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0_u32.to_le_bytes()); // name length
+        bytes.extend_from_slice(&0_u32.to_le_bytes()); // blend count
+        bytes.extend_from_slice(&1_u32.to_le_bytes()); // opaque vertices
+        bytes.extend_from_slice(&0_u32.to_le_bytes()); // alpha vertices
+        bytes.extend_from_slice(&[0; 40]); // one vertex
+        bytes.extend_from_slice(&1_u32.to_le_bytes()); // opaque triangles
+        bytes.extend_from_slice(&0_u32.to_le_bytes()); // alpha triangles
+        for _ in 0..3 {
+            bytes.extend_from_slice(&index.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0_u32.to_le_bytes()); // texture name length
+        bytes.extend_from_slice(&[0; 24]); // bounds
+        for value in Matrix4::IDENTITY.values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn every_truncated_mesh_prefix_is_rejected() {
+        let bytes = mesh_bytes(0);
+        assert!(C3Mesh::parse(*b"PHY2", &bytes).is_ok());
+        for n in 0..bytes.len() {
+            assert!(
+                C3Mesh::parse(*b"PHY2", &bytes[..n]).is_err(),
+                "prefix of {n} bytes"
+            );
+        }
+    }
+    #[test]
+    fn indices_must_reference_existing_vertices() {
+        assert!(C3Mesh::parse(*b"PHY2", &mesh_bytes(0)).is_ok());
+        assert!(C3Mesh::parse(*b"PHY2", &mesh_bytes(1)).is_err());
+        assert!(C3Mesh::parse(*b"PHY2", &mesh_bytes(u16::MAX)).is_err());
     }
 }

@@ -54,6 +54,7 @@ impl MapScene {
             let scene_offset_x = reader.read_i32_le()?;
             let scene_offset_y = reader.read_i32_le()?;
             let elevation = reader.read_i32_le()?;
+            super::ensure_payload(reader.remaining(), cell_count, 12, "map scene part")?;
             let mut cells = Vec::with_capacity(cell_count);
             for _ in 0..cell_count {
                 cells.push(MapSceneCell {

@@ -71,6 +71,25 @@ fn checked_area(width: u32, height: u32, context: &'static str) -> Result<usize,
         })
 }
 
+/// Rejects a header whose declared record count cannot fit in the payload,
+/// before any allocation is sized from it.
+fn ensure_payload(
+    remaining: usize,
+    count: usize,
+    minimum_record_bytes: usize,
+    context: &'static str,
+) -> Result<(), ContentError> {
+    match count.checked_mul(minimum_record_bytes) {
+        Some(required) if required <= remaining => Ok(()),
+        _ => Err(ContentError::InvalidData {
+            context,
+            detail: format!(
+                "{count} records need at least {minimum_record_bytes} bytes each; only {remaining} bytes remain"
+            ),
+        }),
+    }
+}
+
 fn invalid(detail: impl Into<String>) -> ContentError {
     ContentError::InvalidData {
         context: "game map",

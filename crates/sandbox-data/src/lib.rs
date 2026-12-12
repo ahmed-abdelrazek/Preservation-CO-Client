@@ -1,4 +1,5 @@
 // Source: @digitalm1nd on x.com / _dek on Discord — Preservation Conquer project — https://discord.gg/CvKPXEHYRY
+pub mod action_delay;
 pub mod audio;
 pub mod c3;
 mod content;
@@ -10,6 +11,7 @@ pub mod map;
 mod reader;
 pub mod servers;
 pub mod status_effect;
+pub mod status_tips;
 pub mod terrain_magic;
 mod tq_archive_hash;
 pub mod wdf;

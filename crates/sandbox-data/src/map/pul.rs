@@ -61,6 +61,7 @@ impl PuzzleLayout {
         let rows =
             u32::try_from(reader.read_i32_le()?).map_err(|_| invalid("negative PUL row count"))?;
         let count = checked_area(columns, rows, "PUL")?;
+        super::ensure_payload(reader.remaining(), count, 2, "PUL")?;
         let mut tiles = Vec::with_capacity(count);
         for _ in 0..count {
             tiles.push(reader.read_i16_le()?);

@@ -2,8 +2,8 @@
 param(
     [string]$AssetsPath = 'assets/5065',
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
-    [uint32]$Map = 1002,
-    [ValidateRange(1,4)][int]$Body = 3,
+    [uint32]$Map,
+    [ValidateRange(1,4)][int]$Body,
     [switch]$CheckAssets,
     [string]$CheckLoginIntro,
     [switch]$ExperimentalUnicode,
@@ -25,7 +25,9 @@ $executable = Resolve-ProjectPath "dist/windows-x64/$($Configuration.ToLowerInva
 $clientArgs = @('--help')
 if (-not $HelpOnly) {
     $assets = Resolve-ProjectPath $AssetsPath -MustExist
-    $clientArgs = @('--assets',$assets,'--map',"$Map",'--body',"$Body")
+    $clientArgs = @('--assets',$assets)
+    if ($PSBoundParameters.ContainsKey('Map')) { $clientArgs += @('--map',"$Map") }
+    if ($PSBoundParameters.ContainsKey('Body')) { $clientArgs += @('--body',"$Body") }
     if ($CheckAssets) { $clientArgs += '--check-assets' }
     if ($CheckLoginIntro) { $clientArgs += @('--check-login-intro',(Resolve-ProjectPath $CheckLoginIntro)) }
     if ($ExperimentalUnicode) { $clientArgs += '--experimental-unicode' }

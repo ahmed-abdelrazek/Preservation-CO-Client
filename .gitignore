@@ -419,3 +419,12 @@ import.sql
 
 # Shared server publish profiles contain no credentials.
 !src/Server/FelixCo.Server/Properties/PublishProfiles/*.pubxml
+
+# Keys, certificates, snapshot archives and database dumps stay local; they can
+# carry credentials or player data. The one reviewed SQL file is tracked.
+*.pem
+*.key
+*.p12
+*.zip
+*.sql
+!tools/server-lab/admin-equipment.sql

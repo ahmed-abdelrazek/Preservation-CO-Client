@@ -1,20 +1,20 @@
 mod native_icon;
+// The icon is committed (icon/conquer.ico, extracted once from the original
+// Conquer.exe's first RT_GROUP_ICON) so builds on every platform need no game files.
+// The headless asset check still compares it with the supplied executable.
 fn main() {
+    let source = std::path::Path::new("icon/conquer.ico");
     println!("cargo:rerun-if-changed=native_icon.rs");
-    let source = std::path::Path::new("../../assets/5065/Conquer.exe");
     println!("cargo:rerun-if-changed={}", source.display());
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo OUT_DIR"));
-    let icon = if source.is_file() {
-        native_icon::extract(&std::fs::read(source).expect("read supplied original icon"))
-            .expect("extract supplied original icon")
-    } else {
-        Vec::new()
-    };
+    let icon = std::fs::read(source).expect("read committed game icon");
+    assert!(!icon.is_empty(), "committed game icon is empty");
+    native_icon::for_size(&icon, 16).expect("validate game icon small size");
+    native_icon::for_size(&icon, 32).expect("validate game icon large size");
     std::fs::write(out.join("original.ico"), &icon).expect("write generated icon");
-    if icon.is_empty() || !std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|v| v == "windows") {
+    if !std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|v| v == "windows") {
         return;
     }
-    native_icon::for_size(&icon, 16).expect("validate original small icon");
     let rc = out.join("original.rc");
     std::fs::write(
         &rc,

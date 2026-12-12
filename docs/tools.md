@@ -218,7 +218,7 @@ frame/contact-sheet evidence under private-validation. See
 | --- | --- |
 | scripts/windows/ | PowerShell container/bootstrap/native-launch entry points |
 | scripts/linux/ | Bash equivalents for Debian, Ubuntu, Fedora, Arch and Bazzite |
-| tools/client-tools/ | Rust importer, reference checker, asset/DAT auditors, ZIP writer and REA JSON validator |
+| tools/client-tools/ | Rust importer, reference checker, asset/DAT auditors, ZIP writer, REA JSON validator, lab network probes, SQL baseline and server-catalog tools, and the localization, market and monster review utilities |
 | tools/Dockerfile.rust | Rust 1.100.1, Linux libraries and Windows GNU/MSVC target support |
 | tools/rea/Dockerfile | Pinned REA/rea-agents 7.1.0, Ghidra 12.2, Java, Node and archive-inspection environment |
 | tools/source-package.txt | Explicit public source-package allowlist |

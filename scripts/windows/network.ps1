@@ -22,6 +22,7 @@ if ($Action -eq 'Combat') {
     if($mount.Count -ne 1 -or $mount[0].Source -notmatch 'private-validation[\\/]server-lab[\\/]actors-combat-01$'){throw 'Unexpected combat fixture mount.'}
     foreach($pair in @(@('9958/tcp','127.0.0.1:49958'),@('5816/tcp','127.0.0.1:45816'))){$binding=& $script:Engine port preservation-co-actors-combat-bridge-01 $pair[0];if($LASTEXITCODE -ne 0 -or ($binding -join '') -ne $pair[1]){throw 'Unexpected combat fixture port binding.'}}
 }
+if ($Action -eq 'Creation' -and -not ($PSBoundParameters.ContainsKey('AccountEndpoint') -and $PSBoundParameters.ContainsKey('GameEndpoint'))) {throw 'Creation requires explicit -AccountEndpoint and -GameEndpoint of a dedicated fixture; the default lab ports are always rejected.'}
 if ($Action -eq 'Movement' -and ($null -eq $TargetX -or $null -eq $TargetY)) {throw 'Movement requires -TargetX and -TargetY; check an adjacent target collision first.'}
 $output=Resolve-ProjectPath $OutputPath
 if (-not $output.StartsWith((Resolve-ProjectPath 'private-validation')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)) {throw 'Use a new private-validation report file.'}

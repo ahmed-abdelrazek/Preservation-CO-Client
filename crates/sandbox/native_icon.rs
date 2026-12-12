@@ -54,6 +54,7 @@ pub fn for_size(ico: &[u8], size: u16) -> Result<Vec<u8>> {
     out.extend_from_slice(data);
     Ok(out)
 }
+#[allow(dead_code)] // used by the headless audit, not by build.rs
 pub fn extract(b: &[u8]) -> Result<Vec<u8>> {
     if b.len() > 512 * 1024 * 1024 || b.get(..2) != Some(b"MZ") {
         return Err(invalid());

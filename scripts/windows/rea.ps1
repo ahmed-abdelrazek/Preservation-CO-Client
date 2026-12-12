@@ -66,7 +66,13 @@ $reaArgs = switch ($Action) {
 if ($Action -ne 'Imports') { $reaArgs += @('--provider','ghidra','--snapshot',"/evidence/$key.snapshot.json") }
 if ($Action -in @('Decompile','Function','Trace')) { $reaArgs += @('--detail','complete') }
 $reaArgs += '--json'
+# Docker Desktop's 9p D: mount reports mode 0777, which REA rejects for its private
+# checkpoint directory; keep checkpoints on a private named volume instead.
+& $script:Engine volume create preservation-co-rea-checkpoints | Out-Null
+& $script:Engine run --rm --mount 'type=volume,source=preservation-co-rea-checkpoints,target=/c' --entrypoint chmod $Image 700 /c | Out-Null
 $arguments = @('run','--rm','--network','none',
+    '-e','REA_GHIDRA_CHECKPOINT_DIR=/checkpoints/rea7.1.0',
+    '--mount','type=volume,source=preservation-co-rea-checkpoints,target=/checkpoints',
     '--mount',"type=bind,source=$($binary.DirectoryName),target=/target,readonly",
     '--mount',"type=bind,source=$outputPath,target=/evidence",$Image) + $reaArgs
 $result = & $script:Engine @arguments

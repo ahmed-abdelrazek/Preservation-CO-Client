@@ -60,3 +60,8 @@ references/**
 !references/tool-downloads/ffdec_26.6.0.zip
 !references/tool-downloads/translate-zh_en-1_9.argosmodel
 !references/tool-downloads/rea-agents-7.1.0.tgz
+
+# Never send key material to a build context.
+**/*.pem
+**/*.key
+**/*.p12

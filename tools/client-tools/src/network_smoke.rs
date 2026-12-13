@@ -1584,7 +1584,7 @@ pub fn combat_probe(args: &[OsString]) -> Result<()> {
         sandbox_net::combat::Event::Spell(p)=>json!({"type":1105,"actor":p.actor,"skill":p.skill,"level":p.level,"targets":p.targets,"sourcePosition":p.source_position}),
         sandbox_net::combat::Event::RoleEffect(p)=>json!({"type":1015,"actor":p.actor,"names":p.names}),
     }).collect();
-    let report = json!({"disposableFixtureOnly":true,"workingServerChanged":false,"baselineChanged":false,"fixtureGameplayChanged":true,"walkSteps":sent,"target":target,"spellAttempts":spell_attempts,"spellRequestSent":spell_sent,"spellResultObserved":spell,"attackRequestSent":attack_sent,"attackResultObserved":melee,"killObserved":killed,"events":observed,"messages":state.messages,"attributes":state.attributes});
+    let report = json!({"disposableFixtureOnly":true,"workingServerChanged":false,"baselineChanged":false,"fixtureGameplayChanged":true,"walkSteps":sent,"target":target,"spellAttempts":spell_attempts,"spellRequestSent":spell_sent,"spellResultObserved":spell,"attackRequestSent":attack_sent,"attackResultObserved":melee,"killObserved":killed,"events":observed,"messages":state.messages.iter().map(|m| json!({"channel":m.channel,"sender":m.sender,"recipient":m.recipient,"text":m.text,"color":m.color})).collect::<Vec<_>>(),"attributes":state.attributes});
     serde_json::to_writer_pretty(
         fs::OpenOptions::new()
             .write(true)

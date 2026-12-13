@@ -7,6 +7,7 @@ mod audit_dat;
 mod baseline;
 mod combat_audit;
 mod content_coverage;
+mod enums;
 mod evidence;
 mod guest_client;
 mod lab_account;

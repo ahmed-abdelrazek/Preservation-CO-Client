@@ -1,0 +1,327 @@
+use super::*;
+#[test]
+fn social_action_finishes_a_step_and_its_own_echo_does_not_restart_it() {
+    let mut m = state();
+    let now = Instant::now();
+    m.plan(route()).unwrap();
+    m.advance(now, 1).unwrap();
+    let step = m.snapshot.unwrap().step.unwrap();
+    m.plan(Plan::Social {
+        epoch: 0,
+        action: crate::social::Social::Sit,
+    })
+    .unwrap();
+    assert!(m.advance(now, 2).unwrap().is_none());
+    let bytes = m.advance(step.started + step.duration, 3).unwrap().unwrap();
+    let action = Action::decode(&bytes).unwrap();
+    assert_eq!((action.subtype, action.data), (81, 250));
+    let social = m.snapshot.unwrap().social.unwrap();
+    m.receive(action, 4).unwrap();
+    assert_eq!(m.snapshot.unwrap().social.unwrap().started, social.started);
+    let from = m.snapshot.unwrap().destination();
+    m.plan(Plan::Route {
+        epoch: 0,
+        from,
+        cells: vec![[from[0] + 1, from[1]]],
+        running: true,
+        durations: [Duration::from_millis(200); 4],
+    })
+    .unwrap();
+    m.advance(step.started + step.duration, 5).unwrap();
+    assert!(m.snapshot.unwrap().social.is_none());
+}
+#[test]
+fn facing_waits_for_the_current_step_and_changes_no_position() {
+    let mut movement = state();
+    let now = Instant::now();
+    movement.plan(route()).unwrap();
+    movement.advance(now, 1).unwrap().unwrap();
+    let step = movement.snapshot.unwrap().step.unwrap();
+    let destination = movement.snapshot.unwrap().destination();
+    movement
+        .plan(Plan::Face {
+            epoch: 0,
+            facing: 5,
+        })
+        .unwrap();
+    assert!(movement.advance(now, 2).unwrap().is_none());
+    let bytes = movement
+        .advance(step.started + step.duration, 3)
+        .unwrap()
+        .unwrap();
+    let action = Action::decode(&bytes).unwrap();
+    assert_eq!((action.subtype, action.facing), (79, 5));
+    assert_eq!([action.x, action.y], destination);
+    assert_eq!(movement.snapshot.unwrap().destination(), destination);
+    assert_eq!(movement.snapshot.unwrap().location.facing, 5);
+    assert!(movement.snapshot.unwrap().step.is_none());
+    assert!(
+        movement
+            .plan(Plan::Face {
+                epoch: 0,
+                facing: 8
+            })
+            .is_err()
+    );
+}
+#[test]
+fn packed_cool_echo_selects_server_variant_without_restarting_or_repeating() {
+    let mut movement = state();
+    movement
+        .plan(Plan::Social {
+            epoch: 0,
+            action: crate::social::Social::Cool,
+        })
+        .unwrap();
+    let packet = movement.advance(Instant::now(), 1).unwrap().unwrap();
+    let mut action = Action::decode(&packet).unwrap();
+    let pose_started = movement.snapshot.unwrap().social.unwrap().started;
+    action.data = 230 | 15 << 16 | 1 << 24;
+    movement.receive(action, 2).unwrap();
+    let pose = movement.snapshot.unwrap().social.unwrap();
+    assert_eq!(pose.started, pose_started);
+    let echo = pose.cool.unwrap();
+    assert_eq!(echo.profession, 15);
+    assert!(echo.full_set);
+    movement.receive(action, 3).unwrap();
+    assert_eq!(
+        movement
+            .snapshot
+            .unwrap()
+            .social
+            .unwrap()
+            .cool
+            .unwrap()
+            .started,
+        echo.started
+    );
+    movement
+        .plan(Plan::Social {
+            epoch: 0,
+            action: crate::social::Social::Cool,
+        })
+        .unwrap();
+    let packet = movement.advance(Instant::now(), 4).unwrap().unwrap();
+    let action = Action::decode(&packet).unwrap();
+    movement.receive(action, 5).unwrap();
+    assert!(movement.snapshot.unwrap().social.unwrap().cool.is_none()); // Native cooldown: no packed effect grant.
+}
+fn state() -> Movement {
+    let mut state = Movement::default();
+    state.activate(
+        42,
+        WorldLocation {
+            map: 1002,
+            x: 100,
+            y: 100,
+            facing: 0,
+        },
+    );
+    state
+}
+fn route() -> Plan {
+    Plan::Route {
+        epoch: 0,
+        from: [100, 100],
+        cells: vec![[101, 100], [102, 100], [103, 100]],
+        running: true,
+        durations: [Duration::from_millis(200); 4],
+    }
+}
+#[test]
+fn real_time_steps_do_not_depend_on_redraws_or_burst_after_a_stall() {
+    let start = Instant::now();
+    for fps in [30, 60, 144, 240] {
+        let mut state = state();
+        state.plan(route()).unwrap();
+        for frame in 0..fps {
+            state
+                .advance(
+                    start + Duration::from_secs_f64(f64::from(frame) / f64::from(fps)),
+                    0,
+                )
+                .unwrap();
+        }
+        assert_eq!(state.snapshot.unwrap().destination(), [103, 100]);
+        assert_eq!(state.snapshot.unwrap().sent, 3);
+    }
+    let mut state = state();
+    state.plan(route()).unwrap();
+    let packet = state.advance(start, 0).unwrap().unwrap();
+    assert_eq!(&packet[8..10], &[6, 1]);
+    assert!(
+        state
+            .advance(start + Duration::from_millis(199), 0)
+            .unwrap()
+            .is_none()
+    );
+    state
+        .advance(start + Duration::from_secs(5), 0)
+        .unwrap()
+        .unwrap();
+    assert!(
+        state
+            .advance(start + Duration::from_secs(5), 0)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(state.snapshot.unwrap().sent, 2);
+}
+#[test]
+fn correction_cancels_routes_invalidates_old_intents_and_acknowledges_native_coordinates() {
+    let start = Instant::now();
+    let mut state = state();
+    state.plan(route()).unwrap();
+    state.advance(start, 1).unwrap();
+    let action = Action {
+        timestamp: 0,
+        identity: 42,
+        data: 0,
+        x: 90,
+        y: 91,
+        facing: 3,
+        subtype: 108,
+    };
+    let ack = Action::decode(&state.receive(action, 7).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        (ack.subtype, ack.data, ack.x, ack.y, ack.facing),
+        (138, 90 | (91 << 16), 0, 0, 6)
+    );
+    let snapshot = state.snapshot.unwrap();
+    assert_eq!(snapshot.epoch, 1);
+    assert_eq!(snapshot.destination(), [90, 91]);
+    assert!(snapshot.step.is_none());
+    state.plan(route()).unwrap();
+    assert!(
+        state
+            .advance(start + Duration::from_secs(10), 0)
+            .unwrap()
+            .is_none()
+    );
+}
+#[test]
+fn jump_uses_packed_destination_and_origin_fields_and_echo_does_not_replay_it() {
+    let start = Instant::now();
+    let mut state = state();
+    state
+        .plan(Plan::Jump {
+            epoch: 0,
+            from: [100, 100],
+            to: [102, 103],
+            duration: Duration::from_millis(500),
+            facing: 7,
+        })
+        .unwrap();
+    let packet = state.advance(start, 123).unwrap().unwrap();
+    let mut action = Action::decode(&packet).unwrap();
+    assert_eq!(
+        (action.subtype, action.data, action.x, action.y),
+        (133, 102 | (103 << 16), 100, 100)
+    );
+    assert!(state.receive(action, 124).unwrap().is_none());
+    assert!(state.receive(action, 124).unwrap().is_none());
+    assert_eq!(state.snapshot.unwrap().epoch, 0);
+    assert_eq!(state.snapshot.unwrap().confirmed, Some([102, 103]));
+    action.identity = 99;
+    action.subtype = 108;
+    assert!(state.receive(action, 125).unwrap().is_none());
+    assert_eq!(state.snapshot.unwrap().epoch, 0);
+    assert!(
+        Plan::Jump {
+            epoch: 0,
+            from: [0, 0],
+            to: [65535, 65535],
+            duration: Duration::from_secs(1),
+            facing: 0
+        }
+        .validate()
+        .is_err()
+    );
+}
+#[test]
+fn small_polling_delays_preserve_step_deadlines_and_history_without_catchup_bursts() {
+    let start = Instant::now();
+    let mut state = state();
+    state.plan(route()).unwrap();
+    state.advance(start, 0).unwrap();
+    state
+        .advance(start + Duration::from_millis(207), 0)
+        .unwrap();
+    let s = state.snapshot.unwrap();
+    assert_eq!(s.step.unwrap().started, start + Duration::from_millis(200));
+    assert_eq!(s.previous_step.unwrap().to, [101, 100]);
+    state
+        .advance(start + Duration::from_millis(416), 0)
+        .unwrap();
+    assert_eq!(
+        state.snapshot.unwrap().step.unwrap().started,
+        start + Duration::from_millis(400)
+    );
+    let mut tiny = self::state(); // Separate minimum-duration route: never emit a burst.
+    tiny.plan(Plan::Route {
+        epoch: 0,
+        from: [100, 100],
+        cells: vec![[101, 100], [102, 100], [103, 100]],
+        running: true,
+        durations: [Duration::from_millis(5); 4],
+    })
+    .unwrap();
+    tiny.advance(start, 0).unwrap();
+    tiny.advance(start + Duration::from_millis(40), 0).unwrap();
+    assert!(
+        tiny.advance(start + Duration::from_millis(40), 0)
+            .unwrap()
+            .is_none()
+    );
+}
+#[test]
+fn stopping_finishes_only_the_already_sent_step() {
+    let start = Instant::now();
+    let mut state = state();
+    state.plan(route()).unwrap();
+    state.advance(start, 0).unwrap();
+    state.plan(Plan::Stop { epoch: 0 }).unwrap();
+    assert!(
+        state
+            .advance(start + Duration::from_secs(1), 0)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(state.snapshot.unwrap().sent, 1);
+    assert_eq!(state.snapshot.unwrap().destination(), [101, 100]);
+    assert!(state.snapshot.unwrap().step.is_none());
+}
+#[test]
+fn cyclone_changes_future_steps_and_clear_restores_authored_duration() {
+    let start = Instant::now();
+    let mut state = state();
+    state.plan(route()).unwrap();
+    state.advance(start, 0).unwrap();
+    assert_eq!(
+        state.snapshot.unwrap().step.unwrap().duration,
+        Duration::from_millis(200)
+    );
+    state.set_status_flags(0x800000);
+    // The committed step finishes on its existing deadline.
+    assert!(
+        state
+            .advance(start + Duration::from_millis(100), 0)
+            .unwrap()
+            .is_none()
+    );
+    state
+        .advance(start + Duration::from_millis(200), 0)
+        .unwrap();
+    assert_eq!(
+        state.snapshot.unwrap().step.unwrap().duration,
+        Duration::from_millis(100)
+    );
+    state.set_status_flags(0);
+    state
+        .advance(start + Duration::from_millis(300), 0)
+        .unwrap();
+    assert_eq!(
+        state.snapshot.unwrap().step.unwrap().duration,
+        Duration::from_millis(200)
+    );
+}

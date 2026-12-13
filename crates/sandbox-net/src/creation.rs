@@ -47,6 +47,7 @@ impl Credentials {
 }
 pub struct Talk {
     pub channel: u16,
+    pub color: u32,
     pub sender: String,
     pub recipient: String,
     pub message: String,
@@ -80,6 +81,7 @@ impl Talk {
         }
         Ok(Self {
             channel: packet::word(bytes, 8)?,
+            color: packet::dword(bytes, 4)?,
             sender: strings.remove(0),
             recipient: strings.remove(0),
             message: strings.remove(1),
@@ -91,56 +93,5 @@ impl Talk {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn registration_uses_native_words_identity_and_bounded_plain_strings() {
-        let mut c = Credentials {
-            identity: 42,
-            ready: true,
-            ..Default::default()
-        };
-        c.account[..4].copy_from_slice(b"test");
-        c.password[..4].copy_from_slice(b"pass");
-        let bytes = c.request("NewArcher", 2002, 40).unwrap();
-        assert_eq!(bytes.len(), 60);
-        assert_eq!(&bytes[36..40], b"pass");
-        assert_eq!(packet::word(&bytes, 52).unwrap(), 2002);
-        assert_eq!(packet::word(&bytes, 54).unwrap(), 40);
-        assert_eq!(packet::dword(&bytes, 56).unwrap(), 42);
-        assert!(c.request("Again", 1003, 10).is_err());
-        c.pending = false;
-        assert!(c.request("abcdefghijklmnop", 1003, 10).is_err());
-        assert!(c.request("Valid", 1005, 10).is_err());
-        c.clear();
-        assert!(c.password.iter().all(|b| *b == 0));
-    }
-    #[test]
-    fn system_talk_requires_exact_strings_and_complete_bounds() {
-        let mut bytes = vec![0; 25];
-        bytes[2..4].copy_from_slice(&1004_u16.to_le_bytes());
-        bytes[8..10].copy_from_slice(&2101_u16.to_le_bytes());
-        bytes[24] = 4;
-        for s in ["SYSTEM", "ALLUSERS", "", "NEW_ROLE"] {
-            bytes.push(s.len() as u8);
-            bytes.extend_from_slice(s.as_bytes());
-        }
-        let length = bytes.len() as u16;
-        bytes[..2].copy_from_slice(&length.to_le_bytes());
-        let talk = Talk::decode(&bytes).unwrap();
-        assert!(talk.system());
-        assert_eq!(talk.message, "NEW_ROLE");
-        let mut native = bytes.clone();
-        native.extend_from_slice(&[0xa1, 0xb2, 0xc3]);
-        let length = native.len() as u16;
-        native[..2].copy_from_slice(&length.to_le_bytes());
-        assert_eq!(
-            Talk::decode(&native).unwrap().trailer,
-            vec![0xa1, 0xb2, 0xc3]
-        );
-        bytes.push(0);
-        let length = bytes.len() as u16;
-        bytes[..2].copy_from_slice(&length.to_le_bytes());
-        assert!(Talk::decode(&bytes).is_err());
-    }
-}
+#[path = "tests/creation.rs"]
+mod tests;

@@ -2,6 +2,16 @@
 use crate::{Result, packet};
 use std::{collections::BTreeMap, time::Instant};
 
+/// Native transform ID encoded in `lookface / 10_000_000` (`MsgServer` 0x416dd7, `Conquer.exe` 0x4e7f2c).
+pub const fn transform_id(lookface: u32) -> u32 {
+    lookface / 10_000_000
+}
+
+/// True when the server carries Ghost status (`0x400`) or a native ghost transform (`98`/`99`).
+pub const fn is_ghost(lookface: u32, flags: u64) -> bool {
+    flags & 0x400 != 0 || matches!(lookface / 10_000_000, 98 | 99)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Spawn {
     pub identity: u32,
@@ -79,20 +89,12 @@ impl Spawn {
     pub fn name(&self) -> &str {
         self.names.first().map_or("", String::as_str)
     }
+    pub const fn is_ghost(&self) -> bool {
+        is_ghost(self.lookface, self.flags)
+    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Motion {
-    Idle,
-    Walk(bool),
-    Jump,
-    Social(u32),
-    Attack(u16),
-    Dead,
-    /// Native 0x4b7305: removing status 0x20 posts action 180 once, then standby.
-    Revive,
-    Pickup,
-}
+pub use crate::enums::actors::Motion;
 #[derive(Clone, Debug)]
 pub struct Actor {
     pub spawn: Spawn,
@@ -107,12 +109,17 @@ pub struct Actor {
     pub attribute_trailer: Vec<u8>,
 }
 impl Actor {
+    pub const fn is_ghost(&self) -> bool {
+        self.spawn.is_ghost()
+    }
     pub fn new(spawn: Spawn, now: Instant) -> Self {
         Self {
             position: spawn.position,
             from: spawn.position,
             facing: u16::from(spawn.facing),
-            motion: if spawn.flags & 0x20 != 0 {
+            motion: if spawn.is_ghost() {
+                Motion::Idle
+            } else if spawn.flags & 0x20 != 0 {
                 Motion::Dead
             } else if spawn.action == 100 {
                 Motion::Idle
@@ -136,16 +143,24 @@ impl Actor {
     }
     pub fn status_flags(&mut self, flags: u64, now: Instant) {
         let was_dead = self.spawn.flags & 0x20 != 0;
+        let was_ghost = self.is_ghost();
         self.spawn.flags = flags;
-        if was_dead && flags & 0x20 == 0 && self.motion == Motion::Dead {
+        if was_dead && flags & 0x20 == 0 && (self.motion == Motion::Dead || was_ghost) {
             self.motion = Motion::Revive;
+            self.fade_started = None;
             self.changed = now;
             self.sequence = self.sequence.wrapping_add(1);
         }
         if flags & 0x800 != 0 {
-            self.fade_started = Some(now);
+            self.fade_started.get_or_insert(now);
         }
-        if flags & 0x20 != 0 && self.motion != Motion::Dead {
+        if self.is_ghost() {
+            if self.motion == Motion::Dead {
+                self.motion = Motion::Idle;
+                self.changed = now;
+                self.sequence = self.sequence.wrapping_add(1);
+            }
+        } else if flags & 0x20 != 0 && self.motion != Motion::Dead {
             self.motion = Motion::Dead;
             self.changed = now;
             self.sequence = self.sequence.wrapping_add(1);
@@ -156,7 +171,7 @@ impl Actor {
         if bytes.len() != 12 {
             return Err("Unexpected native walk size".into());
         }
-        if self.motion == Motion::Dead {
+        if self.motion == Motion::Dead && !self.is_ghost() {
             return Ok(());
         }
         let facing = bytes[8] % 8;
@@ -181,7 +196,7 @@ impl Actor {
         Ok(())
     }
     pub fn action(&mut self, action: packet::Action, now: Instant) {
-        if self.motion == Motion::Dead && !matches!(action.subtype, 74 | 108) {
+        if self.motion == Motion::Dead && !self.is_ghost() && !matches!(action.subtype, 74 | 108) {
             return;
         }
         match action.subtype {
@@ -206,117 +221,5 @@ impl Actor {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    #[test]
-    fn removing_the_dead_status_revives_once_and_only_from_a_status_death() {
-        let now = Instant::now();
-        let mut a = Actor::new(Spawn::decode(&spawn_packet(1_000_050)).unwrap(), now);
-        a.status_flags(0x20, now);
-        assert_eq!(a.motion, Motion::Dead);
-        a.status_flags(0x20 | 0x2, now);
-        assert_eq!(a.motion, Motion::Dead);
-        let later = now + std::time::Duration::from_secs(5);
-        a.status_flags(0x2, later);
-        assert_eq!((a.motion, a.changed), (Motion::Revive, later));
-        // A second update without the bit changes nothing.
-        a.status_flags(0, later + std::time::Duration::from_secs(1));
-        assert_eq!((a.motion, a.changed), (Motion::Revive, later));
-        // Killed by a 1022 kind-14 (no status bit ever received): clearing flags is no revive.
-        let mut b = Actor::new(Spawn::decode(&spawn_packet(400002)).unwrap(), now);
-        b.motion = Motion::Dead;
-        b.status_flags(0, later);
-        assert_eq!(b.motion, Motion::Dead);
-    }
-    #[test]
-    fn fade_requires_native_status_and_uses_monotonic_time() {
-        let now = Instant::now();
-        let mut a = Actor::new(Spawn::decode(&spawn_packet(400001)).unwrap(), now);
-        a.motion = Motion::Dead;
-        assert_eq!(a.opacity(now + std::time::Duration::from_secs(60)), 1.);
-        a.status_flags(0x820, now);
-        assert_eq!(a.motion, Motion::Dead);
-        assert_eq!(a.spawn.flags, 0x820);
-        assert!((a.opacity(now + std::time::Duration::from_millis(1875)) - 0.5).abs() < 0.001);
-        assert_eq!(a.opacity(now + std::time::Duration::from_millis(3750)), 0.);
-        let mut raw = spawn_packet(400001);
-        raw[12..20].copy_from_slice(&0x820u64.to_le_bytes());
-        let dead = Actor::new(Spawn::decode(&raw).unwrap(), now);
-        assert_eq!(dead.motion, Motion::Dead);
-        assert_eq!(dead.fade_started, Some(now));
-        let fresh = Actor::new(Spawn::decode(&spawn_packet(400001)).unwrap(), now);
-        assert_eq!(fresh.motion, Motion::Idle);
-        assert_eq!(fresh.fade_started, None);
-    }
-    pub fn spawn_packet(identity: u32) -> Vec<u8> {
-        let mut b = vec![0; 98];
-        b[..2].copy_from_slice(&98_u16.to_le_bytes());
-        b[2..4].copy_from_slice(&1014_u16.to_le_bytes());
-        b[4..8].copy_from_slice(&identity.to_le_bytes());
-        b[8..12].copy_from_slice(&1003_u32.to_le_bytes());
-        b[52..54].copy_from_slice(&200_u16.to_le_bytes());
-        b[54..56].copy_from_slice(&200_u16.to_le_bytes());
-        b[59] = 100;
-        b[90] = 1;
-        b[91] = 5;
-        b[92..97].copy_from_slice(b"Actor");
-        b
-    }
-    #[test]
-    fn native_spawn_fields_names_and_truncation() {
-        let mut b = spawn_packet(1_000_001);
-        b[20..24].copy_from_slice(&0x64ff_fffe_u32.to_le_bytes());
-        b[86..88].copy_from_slice(&2_u16.to_le_bytes());
-        let s = Spawn::decode(&b).unwrap();
-        assert_eq!(
-            (s.guild, s.rank, s.colors[1], s.name()),
-            (0xff_fffe, 100, 2, "Actor")
-        );
-        for n in 0..b.len() {
-            assert!(Spawn::decode(&b[..n]).is_err());
-        }
-        b.push(0);
-        b[..2].copy_from_slice(&99_u16.to_le_bytes());
-        assert!(Spawn::decode(&b).is_err());
-    }
-    #[test]
-    fn walks_accumulate_authoritative_tiles_and_preserve_unknown_modes() {
-        let now = Instant::now();
-        let mut a = Actor::new(Spawn::decode(&spawn_packet(100)).unwrap(), now);
-        let mut b = vec![0; 12];
-        b[..2].copy_from_slice(&12_u16.to_le_bytes());
-        b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
-        b[8] = 245;
-        b[9] = 1;
-        a.walk(&b, now).unwrap();
-        assert_eq!(a.position, [201, 199]);
-        assert_eq!(a.from, [200, 200]);
-        assert_eq!(a.facing, 5);
-    }
-    #[test]
-    fn walk_off_the_coordinate_grid_is_ignored_instead_of_failing_the_session() {
-        let now = Instant::now();
-        let mut a = Actor::new(Spawn::decode(&spawn_packet(100)).unwrap(), now);
-        a.position = [0, 0];
-        let mut b = vec![0; 12];
-        b[..2].copy_from_slice(&12_u16.to_le_bytes());
-        b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
-        b[8] = 245; // facing 5 steps to y - 1
-        b[9] = 1;
-        assert!(a.walk(&b, now).is_ok());
-        assert_eq!(a.position, [0, 0]);
-    }
-    #[test]
-    fn late_walk_cannot_restart_a_killed_creature() {
-        let now = Instant::now();
-        let mut a = Actor::new(Spawn::decode(&spawn_packet(400001)).unwrap(), now);
-        a.motion = Motion::Dead;
-        let mut b = vec![0; 12];
-        b[..2].copy_from_slice(&12_u16.to_le_bytes());
-        b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
-        b[9] = 1;
-        a.walk(&b, now).unwrap();
-        assert_eq!(a.motion, Motion::Dead);
-        assert_eq!(a.position, [200, 200]);
-    }
-}
+#[path = "tests/actors.rs"]
+pub(crate) mod tests;

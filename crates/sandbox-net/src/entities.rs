@@ -2,6 +2,10 @@
 use crate::{Result, packet::NpcInfo};
 use std::collections::BTreeMap;
 
+/// Conquer.exe `0x482396` removes visible actors, NPCs and floor items once
+/// `|hero_x - x| >= 19 || |hero_y - y| >= 19`.
+pub const OUT_OF_RANGE_DISTANCE: u16 = 19;
+
 #[derive(Default)]
 pub struct Entities {
     attack_duration: std::time::Duration,
@@ -61,6 +65,27 @@ impl Entities {
             self.revision = self.revision.wrapping_add(1);
         }
         if self.npcs.remove(&identity).is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+    /// Native `Conquer.exe 0x4c9ac5` -> `0x482396` culls out-of-range entities
+    /// locally when the player leaves their 18-cell view block so corpses/actors
+    /// whose remote 1010/132 despawn was out of broadcast range do not linger.
+    pub fn prune_out_of_range(&mut self, hero: [u16; 2]) {
+        if hero[0] == 0 || hero[1] == 0 {
+            return;
+        }
+        let actors_before = self.actors.len();
+        self.actors.retain(|_, a| {
+            hero[0].abs_diff(a.position[0]) < OUT_OF_RANGE_DISTANCE
+                && hero[1].abs_diff(a.position[1]) < OUT_OF_RANGE_DISTANCE
+        });
+        let npcs_before = self.npcs.len();
+        self.npcs.retain(|_, n| {
+            hero[0].abs_diff(n.x) < OUT_OF_RANGE_DISTANCE
+                && hero[1].abs_diff(n.y) < OUT_OF_RANGE_DISTANCE
+        });
+        if self.actors.len() != actors_before || self.npcs.len() != npcs_before {
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -221,6 +246,13 @@ impl Entities {
             }
             if let Some(value) = lookface {
                 a.spawn.lookface = value;
+                if a.motion == crate::actors::Motion::Dead
+                    && crate::actors::is_ghost(value, a.spawn.flags)
+                {
+                    a.motion = crate::actors::Motion::Idle;
+                    a.changed = std::time::Instant::now();
+                    a.sequence = a.sequence.wrapping_add(1);
+                }
             }
             if let Some(value) = hair {
                 a.spawn.hair = value;
@@ -239,186 +271,5 @@ impl Entities {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_status_starts_fade_and_fresh_spawn_clears_it() {
-        let mut entities = Entities::default();
-        let raw = crate::actors::tests::spawn_packet(400001);
-        entities
-            .spawn(crate::actors::Spawn::decode(&raw).unwrap())
-            .unwrap();
-        let mut bytes = vec![0; 36];
-        bytes[..2].copy_from_slice(&36u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&1017u16.to_le_bytes());
-        bytes[4..8].copy_from_slice(&400001u32.to_le_bytes());
-        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&26u32.to_le_bytes());
-        bytes[16..24].copy_from_slice(&0x820u64.to_le_bytes());
-        entities.attributes(&bytes).unwrap();
-        let actor = entities.actor(400001).unwrap();
-        let end = actor.fade_started.unwrap() + std::time::Duration::from_millis(3750);
-        assert_eq!(actor.motion, crate::actors::Motion::Dead);
-        assert_eq!(actor.opacity(end), 0.);
-        // Presentation expiry never fabricates a server despawn.
-        assert_eq!(entities.snapshot(None).unwrap().actors.len(), 1);
-        entities
-            .spawn(crate::actors::Spawn::decode(&raw).unwrap())
-            .unwrap();
-        assert_eq!(
-            entities.actor(400001).unwrap().motion,
-            crate::actors::Motion::Idle
-        );
-        assert!(entities.actor(400001).unwrap().fade_started.is_none());
-        entities.remove(400001);
-        assert!(entities.snapshot(None).unwrap().actors.is_empty());
-    }
-    #[test]
-    fn sent_attack_gates_locomotion_without_inventing_damage() {
-        let mut entities = Entities::default();
-        entities.set_local_identity(1_000_001);
-        entities.set_attack_duration(std::time::Duration::from_millis(600));
-        let mut raw = crate::actors::tests::spawn_packet(400001);
-        raw[48..50].copy_from_slice(&33u16.to_le_bytes());
-        entities
-            .spawn(crate::actors::Spawn::decode(&raw).unwrap())
-            .unwrap();
-        let request = crate::combat::Interaction::decode(
-            &crate::combat::attack(1_000_001, 400001, [20, 30]).unwrap(),
-        )
-        .unwrap();
-        let start = std::time::Instant::now();
-        entities.combat(crate::combat::Event::AttackStarted(request));
-        assert!(entities.attack_active(start + std::time::Duration::from_millis(500)));
-        assert!(!entities.attack_active(start + std::time::Duration::from_secs(1)));
-        assert_eq!(entities.actor(400001).unwrap().spawn.health, 33);
-        assert!(!entities.actor(400001).unwrap().attributes.contains_key(&0));
-        entities.clear();
-        assert!(!entities.attack_active(start));
-    }
-    #[test]
-    fn busy_creature_fights_preserve_local_results_between_polls() {
-        let mut entities = Entities::default();
-        entities.set_local_identity(1_000_001);
-        let result = |actor, target| {
-            crate::combat::Event::Interaction(
-                crate::combat::Interaction::decode(
-                    &crate::combat::attack(actor, target, [20, 30]).unwrap(),
-                )
-                .unwrap(),
-            )
-        };
-        entities.combat(result(1_000_001, 400001));
-        for _ in 0..512 {
-            entities.combat(result(400002, 400003));
-        }
-        let events = entities.snapshot(None).unwrap().events;
-        assert_eq!(events.len(), 64);
-        assert!(events.iter().any(|(_,_,event)|matches!(event,crate::combat::Event::Interaction(p) if p.actor==1_000_001)));
-    }
-    #[test]
-    fn pickup_acknowledgement_animates_picker_without_deleting_actor() {
-        let mut entities = Entities::default();
-        entities
-            .spawn(
-                crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(400001)).unwrap(),
-            )
-            .unwrap();
-        entities.combat(crate::combat::Event::Pickup {
-            actor: 400001,
-            position: [22, 33],
-        });
-        let actor = entities.actor(400001).unwrap();
-        assert_eq!(actor.position, [22, 33]);
-        assert_eq!(actor.from, [22, 33]);
-        assert_eq!(actor.motion, crate::actors::Motion::Pickup);
-        assert_eq!(entities.snapshot(None).unwrap().actors.len(), 1);
-    }
-    #[test]
-    fn actors_and_events_are_bounded_and_map_clear_discards_both() {
-        let mut entities = Entities::default();
-        for id in 1..=512 {
-            entities
-                .spawn(
-                    crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap(),
-                )
-                .unwrap();
-        }
-        entities
-            .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(513)).unwrap())
-            .unwrap();
-        assert!(entities.actor(513).is_none());
-        for _ in 0..80 {
-            entities.combat(crate::combat::Event::Interaction(
-                crate::combat::Interaction::decode(
-                    &crate::combat::attack(1, 2, [200, 200]).unwrap(),
-                )
-                .unwrap(),
-            ));
-        }
-        assert_eq!(entities.snapshot(None).unwrap().events.len(), 64);
-        entities.remove(1);
-        assert_eq!(entities.snapshot(None).unwrap().actors.len(), 511);
-        entities.clear();
-        let snapshot = entities.snapshot(None).unwrap();
-        assert!(snapshot.actors.is_empty() && snapshot.events.is_empty());
-    }
-    #[test]
-    fn malformed_actor_attribute_batch_does_not_partially_mutate_appearance() {
-        let mut entities = Entities::default();
-        entities
-            .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(1)).unwrap())
-            .unwrap();
-        let mut bytes = vec![0; 36];
-        bytes[..2].copy_from_slice(&36_u16.to_le_bytes());
-        bytes[2..4].copy_from_slice(&1017_u16.to_le_bytes());
-        bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
-        bytes[8..12].copy_from_slice(&1_u32.to_le_bytes());
-        bytes[12..16].copy_from_slice(&12_u32.to_le_bytes());
-        bytes[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert!(entities.attributes(&bytes).is_err());
-        let actor = entities.actor(1).unwrap();
-        assert_eq!(actor.spawn.lookface, 1003);
-        assert!(actor.attributes.is_empty());
-    }
-    fn npc(identity: u32) -> NpcInfo {
-        let mut raw = vec![0; 20];
-        raw[..2].copy_from_slice(&20_u16.to_le_bytes());
-        raw[2..4].copy_from_slice(&2030_u16.to_le_bytes());
-        raw[4..8].copy_from_slice(&identity.to_le_bytes());
-        NpcInfo::decode(&raw).unwrap()
-    }
-    #[test]
-    fn visibility_updates_are_coalesced_bounded_and_removed_by_identity() {
-        let mut entities = Entities::default();
-        assert!(entities.snapshot(None).unwrap().npcs.is_empty());
-        assert!(entities.snapshot(Some(0)).is_none());
-        for id in 1..=512 {
-            entities.upsert(npc(id)).unwrap();
-        }
-        let snapshot = entities.snapshot(None).unwrap();
-        assert_eq!(snapshot.npcs.len(), 512);
-        entities.upsert(npc(1)).unwrap();
-        assert!(entities.snapshot(Some(snapshot.revision)).is_none());
-        entities.upsert(npc(513)).unwrap();
-        assert!(
-            entities
-                .snapshot(None)
-                .unwrap()
-                .npcs
-                .iter()
-                .all(|n| n.identity != 513)
-        );
-        let mut moved = npc(1);
-        moved.x = 123;
-        entities.upsert(moved).unwrap();
-        assert_eq!(entities.snapshot(None).unwrap().npcs[0].x, 123);
-        entities.remove(1);
-        entities.upsert(npc(513)).unwrap();
-        let snapshot = entities.snapshot(None).unwrap();
-        entities.remove(999);
-        assert!(entities.snapshot(Some(snapshot.revision)).is_none());
-        assert_eq!(snapshot.npcs.first().unwrap().identity, 2);
-        assert_eq!(snapshot.npcs.last().unwrap().identity, 513);
-    }
-}
+#[path = "tests/entities.rs"]
+mod tests;

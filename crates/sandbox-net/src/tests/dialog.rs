@@ -1,0 +1,79 @@
+use super::*;
+fn message(kind: u8, link: u8, text: &str) -> Message {
+    let mut bytes = answer(link, text, 127).unwrap();
+    bytes[11] = kind;
+    Message::decode(&bytes).unwrap()
+}
+#[test]
+fn original_string_table_has_count_at_twelve_and_three_trailing_bytes() {
+    let mut bytes = vec![
+        0x14, 0, 0xf0, 7, 0, 0, 0, 0, 0, 0, 0xff, 1, 1, 3, b'H', b'i', b'!', 0, 0, 0,
+    ];
+    let value = Message::decode(&bytes).unwrap();
+    assert_eq!(value.strings, ["Hi!"]);
+    assert_eq!(value.raw, bytes);
+    for end in 0..bytes.len() {
+        assert!(Message::decode(&bytes[..end]).is_err());
+    }
+    bytes[13] = 255;
+    assert!(Message::decode(&bytes).is_err());
+    assert_eq!(
+        contact(123).unwrap(),
+        [16, 0, 0xef, 7, 123, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    assert!(contact(0).is_err());
+    assert_eq!(
+        answer(255, "", 0).unwrap(),
+        [16, 0, 0xf0, 7, 0, 0, 0, 0, 0, 0, 255, 101, 0, 0, 0, 0]
+    );
+}
+#[test]
+fn native_input_limit_counts_encoded_bytes_and_rejects_controls() {
+    assert!(answer(1, &"x".repeat(127), 127).is_ok());
+    assert!(answer(1, &"x".repeat(128), 128).is_err());
+    assert!(answer(1, "中文", 3).is_err());
+    assert!(answer(1, "中文", 4).is_ok());
+    assert!(answer(1, "\n", 127).is_err());
+    assert!(answer(1, "😀", 127).is_err());
+    assert_eq!(
+        Message::decode(&answer(1, "name", 10).unwrap())
+            .unwrap()
+            .strings,
+        ["name"]
+    );
+}
+#[test]
+fn pages_publish_atomically_and_reject_stale_or_unoffered_choices() {
+    let mut state = Conversation::default();
+    state.begin(10080, 3);
+    let first = state.view.revision;
+    state.receive(message(1, 255, "Hello~there")).unwrap();
+    state.receive(message(2, 7, "Continue")).unwrap();
+    assert!(state.view.awaiting);
+    assert!(state.reply(first, 7, "").is_err());
+    state.receive(message(100, 255, "")).unwrap();
+    let rev = state.view.revision;
+    assert_eq!(state.view.text, "Hello~there");
+    assert_eq!(state.view.epoch, 3);
+    assert!(state.reply(first, 7, "").is_err());
+    assert!(state.reply(rev, 8, "").is_err());
+    state.reply(rev, 7, "").unwrap();
+    assert!(state.view.awaiting);
+    assert!(state.reply(rev, 7, "").is_err());
+    state.cancel(state.view.revision).unwrap();
+    state.receive(message(1, 255, "Late")).unwrap();
+    state.receive(message(100, 255, "")).unwrap();
+    assert!(!state.view.visible);
+}
+#[test]
+fn malformed_and_oversized_pages_are_bounded() {
+    let mut state = Conversation::default();
+    state.begin(1, 0);
+    for i in 0..32 {
+        state.receive(message(2, i, "Choice")).unwrap();
+    }
+    assert!(state.receive(message(2, 32, "Too many")).is_err());
+    let mut bytes = answer(1, "hi", 127).unwrap();
+    bytes[14] = 0;
+    assert!(Message::decode(&bytes).is_err());
+}

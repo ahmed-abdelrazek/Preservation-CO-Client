@@ -1,0 +1,111 @@
+use super::*;
+
+#[test]
+fn legacy_wire_never_silently_replaces_future_unicode_input() {
+    for text in ["مرحبا", "👋🏽", "👨‍👩‍👧‍👦", "🇪🇬"] {
+        assert!(legacy(text).is_err());
+        assert!(crate::dialog::answer(1, text, 127).is_err());
+    }
+    let bytes = legacy("中文").unwrap();
+    assert_eq!(self::text(&bytes).unwrap(), "中文");
+    assert_eq!(legacy("admin").unwrap(), b"admin");
+}
+fn unhex(text: &str) -> Vec<u8> {
+    text.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u8::from_str_radix(std::str::from_utf8(b).unwrap(), 16).unwrap())
+        .collect()
+}
+#[test]
+fn native_npc_strings_begin_at_19_and_require_exact_bounds() {
+    let mut raw = vec![0; 25];
+    raw[..2].copy_from_slice(&25_u16.to_le_bytes());
+    raw[2..4].copy_from_slice(&2030_u16.to_le_bytes());
+    raw[4..8].copy_from_slice(&968_u32.to_le_bytes());
+    raw[8..10].copy_from_slice(&437_u16.to_le_bytes());
+    raw[10..12].copy_from_slice(&444_u16.to_le_bytes());
+    raw[12..14].copy_from_slice(&76_u16.to_le_bytes());
+    raw[18] = 0xab; // Unknown byte is not a string count.
+    raw[19] = 1;
+    raw[20] = 4;
+    raw[21..].copy_from_slice(b"Shop");
+    let npc = NpcInfo::decode(&raw).unwrap();
+    assert_eq!(
+        (npc.identity, npc.x, npc.y, npc.lookface),
+        (968, 437, 444, 76)
+    );
+    assert_eq!(npc.name.as_deref(), Some("Shop"));
+    assert_eq!(npc.raw, raw);
+    for end in 0..raw.len() {
+        assert!(NpcInfo::decode(&raw[..end]).is_err());
+    }
+    raw[19] = 2;
+    assert!(NpcInfo::decode(&raw).is_err());
+    raw[19] = 1;
+    raw[20] = 3;
+    assert!(NpcInfo::decode(&raw).is_err());
+    raw[20] = 4;
+    raw[21] = 0;
+    assert!(NpcInfo::decode(&raw).is_err());
+}
+#[test]
+fn native_greetings_and_user_info_match_independent_fixtures() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tools/protocol/vectors.json")).unwrap();
+    for vector in fixture["vectors"].as_array().unwrap() {
+        let plain = unhex(
+            vector["directions"][0]["bootstrapPlainHex"]
+                .as_str()
+                .unwrap(),
+        );
+        let hello = greeting(&plain).unwrap();
+        assert_eq!(hello.prime, vector["primeHex"]);
+        assert_eq!(hello.public, vector["serverPublicHex"]);
+        for end in 0..plain.len() {
+            assert!(greeting(&plain[..end]).is_err());
+        }
+        let info = unhex(vector["directions"][0]["packetsHex"][0].as_str().unwrap());
+        let info = user_info(&info).unwrap();
+        assert_eq!(info.name, "Hero");
+        assert_eq!(info.identity, 0x12345678);
+        assert_eq!(info.level, 130);
+    }
+}
+#[test]
+fn fragmented_frames_require_directional_footer_and_correct_size() {
+    let bytes = b"\x06\x00\xed\x03hiTQServer";
+    for end in 0..bytes.len() {
+        assert!(frame(&bytes[..end], b"TQServer").unwrap().is_none());
+    }
+    assert_eq!(frame(bytes, b"TQServer").unwrap(), Some(bytes.len()));
+    assert!(frame(bytes, b"TQClient").is_err());
+    assert!(frame(b"\x01\0\0\0", b"TQServer").is_err());
+}
+#[test]
+fn native_item_payload_keeps_full_identity_slot_dye_and_unknown_bytes() {
+    let mut bytes = [0xab; 44];
+    bytes[..2].copy_from_slice(&44_u16.to_le_bytes());
+    bytes[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+    bytes[4..8].copy_from_slice(&0xfedcba98_u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&480339_u32.to_le_bytes());
+    bytes[16] = 1;
+    bytes[18] = 4;
+    bytes[40..42].copy_from_slice(&3_u16.to_le_bytes());
+    let item = ItemInfo::decode(&bytes).unwrap();
+    assert_eq!(
+        (item.identity, item.kind, item.mode, item.slot, item.color),
+        (0xfedcba98, 480339, 1, 4, 3)
+    );
+    assert_eq!(item.raw, bytes);
+    for end in 0..bytes.len() {
+        assert!(ItemInfo::decode(&bytes[..end]).is_err());
+    }
+    let mut extended = bytes.to_vec();
+    extended.extend_from_slice(&[0; 8]);
+    extended[..2].copy_from_slice(&52_u16.to_le_bytes());
+    assert!(ItemInfo::decode(&extended).is_err());
+    bytes[2..4].copy_from_slice(&1009_u16.to_le_bytes());
+    assert!(ItemInfo::decode(&bytes).is_err());
+}

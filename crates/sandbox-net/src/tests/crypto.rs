@@ -1,0 +1,32 @@
+use super::*;
+#[test]
+fn rc5_known_answer_and_account_counter_wrap() {
+    assert_eq!(
+        &rc5_encrypt([0; 16], [0; 16])[..8],
+        &[0x21, 0xa5, 0xdb, 0xee, 0x15, 0x4b, 0x8f, 0x6d]
+    );
+    let plain: Vec<u8> = (0..70000).map(|i| i as u8).collect();
+    for ipc in [false, true] {
+        let mut cipher = AccountCipher::new(ipc);
+        let mut wire = plain.clone();
+        for part in wire.chunks_mut(7) {
+            cipher.inverse(part);
+        }
+        AccountCipher::new(ipc).apply(&mut wire);
+        assert_eq!(wire, plain);
+    }
+    let mut known = [0; 3];
+    AccountCipher::new(false).apply(&mut known);
+    assert_eq!(known, [0x45, 0x48, 0x5b]);
+}
+#[test]
+fn native_key_bound_does_not_truncate_to_56_bytes() {
+    let initial = Blowfish { words: [0; 1042] };
+    let key: [u8; 64] = std::array::from_fn(|i| i as u8 + 1);
+    assert!(initial.clone().keyed(&key).is_ok());
+    assert!(initial.clone().keyed(&[1; 73]).is_err());
+    assert_ne!(
+        initial.clone().keyed(&key).unwrap().block([0; 8]),
+        initial.keyed(&key[..56]).unwrap().block([0; 8])
+    );
+}

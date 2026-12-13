@@ -7,6 +7,7 @@ pub mod creation;
 pub mod crypto;
 pub mod dialog;
 pub mod entities;
+pub mod enums;
 pub mod ground;
 pub mod guild;
 pub mod items;

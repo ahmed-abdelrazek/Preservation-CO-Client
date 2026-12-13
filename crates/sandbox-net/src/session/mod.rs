@@ -1,0 +1,347 @@
+//! Cancellable, bounded account/game transport. No rendering or preview fallback.
+use crate::{
+    Result,
+    crypto::{self, AccountCipher, Cfb},
+    packet,
+};
+use num_bigint::BigUint;
+use std::{
+    cell::RefCell,
+    io::{Read, Write},
+    net::{IpAddr, Shutdown, SocketAddr, TcpStream},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// The current map's walkable cells, shared with the worker for chase planning.
+type WalkGrid = Arc<Mutex<Option<(u32, Arc<crate::pathing::Grid>)>>>;
+/// Pending events the host may leave undrained (map loads, window drags).
+const EVENT_QUEUE: usize = 64;
+/// The worker holds a map-transfer pause at most this long waiting for the
+/// host's `world_ready`/`configure_portals`; the network side must not depend
+/// on a rendering callback to resume.
+const TRANSFER_PAUSE_LIMIT: Duration = Duration::from_secs(30);
+
+/// Delivers the terminal event even when the queue is momentarily full,
+/// giving up after about two seconds or when the receiver is gone.
+fn deliver_final(sender: &SyncSender<Event>, mut event: Event) {
+    for _ in 0..200 {
+        match sender.try_send(event) {
+            Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => return,
+            Err(mpsc::TrySendError::Full(returned)) => {
+                event = returned;
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+pub use crate::enums::session::{Event, Phase};
+impl Phase {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ConnectingAccount => "Connecting to account server",
+            Self::Authenticating => "Authenticating",
+            Self::ConnectingGame => "Connecting to game server",
+            Self::KeyExchange => "Exchanging game keys",
+            Self::WaitingForCharacter => "Waiting for character data",
+            Self::CharacterReceived => "Received character data",
+            Self::WaitingForWorld => "Synchronizing world entry",
+            Self::WorldReceived => "Loading server world assets",
+        }
+    }
+    pub fn progress(self) -> f32 {
+        match self {
+            Self::ConnectingAccount => 0.05,
+            Self::Authenticating => 0.2,
+            Self::ConnectingGame => 0.35,
+            Self::KeyExchange => 0.5,
+            Self::WaitingForCharacter => 0.7,
+            Self::CharacterReceived => 0.85,
+            Self::WaitingForWorld => 0.9,
+            Self::WorldReceived => 0.95,
+        }
+    }
+}
+
+pub struct Login {
+    pub target: SocketAddr,
+    pub game_override: Option<SocketAddr>,
+    packet: [u8; 52],
+    creation: Option<crate::creation::Credentials>,
+    realm: [u8; 16],
+    after_creation: bool,
+}
+impl Drop for Login {
+    fn drop(&mut self) {
+        self.packet.fill(0);
+    }
+}
+impl Login {
+    pub fn new(
+        target: SocketAddr,
+        game_override: Option<SocketAddr>,
+        realm: &str,
+        account: &str,
+        password: &str,
+    ) -> Result<Self> {
+        let account = packet::legacy(account)?;
+        let mut password = packet::legacy(password)?;
+        let realm = packet::legacy(realm)?;
+        if account.is_empty()
+            || password.is_empty()
+            || realm.is_empty()
+            || target.port() == 0
+            || game_override.is_some_and(|a| a.port() == 0)
+        {
+            password.fill(0);
+            return Err("Enter an account/password and a valid server endpoint".into());
+        }
+        let mut secret = [0; 16];
+        secret[..password.len()].copy_from_slice(&password);
+        password.fill(0);
+        let mut bytes = [0; 52];
+        bytes[..2].copy_from_slice(&52_u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&1051_u16.to_le_bytes());
+        bytes[4..4 + account.len()].copy_from_slice(&account);
+        bytes[20..36].copy_from_slice(&crypto::rc5_encrypt(crypto::PASSWORD_KEY, secret));
+        let mut creation = crate::creation::Credentials {
+            password: secret,
+            ..Default::default()
+        };
+        creation.account[..account.len()].copy_from_slice(&account);
+        secret.fill(0);
+        bytes[36..36 + realm.len()].copy_from_slice(&realm);
+        let mut realm_field = [0; 16];
+        realm_field[..realm.len()].copy_from_slice(&realm);
+        Ok(Self {
+            target,
+            game_override,
+            packet: bytes,
+            creation: Some(creation),
+            realm: realm_field,
+            after_creation: false,
+        })
+    }
+    fn after_registration(&self, credentials: &crate::creation::Credentials) -> Self {
+        let mut packet = [0; 52];
+        packet[..2].copy_from_slice(&52_u16.to_le_bytes());
+        packet[2..4].copy_from_slice(&1051_u16.to_le_bytes());
+        packet[4..20].copy_from_slice(&credentials.account);
+        packet[20..36].copy_from_slice(&crypto::rc5_encrypt(
+            crypto::PASSWORD_KEY,
+            credentials.password,
+        ));
+        packet[36..52].copy_from_slice(&self.realm);
+        Self {
+            target: self.target,
+            game_override: self.game_override,
+            packet,
+            creation: Some(crate::creation::Credentials {
+                account: credentials.account,
+                password: credentials.password,
+                ..Default::default()
+            }),
+            realm: self.realm,
+            after_creation: true,
+        }
+    }
+}
+
+pub struct Session {
+    repeat: Arc<Mutex<Option<crate::combat::Repeat>>>,
+    telemetry: Arc<Mutex<crate::telemetry::Telemetry>>,
+    state: Arc<Mutex<crate::state::State>>,
+    creation: Arc<Mutex<crate::creation::Credentials>>,
+    pub events: Receiver<Event>,
+    cancelled: Arc<AtomicBool>,
+    socket: Arc<Mutex<Option<TcpStream>>>,
+    packets: Arc<AtomicU64>,
+    entities: Arc<Mutex<crate::entities::Entities>>,
+    movement: Arc<Mutex<crate::movement::Movement>>,
+    intent: Arc<Mutex<Option<crate::movement::Plan>>>,
+    dialog: Arc<Mutex<crate::dialog::Conversation>>,
+    commands: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
+    paused: Arc<AtomicBool>,
+    portals: Arc<Mutex<crate::portals::Portals>>,
+    chase: Arc<Mutex<Option<crate::chase::Chase>>>,
+    grid: WalkGrid,
+}
+struct Worker {
+    repeat: Arc<Mutex<Option<crate::combat::Repeat>>>,
+    telemetry: Arc<Mutex<crate::telemetry::Telemetry>>,
+    state: Arc<Mutex<crate::state::State>>,
+    creation: Arc<Mutex<crate::creation::Credentials>>,
+    sender: SyncSender<Event>,
+    cancelled: Arc<AtomicBool>,
+    socket: Arc<Mutex<Option<TcpStream>>>,
+    packets: Arc<AtomicU64>,
+    entities: Arc<Mutex<crate::entities::Entities>>,
+    movement: Arc<Mutex<crate::movement::Movement>>,
+    intent: Arc<Mutex<Option<crate::movement::Plan>>>,
+    dialog: Arc<Mutex<crate::dialog::Conversation>>,
+    commands: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
+    paused: Arc<AtomicBool>,
+    portals: Arc<Mutex<crate::portals::Portals>>,
+    chase: Arc<Mutex<Option<crate::chase::Chase>>>,
+    grid: WalkGrid,
+    output: RefCell<Option<Output>>,
+    portal_deadline: RefCell<Option<Instant>>,
+}
+struct Output {
+    stream: TcpStream,
+    cipher: Cfb,
+    started: Instant,
+}
+fn cancel_attacks(
+    repeat: &Mutex<Option<crate::combat::Repeat>>,
+    commands: &Mutex<std::collections::VecDeque<Vec<u8>>>,
+) {
+    if let Ok(mut repeat) = repeat.lock() {
+        *repeat = None;
+    }
+    if let Ok(mut commands) = commands.lock() {
+        commands.retain(|bytes| {
+            !(packet::word(bytes, 2).ok() == Some(1022)
+                && matches!(packet::word(bytes, 20).ok(), Some(2 | 25)))
+        });
+    }
+}
+struct Entry {
+    identity: u32,
+    expected: u16,
+    location: Option<packet::WorldLocation>,
+}
+impl Entry {
+    fn new(identity: u32) -> Result<Self> {
+        if identity == 0 {
+            return Err("Invalid character identity".into());
+        }
+        Ok(Self {
+            identity,
+            expected: 74,
+            location: None,
+        })
+    }
+    fn request(&self, started: Instant) -> packet::Action {
+        packet::Action {
+            timestamp: started.elapsed().as_millis() as u32,
+            identity: self.identity,
+            data: 0,
+            x: 0,
+            y: 0,
+            facing: 0,
+            subtype: self.expected,
+        }
+    }
+    fn accept(&mut self, action: packet::Action) -> Result<bool> {
+        // The original type-74 receiver overwrites its actor field with the
+        // local character ID; it is not a reliable server identity field.
+        if action.subtype != self.expected
+            || self.expected == 130
+            || (action.subtype != 74 && action.identity != self.identity)
+        {
+            return Ok(false);
+        }
+        if action.subtype == 74 {
+            if action.data == 0 || action.facing > 7 {
+                return Err("Invalid initial server map/facing".into());
+            }
+            self.location = Some(packet::WorldLocation {
+                map: action.data,
+                x: action.x,
+                y: action.y,
+                facing: action.facing,
+            });
+        }
+        self.expected = match self.expected {
+            74..=77 => self.expected + 1,
+            78 => 97,
+            97 => 130,
+            _ => unreachable!(),
+        };
+        Ok(true)
+    }
+}
+
+/// The account server names the game host; it can be any reachable address, but
+/// never one that cannot be a single server (unspecified, broadcast, multicast).
+fn redirect_address(ip: IpAddr) -> Result<SocketAddr> {
+    let broadcast = matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());
+    if ip.is_unspecified() || ip.is_multicast() || broadcast {
+        return Err("Account server redirected to an unusable game address".into());
+    }
+    Ok(SocketAddr::new(ip, 5816))
+}
+
+/// Key material that is overwritten when dropped, including on error paths.
+struct Wiped(Vec<u8>);
+impl std::ops::Deref for Wiped {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        self.0.fill(0);
+        std::hint::black_box(&self.0);
+    }
+}
+
+fn exchange(greeting: &packet::Greeting) -> Result<(String, Wiped)> {
+    let p = BigUint::parse_bytes(greeting.prime.as_bytes(), 16).ok_or("Invalid DH prime")?;
+    let peer =
+        BigUint::parse_bytes(greeting.public.as_bytes(), 16).ok_or("Invalid DH public key")?;
+    if peer <= BigUint::from(1_u8) || peer >= &p - BigUint::from(1_u8) {
+        return Err("Invalid server DH public range".into());
+    }
+    let mut exponent = [0; 32];
+    random(&mut exponent)?;
+    let private = BigUint::from_bytes_be(&exponent) + BigUint::from(2_u8);
+    exponent.fill(0);
+    let public = BigUint::from(5_u8).modpow(&private, &p);
+    let minimal = Wiped(peer.modpow(&private, &p).to_bytes_be());
+    if minimal.is_empty() || minimal.len() > 64 {
+        return Err("Invalid native shared-secret width".into());
+    }
+    let mut key = Wiped(vec![0; 64]);
+    key.0[..minimal.len()].copy_from_slice(&minimal);
+    let mut public = public.to_str_radix(16).to_ascii_uppercase();
+    if public.len() % 2 != 0 {
+        public.insert(0, '0');
+    }
+    Ok((public, key))
+}
+fn random(bytes: &mut [u8]) -> Result<()> {
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            #[link_name = "SystemFunction036"]
+            fn random_system(buffer: *mut u8, length: u32) -> u8;
+        }
+        // RtlGenRandom fills exactly the supplied, bounded buffer.
+        if unsafe { random_system(bytes.as_mut_ptr(), bytes.len() as u32) } == 0 {
+            return Err("System randomness unavailable".into());
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::File::open("/dev/urandom")?.read_exact(bytes)?;
+    }
+    Ok(())
+}
+
+mod client;
+mod worker;
+
+#[cfg(test)]
+#[path = "../tests/session.rs"]
+mod tests;

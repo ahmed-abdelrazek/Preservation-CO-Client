@@ -1,0 +1,143 @@
+use super::*;
+#[test]
+fn removing_the_dead_status_revives_once_and_only_from_a_status_death() {
+    let now = Instant::now();
+    let mut a = Actor::new(Spawn::decode(&spawn_packet(1_000_050)).unwrap(), now);
+    a.status_flags(0x20, now);
+    assert_eq!(a.motion, Motion::Dead);
+    a.status_flags(0x20 | 0x2, now);
+    assert_eq!(a.motion, Motion::Dead);
+    let later = now + std::time::Duration::from_secs(5);
+    a.status_flags(0x2, later);
+    assert_eq!((a.motion, a.changed), (Motion::Revive, later));
+    // A second update without the bit changes nothing.
+    a.status_flags(0, later + std::time::Duration::from_secs(1));
+    assert_eq!((a.motion, a.changed), (Motion::Revive, later));
+    // Killed by a 1022 kind-14 (no status bit ever received): clearing flags is no revive.
+    let mut b = Actor::new(Spawn::decode(&spawn_packet(400002)).unwrap(), now);
+    b.motion = Motion::Dead;
+    b.status_flags(0, later);
+    assert_eq!(b.motion, Motion::Dead);
+}
+#[test]
+fn fade_requires_native_status_and_uses_monotonic_time() {
+    let now = Instant::now();
+    let mut a = Actor::new(Spawn::decode(&spawn_packet(400001)).unwrap(), now);
+    a.motion = Motion::Dead;
+    assert_eq!(a.opacity(now + std::time::Duration::from_secs(60)), 1.);
+    a.status_flags(0x820, now);
+    assert_eq!(a.motion, Motion::Dead);
+    assert_eq!(a.spawn.flags, 0x820);
+    assert!((a.opacity(now + std::time::Duration::from_millis(1875)) - 0.5).abs() < 0.001);
+    assert_eq!(a.opacity(now + std::time::Duration::from_millis(3750)), 0.);
+    let mut raw = spawn_packet(400001);
+    raw[12..20].copy_from_slice(&0x820u64.to_le_bytes());
+    let dead = Actor::new(Spawn::decode(&raw).unwrap(), now);
+    assert_eq!(dead.motion, Motion::Dead);
+    assert_eq!(dead.fade_started, Some(now));
+    let fresh = Actor::new(Spawn::decode(&spawn_packet(400001)).unwrap(), now);
+    assert_eq!(fresh.motion, Motion::Idle);
+    assert_eq!(fresh.fade_started, None);
+}
+pub fn spawn_packet(identity: u32) -> Vec<u8> {
+    let mut b = vec![0; 98];
+    b[..2].copy_from_slice(&98_u16.to_le_bytes());
+    b[2..4].copy_from_slice(&1014_u16.to_le_bytes());
+    b[4..8].copy_from_slice(&identity.to_le_bytes());
+    b[8..12].copy_from_slice(&1003_u32.to_le_bytes());
+    b[52..54].copy_from_slice(&200_u16.to_le_bytes());
+    b[54..56].copy_from_slice(&200_u16.to_le_bytes());
+    b[59] = 100;
+    b[90] = 1;
+    b[91] = 5;
+    b[92..97].copy_from_slice(b"Actor");
+    b
+}
+#[test]
+fn native_spawn_fields_names_and_truncation() {
+    let mut b = spawn_packet(1_000_001);
+    b[20..24].copy_from_slice(&0x64ff_fffe_u32.to_le_bytes());
+    b[86..88].copy_from_slice(&2_u16.to_le_bytes());
+    let s = Spawn::decode(&b).unwrap();
+    assert_eq!(
+        (s.guild, s.rank, s.colors[1], s.name()),
+        (0xff_fffe, 100, 2, "Actor")
+    );
+    for n in 0..b.len() {
+        assert!(Spawn::decode(&b[..n]).is_err());
+    }
+    b.push(0);
+    b[..2].copy_from_slice(&99_u16.to_le_bytes());
+    assert!(Spawn::decode(&b).is_err());
+}
+#[test]
+fn walks_accumulate_authoritative_tiles_and_preserve_unknown_modes() {
+    let now = Instant::now();
+    let mut a = Actor::new(Spawn::decode(&spawn_packet(100)).unwrap(), now);
+    let mut b = vec![0; 12];
+    b[..2].copy_from_slice(&12_u16.to_le_bytes());
+    b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
+    b[8] = 245;
+    b[9] = 1;
+    a.walk(&b, now).unwrap();
+    assert_eq!(a.position, [201, 199]);
+    assert_eq!(a.from, [200, 200]);
+    assert_eq!(a.facing, 5);
+}
+#[test]
+fn walk_off_the_coordinate_grid_is_ignored_instead_of_failing_the_session() {
+    let now = Instant::now();
+    let mut a = Actor::new(Spawn::decode(&spawn_packet(100)).unwrap(), now);
+    a.position = [0, 0];
+    let mut b = vec![0; 12];
+    b[..2].copy_from_slice(&12_u16.to_le_bytes());
+    b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
+    b[8] = 245; // facing 5 steps to y - 1
+    b[9] = 1;
+    assert!(a.walk(&b, now).is_ok());
+    assert_eq!(a.position, [0, 0]);
+}
+#[test]
+fn late_walk_cannot_restart_a_killed_creature() {
+    let now = Instant::now();
+    let mut a = Actor::new(Spawn::decode(&spawn_packet(400001)).unwrap(), now);
+    a.motion = Motion::Dead;
+    let mut b = vec![0; 12];
+    b[..2].copy_from_slice(&12_u16.to_le_bytes());
+    b[2..4].copy_from_slice(&1005_u16.to_le_bytes());
+    b[9] = 1;
+    a.walk(&b, now).unwrap();
+    assert_eq!(a.motion, Motion::Dead);
+    assert_eq!(a.position, [200, 200]);
+}
+#[test]
+fn ghost_status_and_transform_float_instead_of_lying_dead() {
+    let now = Instant::now();
+    let mut raw = spawn_packet(1_000_055);
+    raw[8..12].copy_from_slice(&980_001_003_u32.to_le_bytes());
+    raw[12..20].copy_from_slice(&0x420_u64.to_le_bytes());
+    let mut ghost = Actor::new(Spawn::decode(&raw).unwrap(), now);
+    assert!(ghost.is_ghost());
+    assert_eq!(transform_id(ghost.spawn.lookface), 98);
+    assert_eq!(ghost.motion, Motion::Idle);
+    let mut walk = vec![0; 12];
+    walk[..2].copy_from_slice(&12_u16.to_le_bytes());
+    walk[2..4].copy_from_slice(&1005_u16.to_le_bytes());
+    walk[8] = 6;
+    walk[9] = 0;
+    ghost.walk(&walk, now).unwrap();
+    assert_eq!(ghost.position, [201, 200]);
+    ghost.spawn.lookface = 1003;
+    ghost.status_flags(0, now + std::time::Duration::from_secs(2));
+    assert_eq!(ghost.motion, Motion::Revive);
+}
+#[test]
+fn repeated_fade_status_preserves_initial_fade_timestamp() {
+    let t0 = Instant::now();
+    let t1 = t0 + std::time::Duration::from_secs(2);
+    let mut a = Actor::new(Spawn::decode(&spawn_packet(400_002)).unwrap(), t0);
+    a.status_flags(0x20 | 0x800, t0);
+    assert_eq!(a.fade_started, Some(t0));
+    a.status_flags(0x20 | 0x800, t1);
+    assert_eq!(a.fade_started, Some(t0));
+}

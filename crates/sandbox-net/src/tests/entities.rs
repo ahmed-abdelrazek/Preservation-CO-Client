@@ -1,0 +1,216 @@
+use super::*;
+#[test]
+fn native_status_starts_fade_and_fresh_spawn_clears_it() {
+    let mut entities = Entities::default();
+    let raw = crate::actors::tests::spawn_packet(400001);
+    entities
+        .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+        .unwrap();
+    let mut bytes = vec![0; 36];
+    bytes[..2].copy_from_slice(&36u16.to_le_bytes());
+    bytes[2..4].copy_from_slice(&1017u16.to_le_bytes());
+    bytes[4..8].copy_from_slice(&400001u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&26u32.to_le_bytes());
+    bytes[16..24].copy_from_slice(&0x820u64.to_le_bytes());
+    entities.attributes(&bytes).unwrap();
+    let actor = entities.actor(400001).unwrap();
+    let end = actor.fade_started.unwrap() + std::time::Duration::from_millis(3750);
+    assert_eq!(actor.motion, crate::actors::Motion::Dead);
+    assert_eq!(actor.opacity(end), 0.);
+    // Presentation expiry never fabricates a server despawn.
+    assert_eq!(entities.snapshot(None).unwrap().actors.len(), 1);
+    entities
+        .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+        .unwrap();
+    assert_eq!(
+        entities.actor(400001).unwrap().motion,
+        crate::actors::Motion::Idle
+    );
+    assert!(entities.actor(400001).unwrap().fade_started.is_none());
+    entities.remove(400001);
+    assert!(entities.snapshot(None).unwrap().actors.is_empty());
+}
+#[test]
+fn sent_attack_gates_locomotion_without_inventing_damage() {
+    let mut entities = Entities::default();
+    entities.set_local_identity(1_000_001);
+    entities.set_attack_duration(std::time::Duration::from_millis(600));
+    let mut raw = crate::actors::tests::spawn_packet(400001);
+    raw[48..50].copy_from_slice(&33u16.to_le_bytes());
+    entities
+        .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+        .unwrap();
+    let request = crate::combat::Interaction::decode(
+        &crate::combat::attack(1_000_001, 400001, [20, 30]).unwrap(),
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    entities.combat(crate::combat::Event::AttackStarted(request));
+    assert!(entities.attack_active(start + std::time::Duration::from_millis(500)));
+    assert!(!entities.attack_active(start + std::time::Duration::from_secs(1)));
+    assert_eq!(entities.actor(400001).unwrap().spawn.health, 33);
+    assert!(!entities.actor(400001).unwrap().attributes.contains_key(&0));
+    entities.clear();
+    assert!(!entities.attack_active(start));
+}
+#[test]
+fn busy_creature_fights_preserve_local_results_between_polls() {
+    let mut entities = Entities::default();
+    entities.set_local_identity(1_000_001);
+    let result = |actor, target| {
+        crate::combat::Event::Interaction(
+            crate::combat::Interaction::decode(
+                &crate::combat::attack(actor, target, [20, 30]).unwrap(),
+            )
+            .unwrap(),
+        )
+    };
+    entities.combat(result(1_000_001, 400001));
+    for _ in 0..512 {
+        entities.combat(result(400002, 400003));
+    }
+    let events = entities.snapshot(None).unwrap().events;
+    assert_eq!(events.len(), 64);
+    assert!(events.iter().any(
+        |(_, _, event)| matches!(event,crate::combat::Event::Interaction(p) if p.actor==1_000_001)
+    ));
+}
+#[test]
+fn pickup_acknowledgement_animates_picker_without_deleting_actor() {
+    let mut entities = Entities::default();
+    entities
+        .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(400001)).unwrap())
+        .unwrap();
+    entities.combat(crate::combat::Event::Pickup {
+        actor: 400001,
+        position: [22, 33],
+    });
+    let actor = entities.actor(400001).unwrap();
+    assert_eq!(actor.position, [22, 33]);
+    assert_eq!(actor.from, [22, 33]);
+    assert_eq!(actor.motion, crate::actors::Motion::Pickup);
+    assert_eq!(entities.snapshot(None).unwrap().actors.len(), 1);
+}
+#[test]
+fn actors_and_events_are_bounded_and_map_clear_discards_both() {
+    let mut entities = Entities::default();
+    for id in 1..=512 {
+        entities
+            .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap())
+            .unwrap();
+    }
+    entities
+        .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(513)).unwrap())
+        .unwrap();
+    assert!(entities.actor(513).is_none());
+    for _ in 0..80 {
+        entities.combat(crate::combat::Event::Interaction(
+            crate::combat::Interaction::decode(&crate::combat::attack(1, 2, [200, 200]).unwrap())
+                .unwrap(),
+        ));
+    }
+    assert_eq!(entities.snapshot(None).unwrap().events.len(), 64);
+    entities.remove(1);
+    assert_eq!(entities.snapshot(None).unwrap().actors.len(), 511);
+    entities.clear();
+    let snapshot = entities.snapshot(None).unwrap();
+    assert!(snapshot.actors.is_empty() && snapshot.events.is_empty());
+}
+#[test]
+fn malformed_actor_attribute_batch_does_not_partially_mutate_appearance() {
+    let mut entities = Entities::default();
+    entities
+        .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(1)).unwrap())
+        .unwrap();
+    let mut bytes = vec![0; 36];
+    bytes[..2].copy_from_slice(&36_u16.to_le_bytes());
+    bytes[2..4].copy_from_slice(&1017_u16.to_le_bytes());
+    bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&12_u32.to_le_bytes());
+    bytes[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(entities.attributes(&bytes).is_err());
+    let actor = entities.actor(1).unwrap();
+    assert_eq!(actor.spawn.lookface, 1003);
+    assert!(actor.attributes.is_empty());
+}
+fn npc(identity: u32) -> NpcInfo {
+    let mut raw = vec![0; 20];
+    raw[..2].copy_from_slice(&20_u16.to_le_bytes());
+    raw[2..4].copy_from_slice(&2030_u16.to_le_bytes());
+    raw[4..8].copy_from_slice(&identity.to_le_bytes());
+    NpcInfo::decode(&raw).unwrap()
+}
+#[test]
+fn visibility_updates_are_coalesced_bounded_and_removed_by_identity() {
+    let mut entities = Entities::default();
+    assert!(entities.snapshot(None).unwrap().npcs.is_empty());
+    assert!(entities.snapshot(Some(0)).is_none());
+    for id in 1..=512 {
+        entities.upsert(npc(id)).unwrap();
+    }
+    let snapshot = entities.snapshot(None).unwrap();
+    assert_eq!(snapshot.npcs.len(), 512);
+    entities.upsert(npc(1)).unwrap();
+    assert!(entities.snapshot(Some(snapshot.revision)).is_none());
+    entities.upsert(npc(513)).unwrap();
+    assert!(
+        entities
+            .snapshot(None)
+            .unwrap()
+            .npcs
+            .iter()
+            .all(|n| n.identity != 513)
+    );
+    let mut moved = npc(1);
+    moved.x = 123;
+    entities.upsert(moved).unwrap();
+    assert_eq!(entities.snapshot(None).unwrap().npcs[0].x, 123);
+    entities.remove(1);
+    entities.upsert(npc(513)).unwrap();
+    let snapshot = entities.snapshot(None).unwrap();
+    entities.remove(999);
+    assert!(entities.snapshot(Some(snapshot.revision)).is_none());
+    assert_eq!(snapshot.npcs.first().unwrap().identity, 2);
+    assert_eq!(snapshot.npcs.last().unwrap().identity, 513);
+}
+#[test]
+fn out_of_range_culls_actors_and_npcs_at_19_cells_and_keeps_18() {
+    let mut entities = Entities::default();
+    for (id, pos) in [
+        (400_001, [218_u16, 218]),
+        (400_002, [219, 200]),
+        (400_003, [200, 219]),
+    ] {
+        let mut raw = crate::actors::tests::spawn_packet(id);
+        raw[52..54].copy_from_slice(&pos[0].to_le_bytes());
+        raw[54..56].copy_from_slice(&pos[1].to_le_bytes());
+        entities
+            .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+            .unwrap();
+    }
+    let mut kept_npc = npc(10);
+    kept_npc.x = 182;
+    kept_npc.y = 200;
+    let mut far_npc = npc(11);
+    far_npc.x = 181;
+    far_npc.y = 200;
+    entities.upsert(kept_npc).unwrap();
+    entities.upsert(far_npc).unwrap();
+
+    let rev = entities.snapshot(None).unwrap().revision;
+    entities.prune_out_of_range([200, 200]);
+    let snap = entities.snapshot(Some(rev)).unwrap();
+    assert_eq!(
+        snap.actors
+            .iter()
+            .map(|a| a.spawn.identity)
+            .collect::<Vec<_>>(),
+        vec![400_001]
+    );
+    assert_eq!(
+        snap.npcs.iter().map(|n| n.identity).collect::<Vec<_>>(),
+        vec![10]
+    );
+}

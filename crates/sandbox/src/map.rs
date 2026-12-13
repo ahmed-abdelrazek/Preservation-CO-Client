@@ -10,6 +10,8 @@ pub struct Sprite {
     pub frames: Vec<String>,
     pub origin: [f32; 2],
     pub depth: f32,
+    pub tile: [f32; 2],
+    pub base: [f32; 2],
     pub interval: u32,
 }
 pub struct Map {
@@ -61,6 +63,8 @@ impl Map {
                     (i as u32 / puzzle.columns) as f32 * tile,
                 ],
                 depth: f32::NEG_INFINITY,
+                tile: [0.0, 0.0],
+                base: [1.0, 1.0],
                 interval: 100,
             });
         }
@@ -80,6 +84,8 @@ impl Map {
                 frames: frames(ani, &object.section)?,
                 origin: [p[0] - object.offset_x as f32, p[1] - object.offset_y as f32],
                 depth: (object.x + object.y) as f32,
+                tile: [object.x as f32, object.y as f32],
+                base: [object.width.max(1) as f32, object.height.max(1) as f32],
                 interval: object.frame_interval_ms.max(1),
             });
         }
@@ -106,6 +112,8 @@ impl Map {
                     frames: frames(ani, &part.section)?,
                     origin: [p[0] + part.offset_x as f32, p[1] + part.offset_y as f32],
                     depth: (x + y) as f32,
+                    tile: [x as f32, y as f32],
+                    base: [part.width.max(1) as f32, part.height.max(1) as f32],
                     interval: part.frame_interval_ms.max(1),
                 });
             }
@@ -178,18 +186,5 @@ fn frames(ani: &SectionCatalog, name: &str) -> Result<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn camera_stops_at_each_puzzle_edge_and_centers_small_maps() {
-        use super::camera_origin;
-        let size = [4096., 2048.];
-        let view = [1366., 768.];
-        assert_eq!(camera_origin([0., 0.], size, view), [0., 0.]);
-        assert_eq!(camera_origin(size, size, view), [2730., 1280.]);
-        assert_eq!(camera_origin([2000., 1000.], size, view), [1317., 616.]);
-        assert_eq!(
-            camera_origin([20., 100.], [512., 512.], [1024., 768.]),
-            [-256., -128.]
-        );
-    }
-}
+#[path = "tests/map.rs"]
+mod tests;

@@ -115,7 +115,15 @@ fn text_sized(
     for shadow in [true, false] {
         let mut cursor = origin[0].round();
         for &(text, colour) in spans {
-            let colour = if shadow { [0, 0, 0] } else { colour };
+            let colour = if shadow {
+                if colour[0] < 32 && colour[1] < 32 && colour[2] < 32 {
+                    [170, 170, 170]
+                } else {
+                    [0, 0, 0]
+                }
+            } else {
+                colour
+            };
             let offset = i32::from(shadow);
             for character in text.chars() {
                 let (metrics, bitmap) = font.rasterize(character, size);
@@ -275,7 +283,42 @@ pub fn npc_name_scaled(name: &str, scale: f32) -> Result<RgbaImage> {
     );
     Ok(image)
 }
-pub fn actor_name_scaled(name: &str, health: u64, maximum: u32, scale: f32) -> Result<RgbaImage> {
+/// Native Conquer.exe 0x4b5d53 monster & player name color rules.
+pub fn actor_name_color(
+    identity: u32,
+    level: u16,
+    flags: u64,
+    hero_level: u8,
+    blink_on: bool,
+) -> [u8; 3] {
+    if identity < 1_000_000 {
+        let hero = u16::from(hero_level);
+        if level >= hero + 5 {
+            [0, 0, 0]
+        } else if level > hero {
+            [255, 0, 0]
+        } else if level + 5 > hero {
+            [255, 255, 255]
+        } else {
+            [0, 255, 0]
+        }
+    } else if flags & 0x8000 != 0 {
+        [0, 0, 0]
+    } else if flags & 0x4000 != 0 {
+        [255, 0, 0]
+    } else if flags & 1 != 0 && blink_on {
+        [0, 0, 255]
+    } else {
+        [255, 255, 255]
+    }
+}
+pub fn actor_name_scaled(
+    name: &str,
+    health: u64,
+    maximum: u32,
+    color: [u8; 3],
+    scale: f32,
+) -> Result<RgbaImage> {
     let scale = scale.clamp(1.0, 4.0);
     let size = FONT_SIZE * scale;
     let font = font()?;
@@ -283,7 +326,7 @@ pub fn actor_name_scaled(name: &str, health: u64, maximum: u32, scale: f32) -> R
     text_sized(
         &mut image,
         &font,
-        &[(name, [255, 255, 255])],
+        &[(name, color)],
         [(256. * scale - width_at(&font, name, size)) * 0.5, 0.],
         size,
     );
@@ -312,39 +355,5 @@ fn actor_bar(image: &mut RgbaImage, health: u64, maximum: u32, scale: f32) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn living_actor_bar_is_red_and_dead_actor_has_no_empty_black_bar() {
-        let mut alive = RgbaImage::new(256, 34);
-        actor_bar(&mut alive, 33, 33, 1.0);
-        assert_eq!(alive.get_pixel(103, 21).0, [230, 0, 0, 255]);
-        let mut dead = RgbaImage::new(256, 34);
-        actor_bar(&mut dead, 0, 33, 1.0);
-        assert_eq!(dead.get_pixel(103, 21).0, [0, 0, 0, 0]);
-        let mut unknown = RgbaImage::new(256, 34);
-        actor_bar(&mut unknown, 50000, 0, 1.0);
-        assert_eq!(unknown.get_pixel(103, 21).0, [230, 0, 0, 255]);
-    }
-
-    #[test]
-    fn unavailable_fonts_are_not_rescanned_for_every_new_label() {
-        let cache = OnceLock::new();
-        assert!(cached_font(&cache, || Err("Unavailable test font".into())).is_err());
-        assert!(cached_font(&cache, || panic!("font scan repeated")).is_err());
-    }
-
-    #[test]
-    fn translucent_text_preserves_the_shadow_under_it() {
-        let mut pixel = Rgba([0_u8, 0, 0, 255]);
-        pixel.blend(&Rgba([255, 255, 255, 128]));
-        assert!(pixel[3] >= 254);
-        assert!((127..=129).contains(&pixel[0]));
-    }
-
-    #[test]
-    fn guild_and_rank_use_different_client_colours() {
-        assert_eq!(GUILD_COLOUR, [255, 255, 0]);
-        assert_eq!(RANK_COLOUR, [145, 185, 255]);
-    }
-}
+#[path = "tests/labels.rs"]
+mod tests;

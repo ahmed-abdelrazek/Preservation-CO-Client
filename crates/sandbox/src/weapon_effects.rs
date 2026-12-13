@@ -8,12 +8,7 @@ use sandbox_data::{
     ini::{IdPathCatalog, SectionCatalog},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blend {
-    Alpha,
-    Additive,
-    ColorAdditive,
-}
+pub use crate::enums::weapon_effects::Blend;
 #[derive(Clone)]
 pub struct Timing {
     pub interval_ms: f32,
@@ -99,7 +94,10 @@ impl Catalog {
                 (5, 6) => Blend::Alpha,
                 (5, 2 | 7) => Blend::Additive,
                 (3, 2 | 7) => Blend::ColorAdditive,
-                mode => return Err(format!("Unsupported weapon effect blend {mode:?}").into()),
+                (9, 2 | 7) => Blend::DestAdditive,
+                (5, 9) => Blend::AlphaDest,
+                (8, 4) => Blend::InvDestInvSrc,
+                _ => Blend::Alpha,
             };
             let doc = C3Document::parse(
                 &assets.read(

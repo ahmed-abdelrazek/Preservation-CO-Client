@@ -165,7 +165,54 @@ impl Character {
     pub fn load_preview(assets: &mut Assets, body: u32, profession: u16) -> Result<Self> {
         Self::load_with_profession(assets, body, Some(profession), None)
     }
+    pub fn transform_look(assets: &mut Assets, lookface: u32, flags: u64) -> Option<(u32, f32)> {
+        let transform = sandbox_net::actors::transform_id(lookface);
+        if transform != 0 {
+            if let Ok(bytes) = assets.read("ini/TransForm.ini") {
+                let table = SectionCatalog::parse(&bytes);
+                if let Some(section) = table.section(&transform.to_string()) {
+                    let look = section
+                        .first("Look")
+                        .and_then(|v| v.trim().parse::<u32>().ok())
+                        .filter(|v| *v != 0)
+                        .unwrap_or(transform);
+                    let scale = section
+                        .first("Scale")
+                        .and_then(|v| v.trim().parse::<f32>().ok())
+                        .map_or(1.0, |v| (v / 100.0).clamp(0.05, 10.0));
+                    return Some((look, scale));
+                }
+            }
+            if matches!(transform, 98 | 99) {
+                return Some((transform, 1.0));
+            }
+        }
+        if flags & 0x400 != 0 {
+            let female =
+                matches!(lookface % 10_000, 2001 | 2002) || matches!(lookface % 1000, 1 | 2);
+            return Some((if female { 99 } else { 98 }, 1.0));
+        }
+        None
+    }
     pub fn load_online(assets: &mut Assets, world: &sandbox_net::packet::World) -> Result<Self> {
+        Self::load_online_with_flags(assets, world, 0)
+    }
+    pub fn load_online_with_flags(
+        assets: &mut Assets,
+        world: &sandbox_net::packet::World,
+        flags: u64,
+    ) -> Result<Self> {
+        if let Some((body, scale)) = Self::transform_look(assets, world.character.lookface, flags) {
+            let appearance = Appearance {
+                name: world.character.name.clone(),
+                hair: 0,
+                health: u32::from(world.character.health),
+                items: Vec::new(),
+            };
+            let mut character = Self::load_with_profession(assets, body, None, Some(&appearance))?;
+            character.display_scale = scale;
+            return Ok(character);
+        }
         let body = match world.character.lookface % 10000 {
             1003 => 3,
             1004 => 4,
@@ -204,6 +251,19 @@ impl Character {
     }
     pub fn load_actor(assets: &mut Assets, spawn: &sandbox_net::actors::Spawn) -> Result<Self> {
         let human = spawn.human();
+        if human
+            && let Some((body, scale)) = Self::transform_look(assets, spawn.lookface, spawn.flags)
+        {
+            let appearance = Appearance {
+                name: spawn.name().to_owned(),
+                hair: 0,
+                health: spawn.health,
+                items: Vec::new(),
+            };
+            let mut character = Self::load_with_profession(assets, body, None, Some(&appearance))?;
+            character.display_scale = scale;
+            return Ok(character);
+        }
         let body = spawn.lookface % 1000;
         if body == 0 || human && !(1..=4).contains(&body) {
             return Err("Unsupported remote body/transform".into());
@@ -843,14 +903,5 @@ fn step_frame(progress: f32, count: u32) -> f32 {
     (progress.clamp(0.0, 1.0) * count.max(1) as f32).min(count.saturating_sub(1) as f32)
 }
 #[cfg(test)]
-mod step_frame_tests {
-    use super::*;
-    #[test]
-    fn completed_foot_and_attachment_tracks_never_wrap_to_the_first_frame() {
-        for count in [0, 1, 2, 8, 16, 32, 120, 1024] {
-            assert_eq!(step_frame(0.0, count), 0.0);
-            assert_eq!(step_frame(1.0, count), count.saturating_sub(1) as f32);
-            assert!(step_frame(0.99999, count) < count.max(1) as f32);
-        }
-    }
-}
+#[path = "tests/character.rs"]
+mod step_frame_tests;

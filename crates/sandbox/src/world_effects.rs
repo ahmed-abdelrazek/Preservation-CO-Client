@@ -147,6 +147,7 @@ impl Model {
                 texture: part.texture.clone(),
                 vertices,
                 blend: timing.blend,
+                depth_write: false,
             });
         }
         for effect in particles {
@@ -183,6 +184,7 @@ impl Model {
                 texture: effect.texture.clone(),
                 vertices,
                 blend: effect.timing.blend,
+                depth_write: false,
             });
         }
         batches

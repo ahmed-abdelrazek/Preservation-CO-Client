@@ -11,6 +11,8 @@ pub struct Cell {
     pub rect: [f32; 4],
     /// 3D effect drawn in the cell (wins over the 2D art, as the ini documents).
     pub effect: Option<String>,
+    /// 2D ANI icon key (e.g. `KnightIcon_*` from `effect.ani`) when no 3D effect applies.
+    pub icon: Option<String>,
 }
 
 /// Slots in native order (0x4ced67): higher PriorityLevel first; equal priorities
@@ -18,6 +20,8 @@ pub struct Cell {
 /// (0x4cda7b). Entries without a StatusTips definition are not drawn.
 pub fn cells(tips: &StatusTips, icons: &[StatusIcon], origin: [f32; 2], now: Instant) -> Vec<Cell> {
     let place = tips.place;
+    let stride_x = place.icon_width + place.bare;
+    let stride_y = place.icon_height + place.bare;
     let mut shown: Vec<(&Tip, u64)> = icons
         .iter()
         .filter_map(|icon| Some((tips.tips.get(&icon.id)?, icon.remaining(now))))
@@ -37,12 +41,13 @@ pub fn cells(tips: &StatusTips, icons: &[StatusIcon], origin: [f32; 2], now: Ins
             Cell {
                 id: tip.id,
                 rect: [
-                    origin[0] + (slot % place.columns * place.icon_width) as f32,
-                    origin[1] + (slot / place.columns * place.icon_height) as f32,
+                    origin[0] + (slot % place.columns * stride_x) as f32,
+                    origin[1] + (slot / place.columns * stride_y) as f32,
                     place.icon_width as f32,
                     place.icon_height as f32,
                 ],
                 effect: tip.effect.clone(),
+                icon: tip.icon.clone(),
             }
         })
         .collect()
@@ -111,120 +116,101 @@ pub fn expiry_text(format: &str, date: Calendar) -> String {
     format_values(format, &[date.year as u32, date.month, date.day, date.hour])
 }
 
-/// Tooltip rows `(text, color)`: name, value line, note. A control without
-/// any text has no tooltip.
+pub struct Extra<'a> {
+    pub expiry: Option<Calendar>,
+    pub training_points: u32,
+    pub nobility: Option<&'a sandbox_net::battle_power::Nobility>,
+}
+fn format_commas(value: u64) -> String {
+    let s = value.to_string();
+    let mut out = String::with_capacity(s.len() + s.len() / 3);
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+/// Tooltip rows `(text, color)`: native white text matching StatusTips.ini and
+/// Conqueror's dynamic Online Training / Nobility status tooltips.
 pub fn lines(
     tip: &Tip,
     icon: &StatusIcon,
     now: Instant,
-    expiry: Option<Calendar>,
+    extra: Extra<'_>,
 ) -> Vec<(String, [u8; 3])> {
+    const WHITE: [u8; 3] = [255, 255, 255];
+    if tip.id == 32 {
+        return vec![
+            (
+                if tip.name.is_empty() {
+                    "Online Training".into()
+                } else {
+                    tip.name.clone()
+                },
+                WHITE,
+            ),
+            (
+                "The effect of the online training is the same as that of the offline training. You will obtain 10 training points each minute."
+                    .into(),
+                WHITE,
+            ),
+            (
+                format!("Now you've got {} training points.", extra.training_points),
+                WHITE,
+            ),
+        ];
+    }
+    if (36..=43).contains(&tip.id) {
+        let rank_name = match tip.id {
+            37 => "Knight",
+            38 => "Baron",
+            39 => "Earl",
+            40 => "Duke",
+            41 => "Prince",
+            42 => "King",
+            43 => "Queen",
+            _ => "Commoner",
+        };
+        let donation = extra.nobility.map_or(0, |n| n.donation);
+        let ranking = extra
+            .nobility
+            .filter(|n| n.ranking >= 0)
+            .map_or_else(|| "--".into(), |n| (n.ranking + 1).to_string());
+        return vec![
+            (format!("Donation: {}", format_commas(donation)), WHITE),
+            (format!("Ranking: {ranking}"), WHITE),
+            (format!("Noble Rank: {rank_name}"), WHITE),
+            (
+                "Players above level 70 can donate silver to win a noble rank and battle power bonus."
+                    .into(),
+                WHITE,
+            ),
+        ];
+    }
     let mut rows = Vec::new();
     if !tip.name.is_empty() {
-        rows.push((tip.name.clone(), [255, 255, 0]));
+        rows.push((tip.name.clone(), WHITE));
     }
     let value = if tip.format.is_empty() {
         None
     } else {
         match tip.kind {
             Kind::Remaining => Some(remaining_text(&tip.format, icon.remaining(now))),
-            Kind::Expiry => expiry.map(|date| expiry_text(&tip.format, date)),
+            Kind::Expiry => extra.expiry.map(|date| expiry_text(&tip.format, date)),
             Kind::Count | Kind::Clickable => None,
         }
     };
     if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
-        rows.push((value, [255, 255, 255]));
+        rows.push((value, WHITE));
     }
     if !tip.note.is_empty() {
-        rows.push((tip.note.clone(), [200, 200, 200]));
+        rows.push((tip.note.clone(), WHITE));
     }
     rows
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn tips() -> StatusTips {
-        StatusTips::parse(
-            b"[Place]\n[19]\nType=1\nName=Double~EXP\nNum=Remaining~time:~%02uHr~%02uMin~%02uSec\nPriorityLevel=1\nNote=Double\nEffect=DblExpFlag\n[18]\nType=2\nName=Blessing\nNum=Expired~date:~%04u/%02u/%02u/%02u\nPriorityLevel=2\nNote=n\nEffect=BlessFlag\n[21]\nType=1\nName=Curse\nNum=Remaining~time:~%02uHr~%02uMin~%02uSec\nPriorityLevel=1\nNote=c\nEffect=CurseFlag\n",
-        )
-    }
-    fn icon(id: u32, mode: u8, seconds: u64, at: Instant) -> StatusIcon {
-        StatusIcon {
-            id,
-            mode,
-            seconds,
-            received: at,
-        }
-    }
-    #[test]
-    fn slots_follow_priority_then_larger_value_and_use_the_native_grid() {
-        let now = Instant::now();
-        let icons = [
-            icon(19, 2, 100, now),
-            icon(21, 2, 900, now),
-            icon(18, 1, 5, now),
-            icon(99, 2, 1, now),
-        ];
-        let cells = cells(&tips(), &icons, [30., 95.], now);
-        let ids: Vec<_> = cells.iter().map(|c| c.id).collect();
-        assert_eq!(ids, [18, 21, 19], "undefined ids are skipped");
-        assert_eq!(cells[0].rect, [30., 95., 30., 30.]);
-        assert_eq!(cells[2].rect, [90., 95., 30., 30.]);
-        assert_eq!(cells[0].effect.as_deref(), Some("BlessFlag"));
-    }
-    #[test]
-    fn a_sixth_icon_wraps_to_the_second_row() {
-        let mut t = tips();
-        t.place.columns = 2;
-        let now = Instant::now();
-        let icons = [
-            icon(19, 2, 1, now),
-            icon(21, 2, 2, now),
-            icon(18, 1, 3, now),
-        ];
-        let cells = cells(&t, &icons, [0., 0.], now);
-        assert_eq!(cells[2].rect, [0., 30., 30., 30.]);
-    }
-    #[test]
-    fn printf_tokens_and_native_time_fields() {
-        assert_eq!(
-            format_values("%04u/%02u|%u|%3u", &[7, 3, 9, 5]),
-            "0007/03|9|  5"
-        );
-        assert_eq!(format_values("100%", &[]), "100%");
-        let f = "Remaining time: %02uHr %02uMin %02uSec";
-        assert_eq!(
-            remaining_text(f, 3 * 3600 + 5 * 60 + 9),
-            "Remaining time: 03Hr 05Min 09Sec"
-        );
-        assert_eq!(remaining_text(f, 5 * 60 + 9), "Remaining time: 05Min 09Sec");
-        assert_eq!(remaining_text(f, 9), "Remaining time: 09Sec");
-        // Native keeps only (seconds / 3600) % 24 hours.
-        assert_eq!(
-            remaining_text(f, 25 * 3600 + 1),
-            "Remaining time: 01Hr 00Min 01Sec"
-        );
-    }
-    #[test]
-    fn tooltips_show_name_value_and_note_and_never_use_the_host_date() {
-        let now = Instant::now();
-        let t = tips();
-        let remaining = lines(&t.tips[&19], &icon(19, 2, 61, now), now, None);
-        assert_eq!(remaining[1].0, "Remaining time: 01Min 01Sec");
-        // The expiry line needs the server calendar; without it only name and note remain.
-        let none = lines(&t.tips[&18], &icon(18, 1, 5, now), now, None);
-        assert_eq!(none.len(), 2);
-        let date = Calendar {
-            year: 2026,
-            month: 12,
-            day: 25,
-            hour: 7,
-            minute: 0,
-            second: 0,
-            weekday: 5,
-        };
-        let some = lines(&t.tips[&18], &icon(18, 1, 5, now), now, Some(date));
-        assert_eq!(some[1].0, "Expired date: 2026/12/25/07");
-    }
-}
+#[path = "tests/status_panel.rs"]
+mod tests;

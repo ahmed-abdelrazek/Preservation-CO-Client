@@ -7,6 +7,18 @@ fn invalid(detail: impl Into<String>) -> ContentError {
         detail: detail.into(),
     }
 }
+pub(crate) fn decrypt_seeded(bytes: &[u8], mut seed: u32) -> Vec<u8> {
+    let key: [u8; 128] = std::array::from_fn(|_| {
+        seed = seed.wrapping_mul(214013).wrapping_add(2531011);
+        (seed >> 16) as u8
+    });
+    bytes
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (*b ^ key[i % 128]).rotate_right((i % 8) as u32))
+        .collect()
+}
+
 pub struct Table {
     rows: Vec<(u64, u32)>,
 }
@@ -15,16 +27,7 @@ impl Table {
         if bytes.is_empty() || bytes.len() > 64 * 1024 {
             return Err(invalid("Invalid experience table size"));
         }
-        let mut seed = 1234_u32;
-        let key: [u8; 128] = std::array::from_fn(|_| {
-            seed = seed.wrapping_mul(214013).wrapping_add(2531011);
-            (seed >> 16) as u8
-        });
-        let plain: Vec<_> = bytes
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (*b ^ key[i % 128]).rotate_right((i % 8) as u32))
-            .collect();
+        let plain = decrypt_seeded(bytes, 1234);
         Self::text(std::str::from_utf8(&plain).map_err(|e| invalid(e.to_string()))?)
     }
     fn text(text: &str) -> Result<Self> {
@@ -68,28 +71,5 @@ impl Table {
     }
 }
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn experience_preserves_wide_thresholds_and_rejects_gaps_duplicates_and_truncated_caps() {
-        let t = Table::text("1 8589134588 2\n2 0 0\n").unwrap();
-        assert_eq!(t.maximum(1), Some(8589134588));
-        assert_eq!(t.maximum(2), Some(0));
-        assert_eq!(t.maximum(200), None);
-        assert_eq!(t.maximum(0), None);
-        assert_eq!(t.level_count(), 2);
-        for text in [
-            "",
-            "1 10 2",
-            "1 10 2\n1 0 0",
-            "2 0 0",
-            "1 0 0\n2 0 0",
-            "1 10 2 3\n2 0 0",
-        ] {
-            assert!(Table::text(text).is_err());
-        }
-        for bytes in [&[][..], &[0][..], &[255; 16][..]] {
-            assert!(Table::parse(bytes).is_err());
-        }
-    }
-}
+#[path = "tests/experience.rs"]
+mod tests;

@@ -37,21 +37,7 @@ impl Display for VirtualPath {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ContentError {
-    InvalidPath(String),
-    NotFound(VirtualPath),
-    Truncated {
-        context: &'static str,
-        offset: usize,
-        needed: usize,
-        available: usize,
-    },
-    InvalidData {
-        context: &'static str,
-        detail: String,
-    },
-}
+pub use crate::enums::content::ContentError;
 
 impl Display for ContentError {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
@@ -81,19 +67,5 @@ pub trait ContentSource {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn virtual_paths_are_platform_independent() {
-        let path = VirtualPath::try_from("data\\Map\\map\\map1002.DMap").unwrap();
-        assert_eq!(path.as_str(), "data/Map/map/map1002.DMap");
-    }
-
-    #[test]
-    fn virtual_paths_cannot_escape_the_content_root() {
-        assert!(VirtualPath::try_from("../Server.dat").is_err());
-        assert!(VirtualPath::try_from("data//map.dmap").is_err());
-        assert!(VirtualPath::try_from("/data/map.dmap").is_err());
-    }
-}
+#[path = "tests/content.rs"]
+mod tests;

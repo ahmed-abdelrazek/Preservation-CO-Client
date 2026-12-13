@@ -639,3 +639,21 @@ shared 500ms UI rejection timer. CP purchases carry one bounded quantity at 1009
 wire20 after the original quantity and total-cost confirmation pages. Right-click
 bag use/equip remains use/equip while a shop is open; selling is an explicit drag
 into a silver shop. See world-ui.md for native evidence and remaining live checks.
+
+Live lab `1033` server clock: the local `preservation-co-online-bridge` container
+now runs with `LAB_SERVER_CLOCK=1` (`lab-port-bridge 172.21.0.2`), injecting native
+`1033` UTC calendar packets during login (`lab-login-probe test1` observed
+`Compatibility server UTC calendar received: 12/12/2026 Saturday 20:05`). On the
+client side, `sandbox-net::session` evicts remote actors, NPCs, and ground items
+whenever Chebyshev distance to the hero reaches `OUT_OF_RANGE_DISTANCE = 19`
+(`Conquer.exe 0x482396` / `0x488258` / `0x4c9ac5`), while `sandbox-net::actors`
+preserves initial `fade_started` across repeated fade flags until revive.
+
+Native `MsgTick` (`1012`) heartbeat (`Conquer.exe 0x4ea274`, `MsgServer.exe 0x41eb1c`):
+`MsgServer.exe` disconnects non-PM characters (`STR_CONNECTION_OFF`) if no `1012`
+reply arrives within `25,000 ms`, or if the client tick is `0`, regresses, or
+exceeds server elapsed time. `sandbox-net::telemetry::tick_reply` and
+`sandbox-net::session` now respond to incoming `1012` packets with the native
+32-byte reply carrying `identity ^ client_ms` (`client_ms >= 1`, monotonic real-time
+elapsed ms), 16 random bytes, and the native GBK name checksum (`0x9d4b_5703` if
+`< 4` bytes, else `(name[0] ^ 0x23) | ((name[1] ^ 0x98) << 8)`).

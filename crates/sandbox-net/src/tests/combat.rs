@@ -63,13 +63,21 @@ fn repeated_attack_deadline_never_bursts_after_a_stall() {
         target: 400001,
         map: 1002,
         epoch: 7,
+        reach: 1,
         interval,
+        last_sent: start,
         next: start + interval,
     };
     assert!(!repeat.due(start + std::time::Duration::from_millis(599)));
     assert!(repeat.due(start + std::time::Duration::from_secs(10)));
     assert!(!repeat.due(start + std::time::Duration::from_secs(10)));
     assert!(repeat.due(start + std::time::Duration::from_millis(10600)));
+
+    // Activating Cyclone (0x800000) mid-chain immediately shortens the pending deadline to 2/3.
+    let mid = start + std::time::Duration::from_secs(20);
+    assert!(repeat.due_with(mid, 0));
+    assert!(!repeat.due_with(mid + std::time::Duration::from_millis(399), 0x800000));
+    assert!(repeat.due_with(mid + std::time::Duration::from_millis(400), 0x800000));
 }
 #[test]
 fn hercules_requires_matching_weapon_types_in_both_hands() {

@@ -1,22 +1,96 @@
 //! Bounded server-owned NPC state, coalesced independently of UI event delivery.
 use crate::{Result, packet::NpcInfo};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// Conquer.exe `0x482396` removes visible actors, NPCs and floor items once
 /// `|hero_x - x| >= 19 || |hero_y - y| >= 19`.
 pub const OUT_OF_RANGE_DISTANCE: u16 = 19;
 
-#[derive(Default)]
+pub fn direction_towards(start: [u16; 2], target: [u16; 2]) -> Option<u16> {
+    if start == target {
+        return None;
+    }
+    let delta_x = f32::from(target[0]) - f32::from(start[0]);
+    let delta_y = f32::from(target[1]) - f32::from(start[1]);
+    if delta_x.abs() <= f32::EPSILON {
+        return Some(if delta_y > 0.0 { 0 } else { 4 });
+    }
+    if delta_y.abs() <= f32::EPSILON {
+        return Some(if delta_x > 0.0 { 6 } else { 2 });
+    }
+    let signed_y = delta_y * 100.0 * delta_x.signum();
+    let abs_x = delta_x.abs();
+    let bands = [-241.0 * abs_x, -41.0 * abs_x, 41.0 * abs_x, 241.0 * abs_x];
+    let sector = if signed_y >= bands[0] && signed_y < bands[1] {
+        0
+    } else if signed_y >= bands[1] && signed_y < bands[2] {
+        1
+    } else if signed_y >= bands[2] && signed_y < bands[3] {
+        2
+    } else {
+        3
+    };
+    Some(match sector {
+        0 => {
+            if delta_x > 0.0 {
+                5
+            } else {
+                1
+            }
+        }
+        1 => {
+            if delta_x > 0.0 {
+                6
+            } else {
+                2
+            }
+        }
+        2 => {
+            if delta_x > 0.0 {
+                7
+            } else {
+                3
+            }
+        }
+        _ => {
+            if delta_y > 0.0 {
+                0
+            } else {
+                4
+            }
+        }
+    })
+}
+
 pub struct Entities {
     attack_duration: std::time::Duration,
     local_flags: u64,
+    local_position: [u16; 2],
     attack_until: Option<std::time::Instant>,
     local_identity: u32,
+    heal_skills: HashSet<u16>,
     revision: u64,
     npcs: BTreeMap<u32, NpcInfo>,
     actors: BTreeMap<u32, crate::actors::Actor>,
     events: std::collections::VecDeque<(u64, std::time::Instant, crate::combat::Event)>,
     event_sequence: u64,
+}
+impl Default for Entities {
+    fn default() -> Self {
+        Self {
+            attack_duration: std::time::Duration::default(),
+            local_flags: 0,
+            local_position: [0, 0],
+            attack_until: None,
+            local_identity: 0,
+            heal_skills: [1005, 1055, 1190].into_iter().collect(),
+            revision: 0,
+            npcs: BTreeMap::new(),
+            actors: BTreeMap::new(),
+            events: std::collections::VecDeque::new(),
+            event_sequence: 0,
+        }
+    }
 }
 
 pub struct Snapshot {
@@ -37,6 +111,23 @@ impl Entities {
     }
     pub fn set_local_identity(&mut self, identity: u32) {
         self.local_identity = identity;
+    }
+    pub fn set_local_position(&mut self, position: [u16; 2]) {
+        self.local_position = position;
+    }
+    pub fn set_heal_skills(&mut self, skills: HashSet<u16>) {
+        self.heal_skills = skills;
+    }
+    fn target_position(&self, target: u32, fallback: [u16; 2]) -> Option<[u16; 2]> {
+        if let Some(a) = self.actors.get(&target) {
+            Some(a.position)
+        } else if target != 0 && target == self.local_identity && self.local_position != [0, 0] {
+            Some(self.local_position)
+        } else if fallback != [0, 0] {
+            Some(fallback)
+        } else {
+            None
+        }
     }
     pub fn clear(&mut self) {
         self.attack_until = None;
@@ -119,12 +210,18 @@ impl Entities {
                 Some(now + crate::combat::attack_duration(self.attack_duration, self.local_flags));
         }
         if let crate::combat::Event::Interaction(p) = &event {
-            if [2, 14, 25].contains(&p.kind)
-                && let Some(a) = self.actors.get_mut(&p.actor)
-            {
-                a.motion = crate::actors::Motion::Attack(p.kind);
-                a.changed = now;
-                a.sequence = a.sequence.wrapping_add(1);
+            if [2, 14, 25].contains(&p.kind) {
+                let target_pos = self.target_position(p.target, p.position);
+                if let Some(a) = self.actors.get_mut(&p.actor) {
+                    if let Some(pos) = target_pos
+                        && let Some(facing) = direction_towards(a.position, pos)
+                    {
+                        a.facing = facing;
+                    }
+                    a.motion = crate::actors::Motion::Attack(p.kind);
+                    a.changed = now;
+                    a.sequence = a.sequence.wrapping_add(1);
+                }
             }
             if p.kind == 14
                 && let Some(a) = self.actors.get_mut(&p.target)
@@ -144,6 +241,41 @@ impl Entities {
                     .unwrap_or(u64::from(a.spawn.health));
                 a.attributes
                     .insert(0, health.saturating_sub(u64::from(p.value)));
+            }
+        }
+        if let crate::combat::Event::Spell(p) = &event {
+            let first_target = p.targets.first().map(|t| t.0).unwrap_or(0);
+            let target_pos = self.target_position(first_target, p.position);
+            if let Some(a) = self.actors.get_mut(&p.actor)
+                && (first_target == 0 || first_target != p.actor)
+                && let Some(pos) = target_pos
+                && let Some(facing) = direction_towards(a.position, pos)
+            {
+                a.facing = facing;
+            }
+            let is_heal = self.heal_skills.contains(&p.skill);
+            for (target_id, value, _) in &p.targets {
+                if *target_id != self.local_identity
+                    && let Some(a) = self.actors.get_mut(target_id)
+                    && a.motion != crate::actors::Motion::Dead
+                {
+                    let health = a
+                        .attributes
+                        .get(&0)
+                        .copied()
+                        .unwrap_or(u64::from(a.spawn.health));
+                    let updated = if is_heal {
+                        let sum = health.saturating_add(u64::from(*value));
+                        if a.max_health > 0 {
+                            sum.min(u64::from(a.max_health))
+                        } else {
+                            sum
+                        }
+                    } else {
+                        health.saturating_sub(u64::from(*value))
+                    };
+                    a.attributes.insert(0, updated);
+                }
             }
         }
         if self.events.len() >= 64 {
@@ -189,10 +321,13 @@ impl Entities {
         {
             return Ok(());
         }
-        self.actors.insert(
-            spawn.identity,
-            crate::actors::Actor::new(spawn, std::time::Instant::now()),
-        );
+        let max_health = self
+            .actors
+            .get(&spawn.identity)
+            .map_or(spawn.health, |a| a.max_health.max(spawn.health));
+        let mut actor = crate::actors::Actor::new(spawn, std::time::Instant::now());
+        actor.max_health = max_health;
+        self.actors.insert(actor.spawn.identity, actor);
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
@@ -220,6 +355,9 @@ impl Entities {
                 .map(|(_, value)| *value);
             let mut attributes = a.attributes.clone();
             for (kind, value) in batch.updates {
+                if kind == 0 {
+                    a.max_health = a.max_health.max(u32::try_from(value).unwrap_or(u32::MAX));
+                }
                 attributes.insert(kind, value);
             }
             if attributes.len() > 128 {

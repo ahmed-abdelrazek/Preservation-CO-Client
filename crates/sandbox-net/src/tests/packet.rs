@@ -109,3 +109,40 @@ fn native_item_payload_keeps_full_identity_slot_dye_and_unknown_bytes() {
     bytes[2..4].copy_from_slice(&1009_u16.to_le_bytes());
     assert!(ItemInfo::decode(&bytes).is_err());
 }
+
+#[test]
+fn crafting_packets_match_native_wire_layouts() {
+    let improve = crate::items::improve_quality(100, 200);
+    assert_eq!(improve.len(), 24);
+    assert_eq!(u16::from_le_bytes([improve[2], improve[3]]), 1009);
+    assert_eq!(u32::from_le_bytes(improve[4..8].try_into().unwrap()), 100);
+    assert_eq!(u32::from_le_bytes(improve[8..12].try_into().unwrap()), 200);
+    assert_eq!(u16::from_le_bytes([improve[12], improve[13]]), 19);
+
+    let uplevel = crate::items::upgrade_level(100, 201);
+    assert_eq!(u16::from_le_bytes([uplevel[12], uplevel[13]]), 20);
+
+    let enchant = crate::items::enchant(100, 202);
+    assert_eq!(u16::from_le_bytes([enchant[12], enchant[13]]), 28);
+
+    let fuse = crate::items::fuse_items(35016, &[11, 22, 33]).unwrap();
+    assert_eq!(fuse.len(), 24);
+    assert_eq!(u16::from_le_bytes([fuse[0], fuse[1]]), 24);
+    assert_eq!(u16::from_le_bytes([fuse[2], fuse[3]]), 1028);
+    assert_eq!(u32::from_le_bytes(fuse[4..8].try_into().unwrap()), 35016);
+    assert_eq!(u16::from_le_bytes([fuse[8], fuse[9]]), 0);
+    assert_eq!(u16::from_le_bytes([fuse[10], fuse[11]]), 3);
+    assert_eq!(u32::from_le_bytes(fuse[12..16].try_into().unwrap()), 11);
+    assert_eq!(u32::from_le_bytes(fuse[16..20].try_into().unwrap()), 22);
+    assert_eq!(u32::from_le_bytes(fuse[20..24].try_into().unwrap()), 33);
+    assert!(crate::items::fuse_items(35016, &[]).is_err());
+
+    let compose = crate::items::compose_items(&[1, 2, 3]).unwrap();
+    assert_eq!(compose.len(), 20);
+    assert_eq!(u16::from_le_bytes([compose[0], compose[1]]), 20);
+    assert_eq!(u16::from_le_bytes([compose[2], compose[3]]), 2036);
+    assert_eq!(compose[4], 0);
+    assert_eq!(compose[5], 3);
+    assert_eq!(u32::from_le_bytes(compose[8..12].try_into().unwrap()), 1);
+    assert!(crate::items::compose_items(&[1, 2]).is_err());
+}

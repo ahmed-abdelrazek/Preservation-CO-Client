@@ -1,0 +1,171 @@
+use super::*;
+impl Session {
+    pub fn npcs(&self, revision: Option<u64>) -> Option<crate::entities::Snapshot> {
+        self.entities.lock().ok()?.snapshot(revision)
+    }
+    pub fn movement(&self) -> Option<crate::movement::Snapshot> {
+        self.movement.lock().ok()?.snapshot
+    }
+    pub fn plan(&self, mut plan: crate::movement::Plan) -> Result<bool> {
+        self.end_chase();
+        self.cancel_attack();
+        plan.validate()?;
+        if !matches!(plan, crate::movement::Plan::Stop { .. }) {
+            let (dead, ghost) = self.local_dead_or_ghost();
+            if dead && !ghost {
+                return Ok(false);
+            }
+            if ghost {
+                match &mut plan {
+                    crate::movement::Plan::Stop { .. } => {}
+                    crate::movement::Plan::Route { running, .. } => *running = false,
+                    crate::movement::Plan::Jump { .. }
+                    | crate::movement::Plan::Face { .. }
+                    | crate::movement::Plan::Social { .. } => {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+        if self.paused.load(Ordering::Relaxed)
+            && !matches!(plan, crate::movement::Plan::Stop { .. })
+        {
+            return Ok(false);
+        }
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("Connection is closed".into());
+        }
+        let state = self
+            .movement
+            .lock()
+            .map_err(|_| "Movement state lock failed")?;
+        if !state
+            .snapshot
+            .is_some_and(|snapshot| plan.matches(snapshot))
+        {
+            return Ok(false);
+        }
+        *self
+            .intent
+            .lock()
+            .map_err(|_| "Movement intent lock failed")? = Some(plan);
+        Ok(true)
+    }
+    pub fn dialog(&self) -> crate::dialog::Snapshot {
+        self.dialog
+            .lock()
+            .map(|d| d.view.clone())
+            .unwrap_or_default()
+    }
+    pub(super) fn queue(&self, bytes: Vec<u8>) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("The game session has ended".into());
+        }
+        let mut queue = self
+            .commands
+            .lock()
+            .map_err(|_| "Command queue lock failed")?;
+        if queue.len() >= 16 {
+            return Err("Too many pending interactions".into());
+        }
+        queue.push_back(bytes);
+        Ok(())
+    }
+    pub fn contact(&self, npc: u32) -> Result<()> {
+        self.require_alive()?;
+        let state = self.movement().ok_or("World is not ready")?;
+        let entities = self.npcs(None).ok_or("NPC state unavailable")?;
+        let target = entities
+            .npcs
+            .iter()
+            .find(|n| n.identity == npc)
+            .ok_or("NPC is no longer nearby")?;
+        if state.location.x.abs_diff(target.x) > 18 || state.location.y.abs_diff(target.y) > 18 {
+            return Err("Move closer to the NPC".into());
+        }
+        self.stop();
+        if self.paused.load(Ordering::Relaxed) {
+            return Err("Wait for the map transition".into());
+        }
+        let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
+        self.queue(crate::dialog::contact(npc)?)?;
+        dialog.begin(npc, state.epoch);
+        Ok(())
+    }
+    pub fn answer(&self, revision: u64, link: u8, text: &str) -> Result<()> {
+        let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
+        let mut next = dialog.clone();
+        let bytes = if link == 255 {
+            next.cancel(revision)?
+        } else {
+            Some(next.reply(revision, link, text)?)
+        };
+        if let Some(bytes) = bytes {
+            self.queue(bytes)?;
+            *dialog = next;
+        }
+        Ok(())
+    }
+    pub fn portal(&self, entrance: [u16; 2]) -> Result<()> {
+        let (dead, _) = self.local_dead_or_ghost();
+        if dead {
+            return Err("Dead or ghost characters cannot use portals.".into());
+        }
+        let state = self.movement().ok_or("World is not ready")?;
+        if state.location.x.abs_diff(entrance[0]) > 1 || state.location.y.abs_diff(entrance[1]) > 1
+        {
+            return Err("Portal entrance is too far away".into());
+        }
+        self.stop();
+        self.queue(
+            packet::Action {
+                timestamp: 0,
+                identity: state.identity,
+                data: u32::from(entrance[0]) | (u32::from(entrance[1]) << 16),
+                x: state.location.x,
+                y: state.location.y,
+                facing: state.location.facing,
+                subtype: 85,
+            }
+            .encode(),
+        )
+    }
+    pub fn configure_portals(&self, map: u32, points: Vec<[u16; 2]>) -> Result<bool> {
+        let movement = self
+            .movement
+            .lock()
+            .map_err(|_| "Movement state lock failed")?;
+        let state = movement.snapshot.ok_or("World is not ready")?;
+        if state.location.map != map {
+            return Ok(false);
+        }
+        self.portals
+            .lock()
+            .map_err(|_| "Portal state lock failed")?
+            .configure(state, points)?;
+        self.paused.store(false, Ordering::Relaxed);
+        Ok(true)
+    }
+    pub fn world_ready(&self) {
+        self.paused.store(false, Ordering::Relaxed);
+    }
+    pub fn stop(&self) {
+        if let Some(snapshot) = self.movement() {
+            let _ = self.plan(crate::movement::Plan::Stop {
+                epoch: snapshot.epoch,
+            });
+        }
+    }
+    /// Immediately halts movement in place on hostile spell-hit stun without
+    /// waiting for the current step/jump segment to finish sliding.
+    pub fn stun_stop(&self) {
+        self.end_chase();
+        self.cancel_attack();
+        if let Ok(mut intent) = self.intent.lock() {
+            *intent = None;
+        }
+        if let Ok(mut movement) = self.movement.lock() {
+            movement.stun_stop();
+        }
+    }
+}

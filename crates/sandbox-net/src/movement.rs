@@ -171,6 +171,27 @@ impl Movement {
             ..Self::default()
         };
     }
+    pub fn clear_social(&mut self) {
+        self.social = None;
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.social = None;
+            snapshot.social_echo = None;
+        }
+    }
+    /// Immediately halts all queued future locomotion in place (for native spell-hit
+    /// stun `Conquer.exe 0x4921e2` -> `0x4d59d1`), while preserving any already-sent
+    /// in-flight `step`/`previous_step` so the hero finishes the committed step
+    /// smoothly without teleporting to its destination.
+    pub fn stun_stop(&mut self) {
+        self.route.clear();
+        self.jump = None;
+        self.face = None;
+        self.social = None;
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.social = None;
+            snapshot.social_echo = None;
+        }
+    }
     pub fn plan(&mut self, plan: Plan) -> Result<()> {
         plan.validate()?;
         if !self.snapshot.is_some_and(|snapshot| plan.matches(snapshot)) {

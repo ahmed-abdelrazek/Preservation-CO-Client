@@ -1,4 +1,32 @@
 use super::*;
+
+#[test]
+fn broadcast_uses_native_packed_string_and_encoded_budget() {
+    let packet = broadcast("hi").unwrap();
+    assert_eq!(
+        packet,
+        [18, 0, 2, 8, 3, 0, 0, 0, 0, 0, 0, 0, 1, 2, b'h', b'i', 0, 0]
+    );
+    assert!(broadcast(&"中".repeat(40)).is_ok());
+    assert!(broadcast(&"中".repeat(41)).is_err());
+    assert!(broadcast("").is_err());
+    assert!(broadcast("🙂").is_err());
+    let mut talk = Talk {
+        sender_lookface: 0,
+        channel: 2000,
+        color: 0xffffff,
+        sender: "Player".into(),
+        recipient: "ALLUSERS".into(),
+        message: "中".repeat(127) + "!",
+        trailer: vec![],
+    };
+    assert_eq!(
+        Talk::decode(&talk.encode().unwrap()).unwrap().message,
+        talk.message
+    );
+    talk.message.push('!');
+    assert!(talk.encode().is_err());
+}
 #[test]
 fn registration_uses_native_words_identity_and_bounded_plain_strings() {
     let mut c = Credentials {

@@ -22,7 +22,9 @@ pub struct Repeat {
     pub target: u32,
     pub epoch: u64,
     pub map: u32,
+    pub reach: u16,
     pub interval: std::time::Duration,
+    pub last_sent: std::time::Instant,
     pub next: std::time::Instant,
 }
 impl Repeat {
@@ -30,7 +32,20 @@ impl Repeat {
         if now < self.next {
             return false;
         }
+        self.last_sent = now;
         self.next = now + self.interval;
+        true
+    }
+    /// Evaluates whether the next repeated attack is due under `flags` (e.g.
+    /// Cyclone `0x800000` / Superman `0x40000`) so activating an XP buff mid-chain
+    /// immediately shortens the pending interval.
+    pub fn due_with(&mut self, now: std::time::Instant, flags: u64) -> bool {
+        let effective = attack_duration(self.interval, flags);
+        if now < self.next.min(self.last_sent + effective) {
+            return false;
+        }
+        self.last_sent = now;
+        self.next = now + effective;
         true
     }
 }

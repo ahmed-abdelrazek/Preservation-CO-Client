@@ -46,12 +46,37 @@ impl Credentials {
     }
 }
 pub struct Talk {
+    /// Server-supplied lookface at wire offset 20. Never assert a client-selected face on send.
+    pub sender_lookface: u32,
     pub channel: u16,
     pub color: u32,
     pub sender: String,
     pub recipient: String,
     pub message: String,
     pub trailer: Vec<u8>,
+}
+fn chat_bytes(text: &str) -> Result<Vec<u8>> {
+    let (bytes, _, failed) = encoding_rs::GBK.encode(text);
+    if failed || bytes.iter().any(|b| *b < 32) {
+        return Err("Chat must use printable characters supported by the server.".into());
+    }
+    Ok(bytes.into_owned())
+}
+/// Conquer 0x4c8cd6, publish action from 0x4aaf1e.
+pub(crate) fn broadcast(message: &str) -> Result<Vec<u8>> {
+    let text = chat_bytes(message)?;
+    if text.is_empty() || text.len() > 80 {
+        return Err("Broadcast requires 1 to 80 encoded bytes.".into());
+    }
+    let mut bytes = vec![0; 14];
+    bytes[..2].copy_from_slice(&((16 + text.len()) as u16).to_le_bytes());
+    bytes[2..4].copy_from_slice(&2050_u16.to_le_bytes());
+    bytes[4] = 3;
+    bytes[12] = 1;
+    bytes[13] = text.len() as u8;
+    bytes.extend(text);
+    bytes.extend([0, 0]);
+    Ok(bytes)
 }
 impl Talk {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -80,6 +105,7 @@ impl Talk {
             return Err("Trailing native talk bytes".into());
         }
         Ok(Self {
+            sender_lookface: packet::dword(bytes, 20)?,
             channel: packet::word(bytes, 8)?,
             color: packet::dword(bytes, 4)?,
             sender: strings.remove(0),
@@ -90,6 +116,31 @@ impl Talk {
     }
     pub fn system(&self) -> bool {
         self.sender == "SYSTEM" && self.recipient == "ALLUSERS"
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        let sender = packet::legacy(&self.sender)?;
+        let recipient = packet::legacy(&self.recipient)?;
+        let message = chat_bytes(&self.message)?;
+        if sender.len() > 15 || recipient.len() > 15 {
+            return Err("Chat name exceeds 15 bytes".into());
+        }
+        if message.len() > 255 {
+            return Err("Chat message exceeds 255 bytes".into());
+        }
+        let mut bytes = vec![0_u8; 25];
+        bytes[2..4].copy_from_slice(&1004_u16.to_le_bytes());
+        bytes[4..8].copy_from_slice(&self.color.to_le_bytes());
+        bytes[8..10].copy_from_slice(&self.channel.to_le_bytes());
+        bytes[24] = 4;
+        for part in [&sender[..], &recipient[..], b"", &message[..]] {
+            bytes.push(part.len() as u8);
+            bytes.extend_from_slice(part);
+        }
+        bytes.extend_from_slice(&[0_u8; 3]);
+        let size = u16::try_from(bytes.len()).map_err(|_| "Chat packet too large")?;
+        bytes[..2].copy_from_slice(&size.to_le_bytes());
+        Ok(bytes)
     }
 }
 #[cfg(test)]

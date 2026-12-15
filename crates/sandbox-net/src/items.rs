@@ -18,6 +18,78 @@ pub fn buy(shop: u32, item: u32, quantity: u32) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Native `1009/19` (`MsgServer 0x467b25`): improve equipment quality with a DragonBall (`1088000`).
+pub fn improve_quality(equip_id: u32, db_id: u32) -> Vec<u8> {
+    Action {
+        identity: equip_id,
+        parameter: db_id,
+        kind: 19,
+        timestamp: 0,
+    }
+    .encode()
+}
+
+/// Native `1009/20` (`MsgServer 0x468c22`): upgrade equipment level with a Meteor (`1088001` / `1088002`).
+pub fn upgrade_level(equip_id: u32, meteor_id: u32) -> Vec<u8> {
+    Action {
+        identity: equip_id,
+        parameter: meteor_id,
+        kind: 20,
+        timestamp: 0,
+    }
+    .encode()
+}
+
+/// Native `1009/28` (`MsgServer 0x46c7af`): enchant equipment HP with a gem (`700001..=700073`).
+pub fn enchant(equip_id: u32, gem_id: u32) -> Vec<u8> {
+    Action {
+        identity: equip_id,
+        parameter: gem_id,
+        kind: 28,
+        timestamp: 0,
+    }
+    .encode()
+}
+
+/// Native `1028` (`0x0404` `CMsgFuse`, `MsgServer 0x486556 -> 0x46c2d0`): craft +1 stone at WuxingOven.
+/// Wire layout: `[size: u16, 1028u16, npc_id: u32, fuse_type: u16 (0), count: u16, items: [u32; count]]`.
+pub fn fuse_items(npc_id: u32, items: &[u32]) -> Result<Vec<u8>> {
+    if items.is_empty() || items.len() > 20 {
+        return Err("Select 1 to 20 items to craft".into());
+    }
+    let size = 12 + items.len() * 4;
+    let mut bytes = vec![0u8; size];
+    bytes[..2].copy_from_slice(&(size as u16).to_le_bytes());
+    bytes[2..4].copy_from_slice(&1028_u16.to_le_bytes());
+    bytes[4..8].copy_from_slice(&npc_id.to_le_bytes());
+    bytes[8..10].copy_from_slice(&0_u16.to_le_bytes());
+    bytes[10..12].copy_from_slice(&(items.len() as u16).to_le_bytes());
+    for (idx, id) in items.iter().enumerate() {
+        let off = 12 + idx * 4;
+        bytes[off..off + 4].copy_from_slice(&id.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+/// Native `2036` (`CMsgDataArray`, `MsgServer 0x48223f` action `0`): compose +N equipment.
+/// Wire layout: `[size: u16, 2036u16, action: u8 (0), count: u8, pad: u16 (0), items: [u32; count]]`.
+pub fn compose_items(items: &[u32]) -> Result<Vec<u8>> {
+    if !(3..=5).contains(&items.len()) {
+        return Err("Select main item and 2 to 4 bonus items".into());
+    }
+    let size = 8 + items.len() * 4;
+    let mut bytes = vec![0u8; size];
+    bytes[..2].copy_from_slice(&(size as u16).to_le_bytes());
+    bytes[2..4].copy_from_slice(&2036_u16.to_le_bytes());
+    bytes[4] = 0;
+    bytes[5] = items.len() as u8;
+    for (idx, id) in items.iter().enumerate() {
+        let off = 8 + idx * 4;
+        bytes[off..off + 4].copy_from_slice(&id.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Action {
     pub identity: u32,

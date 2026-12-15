@@ -1,0 +1,402 @@
+use super::*;
+impl Worker {
+    pub(super) fn run(&self, reference: PathBuf, mut login: Login) -> Result<()> {
+        // Read-only native mathematical constants, never execute the reference.
+        if std::fs::metadata(&reference)?.len() > 64 * 1024 * 1024 {
+            return Err("Cipher reference is too large".into());
+        }
+        let seed = crypto::native_seed(&std::fs::read(&reference)?)?;
+        self.telemetry
+            .lock()
+            .map_err(|_| "Telemetry lock failed")?
+            .reset();
+        self.phase(Phase::ConnectingAccount)?;
+        let mut account = self.connect(login.target)?;
+        self.phase(Phase::Authenticating)?;
+        let mut auth_tx = AccountCipher::new(false);
+        auth_tx.inverse(&mut login.packet);
+        account.write_all(&login.packet)?;
+        login.packet.fill(0);
+        let mut auth_rx = AccountCipher::new(false);
+        let account_deadline = Instant::now() + Duration::from_secs(15);
+        let mut redirect = None;
+        // The local compatibility bridge may supply the native calendar before
+        // its redirect. Keep one continuous receive cipher and bound the prelude.
+        for _ in 0..4 {
+            let packet = self.account_packet(&mut account, &mut auth_rx, account_deadline)?;
+            if packet::word(&packet, 2)? == 1033 {
+                self.telemetry
+                    .lock()
+                    .map_err(|_| "Telemetry lock failed")?
+                    .time(&packet, Instant::now())?;
+            } else {
+                redirect = Some(packet);
+                break;
+            }
+        }
+        let redirect = redirect.ok_or("Excessive account calendar prelude")?;
+        packet::sized(&redirect, 1055, 28)?;
+        let identity = packet::dword(&redirect, 4)?;
+        let token = packet::dword(&redirect, 8)?;
+        if identity == 0 {
+            return Err(format!("Login rejected by the account server (code {token})").into());
+        }
+        let mut creation = login
+            .creation
+            .take()
+            .ok_or("Missing creation credentials")?;
+        creation.identity = identity;
+        *self
+            .creation
+            .lock()
+            .map_err(|_| "Creation state lock failed")? = creation;
+        let ip = std::str::from_utf8(packet::fixed(&redirect, 12)?)?.parse::<IpAddr>()?;
+        let game_address = match login.game_override {
+            Some(address) => address,
+            None => redirect_address(ip)?,
+        };
+        let mut ack = [0; 28];
+        ack[..2].copy_from_slice(&28_u16.to_le_bytes());
+        ack[2..4].copy_from_slice(&1052_u16.to_le_bytes());
+        ack[4..8].copy_from_slice(&identity.to_le_bytes());
+        ack[12..19].copy_from_slice(b"res.dat");
+        auth_tx.inverse(&mut ack);
+        // Some account replacements close immediately after their redirect.
+        // Preserve the native acknowledgement attempt without discarding an
+        // already accepted redirect just because that account socket is gone.
+        let _ = account.write_all(&ack);
+        let _ = account.shutdown(Shutdown::Both);
+        self.phase(Phase::ConnectingGame)?;
+        let mut game = self.connect(game_address)?;
+        self.phase(Phase::KeyExchange)?;
+        let mut bootstrap = crypto::bootstrap(&seed)?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut first = [0; 15];
+        self.read(&mut game, &mut first, deadline)?;
+        bootstrap.decrypt(&mut first);
+        let declared = packet::dword(&first, 11)? as usize;
+        if !(12..=1024).contains(&declared) || declared + 11 < 15 {
+            return Err("Invalid game exchange size".into());
+        }
+        let mut hello = vec![0; declared + 11];
+        hello[..15].copy_from_slice(&first);
+        self.read(&mut game, &mut hello[15..], deadline)?;
+        bootstrap.decrypt(&mut hello[15..]);
+        let greeting = packet::greeting(&hello)?;
+        let (public, key) = exchange(&greeting)?;
+        let mut prefix = [0; 7];
+        random(&mut prefix)?;
+        let mut junk = [0; 12];
+        random(&mut junk)?;
+        let mut reply = packet::reply(prefix, &junk, public.as_bytes())?;
+        crypto::bootstrap(&seed)?.encrypt(&mut reply);
+        // Flush the bootstrap reply before using either negotiated direction.
+        game.write_all(&reply)?;
+        let mut rx = Cfb {
+            cipher: seed.clone().keyed(&key)?,
+            iv: greeting.server_iv,
+            index: 0,
+        };
+        let mut tx = Cfb {
+            cipher: seed.keyed(&key)?,
+            iv: greeting.client_iv,
+            index: 0,
+        };
+        drop(key);
+        let mut admission = vec![0; 28];
+        admission[..2].copy_from_slice(&28_u16.to_le_bytes());
+        admission[2..4].copy_from_slice(&1052_u16.to_le_bytes());
+        admission[4..8].copy_from_slice(&identity.to_le_bytes());
+        admission[8..12].copy_from_slice(&token.to_le_bytes());
+        admission[12..14].copy_from_slice(&123_u16.to_le_bytes());
+        admission[14..16].copy_from_slice(b"EN");
+        admission.extend_from_slice(b"TQClient");
+        tx.encrypt(&mut admission);
+        game.write_all(&admission)?;
+        self.phase(Phase::WaitingForCharacter)?;
+        let started = Instant::now();
+        self.output.replace(Some(Output {
+            stream: game.try_clone()?,
+            cipher: tx,
+            started,
+        }));
+        game.set_read_timeout(Some(Duration::from_millis(10)))?;
+        let mut entry = None;
+        let mut character_info: Option<packet::UserInfo> = None;
+        let mut items = std::collections::BTreeMap::new();
+        let mut creation_started: Option<Instant> = None;
+        let initialization_deadline = started + Duration::from_secs(30);
+        let mut creation_request_started: Option<Instant> = None;
+        loop {
+            // Irrelevant packets must not extend the initialization deadline.
+            let pending_creation = self
+                .creation
+                .lock()
+                .map_err(|_| "Creation state lock failed")?
+                .pending;
+            let deadline = if pending_creation {
+                *creation_request_started.get_or_insert_with(Instant::now) + Duration::from_secs(15)
+            } else if let Some(started) = creation_started {
+                started + Duration::from_secs(900)
+            } else if entry.as_ref().is_some_and(|e: &Entry| e.expected == 130) {
+                Instant::now() + Duration::from_secs(60)
+            } else {
+                initialization_deadline
+            };
+            let packet = self.game_packet(&mut game, &mut rx, deadline)?;
+            if packet::word(&packet, 2)? == 1004 && entry.is_none() {
+                let talk = crate::creation::Talk::decode(&packet)?;
+                if talk.system() && [2100, 2101].contains(&talk.channel) {
+                    let mut creation = self
+                        .creation
+                        .lock()
+                        .map_err(|_| "Creation state lock failed")?;
+                    if talk.channel == 2101
+                        && talk.message == "NEW_ROLE"
+                        && !creation.ready
+                        && !creation.pending
+                    {
+                        if login.after_creation {
+                            return Err("Server accepted creation but did not return the character on fresh admission".into());
+                        }
+                        creation.ready = true;
+                        creation_started = Some(Instant::now());
+                        self.sender
+                            .try_send(Event::CreationRequired)
+                            .map_err(|_| "Session event queue unavailable")?;
+                    } else if talk.channel == 2100 && creation.pending {
+                        creation.pending = false;
+                        creation_request_started = None;
+                        if talk.message == "ANSWER_OK" {
+                            let next = login.after_registration(&creation);
+                            creation.clear();
+                            drop(creation);
+                            self.sender
+                                .try_send(Event::CreationAccepted)
+                                .map_err(|_| "Session event queue unavailable")?;
+                            self.output.borrow_mut().take();
+                            let _ = game.shutdown(Shutdown::Both);
+                            drop(game);
+                            return self.run(reference, next);
+                        } else {
+                            self.sender
+                                .try_send(Event::CreationRejected(talk.message))
+                                .map_err(|_| "Session event queue unavailable")?;
+                        }
+                    } else if talk.message != "NEW_ROLE" && talk.message != "ANSWER_OK" {
+                        return Err(format!("Game admission rejected: {}", talk.message).into());
+                    }
+                }
+            } else if packet::word(&packet, 2)? == 1033 {
+                self.telemetry
+                    .lock()
+                    .map_err(|_| "Telemetry lock failed")?
+                    .time(&packet, Instant::now())?;
+            } else if packet::word(&packet, 2)? == 1012 {
+                if let Some(character) = &character_info {
+                    let (name_gbk, _, _) = encoding_rs::GBK.encode(&character.name);
+                    let mut junk = [0_u8; 16];
+                    random(&mut junk)?;
+                    let client_ms = self.timestamp().wrapping_add(1000).max(1);
+                    let reply = crate::telemetry::tick_reply(
+                        &packet,
+                        character.identity,
+                        &name_gbk,
+                        client_ms,
+                        junk,
+                    )?;
+                    self.send(reply)?;
+                }
+            } else if matches!(packet::word(&packet, 2)?, 1111 | 2050 | 2051) {
+                self.state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?
+                    .communication(&packet)?;
+            } else if packet::word(&packet, 2)? == 1004 {
+                let mut talk = crate::creation::Talk::decode(&packet)?;
+                talk.message = talk.message.replace('~', " ");
+                self.state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?
+                    .received_chat(talk, packet::word(&packet, 10)?)?;
+            } else if packet::word(&packet, 2)? == 1006 {
+                self.creation
+                    .lock()
+                    .map_err(|_| "Creation state lock failed")?
+                    .clear();
+                creation_started = None;
+                if entry.is_some() {
+                    return Err("Duplicate initial character data".into());
+                }
+                let character = packet::user_info(&packet)?;
+                self.state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?
+                    .initialize(character.clone())?;
+                let identity = character.identity;
+                self.entities
+                    .lock()
+                    .map_err(|_| "Entity state lock failed")?
+                    .set_local_identity(identity);
+                character_info = Some(character.clone());
+                self.phase(Phase::CharacterReceived)?;
+                self.sender
+                    .try_send(Event::Character(character))
+                    .map_err(|_| "Session event queue unavailable")?;
+                let state = Entry::new(identity)?;
+                self.send(state.request(started).encode())?;
+                entry = Some(state);
+                self.phase(Phase::WaitingForWorld)?;
+            } else if packet::word(&packet, 2)? == 1010 {
+                let action = packet::Action::decode(&packet)?;
+                if matches!(action.subtype, 109 | 110) {
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character lock failed")?
+                        .forget(action);
+                }
+                if let Some(entry) = &mut entry
+                    && entry.expected == 130
+                    && (action.subtype == 86 && action.identity == entry.identity
+                        || action.subtype == 74)
+                {
+                    if action.data == 0 || action.facing > 7 {
+                        return Err("Invalid server map transfer".into());
+                    }
+                    let location = packet::WorldLocation {
+                        map: action.data,
+                        x: action.x,
+                        y: action.y,
+                        facing: action.facing,
+                    };
+                    entry.location = Some(location);
+                    // The pause below normally ends in `world_ready`; the
+                    // deadline resumes the worker if the host never calls it.
+                    self.portal_deadline
+                        .replace(Some(Instant::now() + TRANSFER_PAUSE_LIMIT));
+                    {
+                        let mut movement = self
+                            .movement
+                            .lock()
+                            .map_err(|_| "Movement state lock failed")?;
+                        self.paused.store(true, Ordering::Relaxed);
+                        movement.transfer(location);
+                    }
+                    self.intent
+                        .lock()
+                        .map_err(|_| "Movement intent lock failed")?
+                        .take();
+                    self.commands
+                        .lock()
+                        .map_err(|_| "Command queue lock failed")?
+                        .clear();
+                    *self.chase.lock().map_err(|_| "Chase lock failed")? = None;
+                    *self.grid.lock().map_err(|_| "Walk grid lock failed")? = None;
+                    self.dialog
+                        .lock()
+                        .map_err(|_| "Dialog state lock failed")?
+                        .clear();
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .storage_clear();
+                    self.entities
+                        .lock()
+                        .map_err(|_| "Entity state lock failed")?
+                        .clear();
+                    let snapshot = self
+                        .state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .snapshot()
+                        .ok_or("Missing character state")?;
+                    self.sender
+                        .try_send(Event::World(packet::World {
+                            character: snapshot.character,
+                            location,
+                            items: snapshot.items,
+                        }))
+                        .map_err(|_| "Session event queue unavailable")?;
+                    continue;
+                }
+                self.entities
+                    .lock()
+                    .map_err(|_| "Entity state lock failed")?
+                    .action(action);
+                let acknowledgement = self
+                    .movement
+                    .lock()
+                    .map_err(|_| "Movement state lock failed")?
+                    .receive(action, self.timestamp())?;
+                if action.subtype == 108 && acknowledgement.is_some() {
+                    cancel_attacks(&self.repeat, &self.commands);
+                }
+                if let Some(packet) = acknowledgement {
+                    self.send(packet)?;
+                }
+                if action.subtype == 96
+                    && action.data <= 3
+                    && let Ok(mut state) = self.state.lock()
+                    && state
+                        .snapshot()
+                        .is_some_and(|s| s.character.identity == action.identity)
+                {
+                    state.set_pk_mode(action.data as u8);
+                }
+                if action.subtype == 132 {
+                    crate::trace::line(format_args!("1010/132 despawn id={}", action.identity));
+                    self.entities
+                        .lock()
+                        .map_err(|_| "Entity state lock failed")?
+                        .remove(action.identity);
+                }
+                let open_dialog = match (action.subtype, action.data) {
+                    (116, 1091) => Some(crate::state::OpenDialog::Enchant),
+                    (126, 2) => Some(crate::state::OpenDialog::Fuse),
+                    (126, 1) => Some(crate::state::OpenDialog::Compose),
+                    _ => None,
+                };
+                if let Some(dialog) = open_dialog {
+                    self.dialog
+                        .lock()
+                        .map_err(|_| "Dialog state lock failed")?
+                        .clear();
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .set_open_dialog(dialog);
+                }
+                self.prune_out_of_range()?;
+                if let Some(entry) = &mut entry
+                    && entry.accept(action)?
+                {
+                    self.send(entry.request(started).encode())?;
+                    if entry.expected == 130 {
+                        self.movement
+                            .lock()
+                            .map_err(|_| "Movement state lock failed")?
+                            .activate(entry.identity, entry.location.ok_or("Missing server map")?);
+                        self.phase(Phase::WorldReceived)?;
+                        self.sender
+                            .try_send(Event::World(packet::World {
+                                character: character_info
+                                    .clone()
+                                    .ok_or("Missing character data")?,
+                                location: entry.location.ok_or("Missing server map")?,
+                                items: self
+                                    .state
+                                    .lock()
+                                    .map_err(|_| "Character state lock failed")?
+                                    .snapshot()
+                                    .ok_or("Missing character state")?
+                                    .items,
+                            }))
+                            .map_err(|_| "Session event queue unavailable")?;
+                    }
+                }
+            } else {
+                self.receive_world_packet(&packet, &mut character_info, &mut items)?;
+            }
+        }
+    }
+}

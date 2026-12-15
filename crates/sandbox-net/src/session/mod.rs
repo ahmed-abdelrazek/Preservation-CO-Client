@@ -339,8 +339,16 @@ fn random(bytes: &mut [u8]) -> Result<()> {
     Ok(())
 }
 
+mod chase;
 mod client;
+mod combat_requests;
+mod connection;
+mod inventory;
+mod movement_pump;
+mod social_requests;
+mod travel;
 mod worker;
+mod world_packets;
 
 #[cfg(test)]
 #[path = "../tests/session.rs"]

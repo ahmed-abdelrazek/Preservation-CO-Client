@@ -33,8 +33,21 @@ fn fixture() -> Snapshot {
         xp_ko_count: 0,
         xp_ko_bonus: None,
         normal_ko_count: 0,
+        revive_started: None,
         broadcasts: Vec::new(),
         inspected_equipment: None,
+        weather: None,
+        social: Default::default(),
+        team: Default::default(),
+        trade: Default::default(),
+        booth: Default::default(),
+        pk_mode: 3,
+        board: Default::default(),
+        queue: Vec::new(),
+        whispers: Vec::new(),
+        broadcast_rank: None,
+        blacklist: Vec::new(),
+        pending_prompt: None,
     }
 }
 fn gear(slot: u8, kind: u32) -> packet::ItemInfo {

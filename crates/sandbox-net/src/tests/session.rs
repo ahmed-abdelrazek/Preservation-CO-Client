@@ -48,12 +48,15 @@ fn terminal_failure_is_delivered_after_a_full_queue_drains() {
 }
 #[test]
 fn cancelling_an_attack_discards_unsent_melee_and_bow_but_keeps_other_commands() {
+    let now = std::time::Instant::now();
     let repeat = std::sync::Mutex::new(Some(crate::combat::Repeat {
         target: 400001,
         map: 1002,
         epoch: 7,
+        reach: 1,
         interval: std::time::Duration::from_millis(500),
-        next: std::time::Instant::now(),
+        last_sent: now,
+        next: now,
     }));
     let magic = crate::combat::cast(1000001, 0, [20, 30], 1115, 0).unwrap();
     let commands = std::sync::Mutex::new(std::collections::VecDeque::from([
@@ -141,4 +144,103 @@ fn client_accepts_loopback_lan_and_other_ip_endpoints_without_a_self_ip_filter()
         assert_eq!(request.target, address);
         assert_eq!(request.game_override, Some(address));
     }
+}
+fn fixture_session(position: [u16; 2]) -> Session {
+    let (_sender, events) = mpsc::sync_channel(1);
+    let mut state = crate::state::State::default();
+    state
+        .initialize(packet::UserInfo {
+            identity: 42,
+            name: "Fixture".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 130,
+            profession: 15,
+            hair: 0,
+            health: 100,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+    let mut movement = crate::movement::Movement::default();
+    movement.snapshot = Some(crate::movement::Snapshot {
+        identity: 42,
+        location: packet::WorldLocation {
+            map: 1015,
+            x: position[0],
+            y: position[1],
+            facing: 0,
+        },
+        epoch: 3,
+        step: None,
+        previous_step: None,
+        sent: 0,
+        confirmed: None,
+        social: None,
+        social_echo: None,
+    });
+    Session {
+        repeat: Arc::new(Mutex::new(None)),
+        telemetry: Arc::new(Mutex::new(crate::telemetry::Telemetry::default())),
+        state: Arc::new(Mutex::new(state)),
+        creation: Arc::new(Mutex::new(crate::creation::Credentials::default())),
+        events,
+        cancelled: Arc::new(AtomicBool::new(false)),
+        socket: Arc::new(Mutex::new(None)),
+        packets: Arc::new(AtomicU64::new(0)),
+        entities: Arc::new(Mutex::new(crate::entities::Entities::default())),
+        movement: Arc::new(Mutex::new(movement)),
+        intent: Arc::new(Mutex::new(None)),
+        dialog: Arc::new(Mutex::new(crate::dialog::Conversation::default())),
+        commands: Arc::new(Mutex::new(std::collections::VecDeque::new())),
+        paused: Arc::new(AtomicBool::new(false)),
+        portals: Arc::new(Mutex::new(crate::portals::Portals::default())),
+        chase: Arc::new(Mutex::new(None)),
+        grid: Arc::new(Mutex::new(None)),
+    }
+}
+#[test]
+fn pickup_queues_stop_and_pickup_packet_without_deadlocking() {
+    let session = fixture_session([300, 400]);
+    let mut raw = vec![0; 20];
+    raw[0] = 20;
+    raw[2..4].copy_from_slice(&1101_u16.to_le_bytes());
+    raw[4..8].copy_from_slice(&777_u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&1_090_010_u32.to_le_bytes());
+    raw[12..14].copy_from_slice(&300_u16.to_le_bytes());
+    raw[14..16].copy_from_slice(&400_u16.to_le_bytes());
+    raw[18] = 1;
+    let item = crate::ground::Item::decode(&raw).unwrap();
+    session.state.lock().unwrap().ground(item).unwrap();
+
+    session.pickup(777).unwrap();
+    assert!(matches!(
+        *session.intent.lock().unwrap(),
+        Some(crate::movement::Plan::Stop { epoch: 3 })
+    ));
+    let queued = session.commands.lock().unwrap().pop_front().unwrap();
+    assert_eq!(queued.len(), 20);
+    assert_eq!(packet::word(&queued, 2).unwrap(), 1101);
+    assert_eq!(packet::dword(&queued, 4).unwrap(), 777);
+    assert_eq!(queued[18], 3);
+
+    // Dead state must fail cleanly without deadlocking.
+    let mut dead_attr = vec![0; 36];
+    dead_attr[..2].copy_from_slice(&36_u16.to_le_bytes());
+    dead_attr[2..4].copy_from_slice(&1017_u16.to_le_bytes());
+    dead_attr[4..8].copy_from_slice(&42_u32.to_le_bytes());
+    dead_attr[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    dead_attr[12..16].copy_from_slice(&26_u32.to_le_bytes());
+    dead_attr[16..24].copy_from_slice(&0x20_u64.to_le_bytes());
+    session.state.lock().unwrap().receive(&dead_attr).unwrap();
+    assert!(session.pickup(777).is_err());
+}
+#[test]
+fn stop_plan_does_not_reacquire_character_state_lock() {
+    let session = fixture_session([300, 400]);
+    let _guard = session.state.lock().unwrap();
+    session.stop();
+    assert!(matches!(
+        *session.intent.lock().unwrap(),
+        Some(crate::movement::Plan::Stop { epoch: 3 })
+    ));
 }

@@ -317,6 +317,38 @@ pub fn user_info(bytes: &[u8]) -> Result<UserInfo> {
     })
 }
 
+/// Native `CMsgWeather` (type `1016`, 20 bytes, `MsgServer.exe 0x485b62`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Weather {
+    pub weather_type: i32,
+    pub intensity: i32,
+    pub direction: i32,
+    pub appearance: u32,
+}
+
+impl Weather {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() < 20 || word(bytes, 2)? != 1016 {
+            return Err("Invalid 1016 weather packet".into());
+        }
+        let i32_at = |offset: usize| -> Result<i32> {
+            Ok(i32::from_le_bytes(
+                bytes
+                    .get(offset..offset + 4)
+                    .ok_or("Truncated weather field")?
+                    .try_into()
+                    .map_err(|_| "Truncated weather field")?,
+            ))
+        };
+        Ok(Self {
+            weather_type: i32_at(4)?,
+            intensity: i32_at(8)?,
+            direction: i32_at(12)?,
+            appearance: dword(bytes, 16)?,
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/packet.rs"]
 mod tests;

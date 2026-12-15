@@ -214,3 +214,51 @@ fn out_of_range_culls_actors_and_npcs_at_19_cells_and_keeps_18() {
         vec![10]
     );
 }
+#[test]
+fn combat_updates_attacker_facing_and_spell_monster_health() {
+    let mut entities = Entities::default();
+    entities.set_local_identity(1_000_001);
+    entities.set_local_position([100, 100]);
+    let mut raw = crate::actors::tests::spawn_packet(400_001);
+    raw[48..50].copy_from_slice(&500_u16.to_le_bytes());
+    raw[52..54].copy_from_slice(&100_u16.to_le_bytes());
+    raw[54..56].copy_from_slice(&103_u16.to_le_bytes());
+    raw[58] = 0; // South, opposite to hero at (100, 100) which is North (4)
+    entities
+        .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+        .unwrap();
+    let attack = crate::combat::Interaction::decode(
+        &crate::combat::attack(400_001, 1_000_001, [100, 100]).unwrap(),
+    )
+    .unwrap();
+    entities.combat(crate::combat::Event::Interaction(attack));
+    assert_eq!(entities.actor(400_001).unwrap().facing, 4);
+
+    // Non-heal spell (e.g. Thunder 1000) reduces monster health; SpiritHealing (1190) heals capped at max_health.
+    entities.combat(crate::combat::Event::Spell(crate::combat::SpellEffect {
+        source_position: Some([100, 100]),
+        actor: 1_000_001,
+        position: [100, 103],
+        skill: 1000,
+        level: 0,
+        targets: vec![(400_001, 175, 0)],
+        raw: Vec::new(),
+    }));
+    let monster = entities.actor(400_001).unwrap();
+    assert_eq!(monster.attributes.get(&0).copied(), Some(325));
+    assert_eq!(monster.max_health, 500);
+
+    entities.combat(crate::combat::Event::Spell(crate::combat::SpellEffect {
+        source_position: None,
+        actor: 400_001,
+        position: [100, 103],
+        skill: 1190,
+        level: 0,
+        targets: vec![(400_001, 999, 0)],
+        raw: Vec::new(),
+    }));
+    assert_eq!(
+        entities.actor(400_001).unwrap().attributes.get(&0).copied(),
+        Some(500)
+    );
+}

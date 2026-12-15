@@ -1,4 +1,60 @@
 use super::*;
+
+#[test]
+fn sent_lines_consume_one_matching_echo_without_hiding_repeated_messages() {
+    let mut state = State::default();
+    let message = |sender: &str| crate::creation::Talk {
+        sender_lookface: 0,
+        sender: sender.into(),
+        recipient: "ALLUSERS".into(),
+        message: "hello".into(),
+        channel: 2000,
+        color: 0xffffff,
+        trailer: vec![],
+    };
+    state.sent_chat(message("Local")).unwrap();
+    state.talk(message("Other")).unwrap();
+    state.talk(message("Local")).unwrap();
+    assert_eq!(state.messages.len(), 2);
+    state.talk(message("Local")).unwrap();
+    assert_eq!(state.messages.len(), 3);
+}
+#[test]
+fn personal_system_message_preserves_style_and_colour() {
+    let mut s = State::default();
+    s.initialize(packet::UserInfo {
+        identity: 42,
+        name: "Fixture".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 130,
+        profession: 15,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    })
+    .unwrap();
+    s.received_chat(
+        crate::creation::Talk {
+            sender_lookface: 0,
+            sender: "SYSTEM".into(),
+            recipient: "Fixture".into(),
+            channel: 2005,
+            color: 0xff0000,
+            message: "PK mode".into(),
+            trailer: vec![],
+        },
+        2,
+    )
+    .unwrap();
+    let notice = &s.system_notices[0];
+    assert!(notice.personal);
+    assert_eq!(notice.color, 0xff0000);
+    assert_eq!(
+        notice.flash_until.unwrap() - notice.created,
+        std::time::Duration::from_secs(3)
+    );
+}
 #[test]
 fn xp_timeout_sends_one_native_clear_and_preserves_received_flags() {
     let mut state = State::default();
@@ -240,6 +296,19 @@ fn ground_lifecycle_and_server_messages_are_bounded_and_coalesced() {
     assert!(s.message("x".repeat(2049)).is_err());
     assert_eq!(s.revision, revision);
 }
+fn update(id: u32, entries: &[(u32, u64)]) -> Vec<u8> {
+    let mut b = vec![0; 12];
+    b[2..4].copy_from_slice(&1017_u16.to_le_bytes());
+    b[4..8].copy_from_slice(&id.to_le_bytes());
+    b[8..12].copy_from_slice(&(entries.len() as u32).to_le_bytes());
+    for (k, v) in entries {
+        b.extend_from_slice(&k.to_le_bytes());
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    let length = b.len() as u16;
+    b[..2].copy_from_slice(&length.to_le_bytes());
+    b
+}
 fn item(id: u32, kind: u32, slot: u8) -> packet::ItemInfo {
     let mut raw = [0; 44];
     raw[0] = 44;
@@ -294,168 +363,6 @@ fn item_acknowledgements_use_native_slots_and_durability_contexts() {
     s.item_action(action(101, 0, 3)).unwrap();
     assert_eq!(s.revision, revision);
 }
-fn update(id: u32, entries: &[(u32, u64)]) -> Vec<u8> {
-    let mut b = vec![0; 12];
-    b[2..4].copy_from_slice(&1017_u16.to_le_bytes());
-    b[4..8].copy_from_slice(&id.to_le_bytes());
-    b[8..12].copy_from_slice(&(entries.len() as u32).to_le_bytes());
-    for (k, v) in entries {
-        b.extend_from_slice(&k.to_le_bytes());
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    let length = b.len() as u16;
-    b[..2].copy_from_slice(&length.to_le_bytes());
-    b
-}
-#[test]
-fn attribute_batches_reject_every_truncation_and_bad_count() {
-    let valid = update(42, &[(0, 90), (1, 100), (26, 7)]);
-    assert_eq!(decode(&valid).unwrap().updates.len(), 3);
-    for n in 0..valid.len() {
-        assert!(decode(&valid[..n]).is_err(), "prefix of {n} bytes");
-    }
-    let mut longer = valid.clone();
-    longer.push(0);
-    let length = longer.len() as u16;
-    longer[..2].copy_from_slice(&length.to_le_bytes());
-    assert!(decode(&longer).is_err());
-    for count in [0_u32, 85, u32::MAX] {
-        let mut bad = valid.clone();
-        bad[8..12].copy_from_slice(&count.to_le_bytes());
-        assert!(decode(&bad).is_err(), "count {count}");
-    }
-}
-#[test]
-fn only_a_confirmed_level_rise_flags_a_level_up_once() {
-    let mut s = State::default();
-    s.initialize(packet::UserInfo {
-        identity: 42,
-        name: "Fixture".into(),
-        mate: String::new(),
-        lookface: 1003,
-        level: 50,
-        profession: 10,
-        hair: 0,
-        health: 100,
-        raw: vec![0; 75],
-    })
-    .unwrap();
-    s.receive(&update(42, &[(13, 50)])).unwrap();
-    assert!(!s.take_level_up(), "equal level");
-    s.receive(&update(42, &[(13, 49)])).unwrap();
-    assert!(!s.take_level_up(), "lower level");
-    s.receive(&update(42, &[(13, 50)])).unwrap();
-    s.receive(&update(42, &[(13, 51)])).unwrap();
-    assert!(s.take_level_up());
-    assert!(!s.take_level_up(), "flag drains once");
-    s.receive(&update(77, &[(13, 99)])).unwrap();
-    assert!(!s.take_level_up(), "another actor");
-}
-#[test]
-fn status_attributes_feed_icons_that_count_down_from_receipt() {
-    let mut s = State::default();
-    s.initialize(packet::UserInfo {
-        identity: 42,
-        name: "Fixture".into(),
-        mate: String::new(),
-        lookface: 1003,
-        level: 50,
-        profession: 10,
-        hair: 0,
-        health: 100,
-        raw: vec![0; 75],
-    })
-    .unwrap();
-    s.receive(&update(42, &[(19, 3600), (18, 90_000), (21, 5)]))
-        .unwrap();
-    let icons = s.snapshot().unwrap().status_icons;
-    let ids: Vec<_> = icons.iter().map(|i| (i.id, i.mode, i.seconds)).collect();
-    assert_eq!(ids, [(18, 1, 90_000), (19, 2, 3600), (21, 2, 5)]);
-    let later = icons[2].received + std::time::Duration::from_secs(8);
-    assert_eq!(icons[2].remaining(later), 0);
-    assert_eq!(icons[1].remaining(later), 3592);
-    // The server clearing a status removes its icon.
-    s.receive(&update(42, &[(19, 0)])).unwrap();
-    assert_eq!(s.snapshot().unwrap().status_icons.len(), 2);
-    // Lucky: milliseconds, kept alive by its flags, removed when both are gone.
-    s.receive(&update(42, &[(29, 120_000)])).unwrap();
-    assert_eq!(
-        s.snapshot().unwrap().status_icons.last().unwrap().seconds,
-        120
-    );
-    s.receive(&update(42, &[(26, 0x4000_0000), (29, 0)]))
-        .unwrap();
-    assert!(
-        s.snapshot()
-            .unwrap()
-            .status_icons
-            .iter()
-            .any(|i| i.id == 29)
-    );
-    s.receive(&update(42, &[(26, 0)])).unwrap();
-    assert!(
-        s.snapshot()
-            .unwrap()
-            .status_icons
-            .iter()
-            .all(|i| i.id != 29)
-    );
-    // Another actor's attributes never create local icons.
-    s.receive(&update(77, &[(19, 50)])).unwrap();
-    assert!(
-        s.snapshot()
-            .unwrap()
-            .status_icons
-            .iter()
-            .all(|i| i.id != 19)
-    );
-}
-#[test]
-fn unknown_64_bit_values_survive_and_bad_batches_never_partially_apply() {
-    let mut s = State::default();
-    let c = packet::UserInfo {
-        identity: 42,
-        name: "Fixture".into(),
-        mate: String::new(),
-        lookface: 1003,
-        level: 1,
-        profession: 10,
-        hair: 0,
-        health: 100,
-        raw: vec![0; 75],
-    };
-    s.initialize(c).unwrap();
-    assert!(!s.snapshot().unwrap().attributes.contains_key(&1));
-    s.receive(&update(77, &[(1, 999)])).unwrap();
-    assert!(!s.attributes.contains_key(&1));
-    s.receive(&update(
-        42,
-        &[(0, 90), (1, 100), (26, 1_u64 << 60), (999, 123)],
-    ))
-    .unwrap();
-    assert_eq!(s.attributes[&26], 1_u64 << 60);
-    assert_eq!(s.attributes[&999], 123);
-    let rev = s.revision;
-    s.receive(&update(42, &[(0, 90)])).unwrap();
-    assert_eq!(s.revision, rev);
-    assert!(s.receive(&update(42, &[(0, 50), (13, 999)])).is_err());
-    assert_eq!(s.attributes[&0], 90);
-    let mut malformed = update(42, &[(0, 1)]);
-    malformed.pop();
-    assert!(decode(&malformed).is_err());
-    let mut padded = update(42, &[(0, 88), (3, 100)]);
-    padded.extend_from_slice(&[0xa5; 12]);
-    let len = padded.len() as u16;
-    padded[..2].copy_from_slice(&len.to_le_bytes());
-    s.receive(&padded).unwrap();
-    assert_eq!(s.attributes[&0], 88);
-    assert_eq!(s.snapshot().unwrap().attribute_trailer, vec![0xa5; 12]);
-    padded.push(0);
-    let len = padded.len() as u16;
-    padded[..2].copy_from_slice(&len.to_le_bytes());
-    assert!(s.receive(&padded).is_err());
-    assert_eq!(s.attributes[&0], 88);
-}
 #[test]
 fn system_notices_deduplicate_with_three_second_flash_and_expire_at_fifteen_seconds() {
     let mut s = State::default();
@@ -484,141 +391,7 @@ fn system_notices_deduplicate_with_three_second_flash_and_expire_at_fifteen_seco
     assert_eq!(s.system_notices.len(), 1);
     assert_eq!(s.system_notices[0].text, "Fresh");
 }
-#[test]
-fn online_training_nobility_ko_counter_and_inspected_equipment_behave_natively() {
-    let mut s = State::default();
-    s.initialize(packet::UserInfo {
-        identity: 42,
-        name: "Hero".into(),
-        mate: String::new(),
-        lookface: 2001,
-        level: 70,
-        profession: 10,
-        hair: 0,
-        health: 100,
-        raw: vec![0; 75],
-    })
-    .unwrap();
-    assert!(
-        s.snapshot()
-            .unwrap()
-            .status_icons
-            .iter()
-            .any(|i| i.id == 36)
-    );
-    s.receive(&update(42, &[(32, 0)])).unwrap();
-    assert_eq!(s.online_training_points, 0);
-    assert!(s.status_icons.contains_key(&32));
-    s.receive(&update(42, &[(32, 3)])).unwrap();
-    s.receive(&update(42, &[(32, 3)])).unwrap();
-    assert_eq!(s.online_training_points, 20);
-    s.receive(&update(42, &[(32, 5)])).unwrap();
-    assert!(!s.status_icons.contains_key(&32));
-    assert_eq!(s.online_training_points, 0);
-
-    let kill_monster = crate::combat::Interaction {
-        kind: 14,
-        actor: 42,
-        target: 400_100,
-        timestamp: 0,
-        position: [0, 0],
-        value: 0,
-        extra: 0,
-        raw: Vec::new(),
-    };
-    s.combat(&kill_monster);
-    assert_eq!(s.xp_ko_count, 0);
-    assert_eq!(s.normal_ko_count, 1);
-    s.receive(&update(42, &[(28, 100), (26, 0x10)])).unwrap();
-    assert_eq!(s.attributes.get(&28), Some(&100));
-    s.receive(&update(42, &[(26, 0x40000)])).unwrap();
-    assert_eq!(s.attributes.get(&28), Some(&0));
-    s.combat(&kill_monster);
-    s.combat(&kill_monster);
-    assert_eq!(s.xp_ko_count, 2);
-    assert_eq!(s.normal_ko_count, 1);
-    s.receive(&update(42, &[(26, 0)])).unwrap();
-    assert_eq!(s.xp_ko_count, 0);
-    assert_eq!(s.normal_ko_count, 3);
-    assert!(matches!(s.xp_ko_bonus, Some((1, 2, _))));
-    s.receive(&update(42, &[(28, 100), (26, 0x10)])).unwrap();
-    let started = s.xp_started.unwrap();
-    assert!(
-        s.expire_xp(started + std::time::Duration::from_secs(20))
-            .is_some()
-    );
-    assert_eq!(s.attributes.get(&28), Some(&0));
-
-    let mut foreign = item(777, 420239, 4);
-    foreign.mode = 4;
-    foreign.raw[16] = 4;
-    s.begin_inspect_equipment(99, "Target".into());
-    s.inspected_item(foreign.clone());
-    s.item(foreign).unwrap();
-    assert!(s.items.is_empty());
-    assert_eq!(s.inspected_equipment.as_ref().unwrap().items.len(), 1);
-
-    let ground_at = |id: u32, x: u16, y: u16| {
-        let mut b = [0_u8; 20];
-        b[..2].copy_from_slice(&20_u16.to_le_bytes());
-        b[2..4].copy_from_slice(&1101_u16.to_le_bytes());
-        b[4..8].copy_from_slice(&id.to_le_bytes());
-        b[8..12].copy_from_slice(&1090000_u32.to_le_bytes());
-        b[12..14].copy_from_slice(&x.to_le_bytes());
-        b[14..16].copy_from_slice(&y.to_le_bytes());
-        b[18] = 1;
-        crate::ground::Item::decode(&b).unwrap()
-    };
-    s.ground(ground_at(1, 218, 200)).unwrap();
-    s.ground(ground_at(2, 219, 200)).unwrap();
-    s.prune_ground_out_of_range([200, 200]);
-    assert!(s.ground.contains_key(&1));
-    assert!(!s.ground.contains_key(&2));
-}
-
-#[test]
-fn flush_exp_updates_existing_weapon_and_skill_experience_without_inventing_entries() {
-    let mut s = State::default();
-    let mut w = [0_u8; 16];
-    w[..2].copy_from_slice(&16_u16.to_le_bytes());
-    w[2..4].copy_from_slice(&1025_u16.to_le_bytes());
-    w[4..8].copy_from_slice(&410_u32.to_le_bytes());
-    w[8..10].copy_from_slice(&3_u16.to_le_bytes());
-    w[12..16].copy_from_slice(&100_u32.to_le_bytes());
-    s.proficiency(crate::combat::Proficiency::decode(&w).unwrap())
-        .unwrap();
-
-    let mut m = [0_u8; 12];
-    m[..2].copy_from_slice(&12_u16.to_le_bytes());
-    m[2..4].copy_from_slice(&1103_u16.to_le_bytes());
-    m[4..8].copy_from_slice(&200_u32.to_le_bytes());
-    m[8..10].copy_from_slice(&1046_u16.to_le_bytes());
-    m[10..12].copy_from_slice(&1_u16.to_le_bytes());
-    s.skill(crate::combat::Skill::decode(&m).unwrap()).unwrap();
-
-    let flush = |action: u8, id: u16, exp: u32| {
-        let mut b = [0_u8; 12];
-        b[..2].copy_from_slice(&12_u16.to_le_bytes());
-        b[2..4].copy_from_slice(&1104_u16.to_le_bytes());
-        b[4..8].copy_from_slice(&exp.to_le_bytes());
-        b[8..10].copy_from_slice(&id.to_le_bytes());
-        b[10] = action;
-        crate::combat::FlushExp::decode(&b).unwrap()
-    };
-
-    let rev0 = s.revision;
-    s.flush_exp(flush(0, 410, 555));
-    assert_eq!(s.proficiencies[&410].experience, 555);
-    assert_eq!(s.revision, rev0 + 1);
-
-    s.flush_exp(flush(1, 1046, 777));
-    assert_eq!(s.skills[&1046].experience, 777);
-    assert_eq!(s.revision, rev0 + 2);
-
-    // Unknown weapon/skill IDs must not fabricate new entries or bump revision.
-    s.flush_exp(flush(0, 420, 999));
-    s.flush_exp(flush(1, 1045, 999));
-    assert!(!s.proficiencies.contains_key(&420));
-    assert!(!s.skills.contains_key(&1045));
-    assert_eq!(s.revision, rev0 + 2);
-}
+#[path = "state/attributes.rs"]
+mod attributes;
+#[path = "state/progression.rs"]
+mod progression;

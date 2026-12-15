@@ -105,6 +105,7 @@ pub struct Actor {
     pub changed: Instant,
     pub fade_started: Option<Instant>,
     pub sequence: u64,
+    pub max_health: u32,
     pub attributes: BTreeMap<u32, u64>,
     pub attribute_trailer: Vec<u8>,
 }
@@ -129,6 +130,7 @@ impl Actor {
             changed: now,
             fade_started: (spawn.flags & 0x800 != 0).then_some(now),
             sequence: 0,
+            max_health: spawn.health,
             attributes: BTreeMap::new(),
             attribute_trailer: Vec::new(),
             spawn,

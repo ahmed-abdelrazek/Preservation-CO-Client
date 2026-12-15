@@ -1,13 +1,16 @@
 //! Original 5065 compatibility transport, separate from game presentation.
 pub mod actors;
 pub mod battle_power;
+pub mod booth;
 pub mod chase;
 pub mod combat;
+pub mod communication;
 pub mod creation;
 pub mod crypto;
 pub mod dialog;
 pub mod entities;
 pub mod enums;
+pub mod friends;
 pub mod ground;
 pub mod guild;
 pub mod items;
@@ -18,8 +21,10 @@ pub mod portals;
 pub mod session;
 pub mod social;
 pub mod state;
+pub mod team;
 pub mod telemetry;
 pub mod trace;
+pub mod trade;
 pub mod warehouse;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

@@ -1,0 +1,94 @@
+//! Native Trade (`1056` `CMsgTrade` and `1008` mode `2` partner items).
+use crate::{Result, packet};
+
+pub const MAX_TRADE_ITEMS: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TradePacket {
+    pub param: u32,
+    pub action: u16,
+}
+
+impl TradePacket {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        packet::sized(bytes, 1056, 12)?;
+        Ok(Self {
+            param: packet::dword(bytes, 4)?,
+            action: packet::word(bytes, 8)?,
+        })
+    }
+
+    pub fn encode(action: u16, param: u32) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 12];
+        bytes[..2].copy_from_slice(&12_u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&1056_u16.to_le_bytes());
+        bytes[4..8].copy_from_slice(&param.to_le_bytes());
+        bytes[8..10].copy_from_slice(&action.to_le_bytes());
+        bytes
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TradeState {
+    pub open: bool,
+    pub partner_id: u32,
+    pub partner_name: String,
+    pub own_items: Vec<u32>,
+    pub partner_items: Vec<packet::ItemInfo>,
+    pub own_silver: u32,
+    pub partner_silver: u32,
+    pub own_emoney: u32,
+    pub partner_emoney: u32,
+    pub own_accepted: bool,
+    pub partner_accepted: bool,
+}
+
+impl TradeState {
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn apply_packet(&mut self, pkt: TradePacket) {
+        match pkt.action {
+            3 => {
+                // ShowWindow
+                self.clear();
+                self.open = true;
+                self.partner_id = pkt.param;
+            }
+            2 | 4 | 5 | 16 => {
+                // Close / CloseConfirm / Complete / Timeout
+                self.clear();
+            }
+            8 => {
+                self.partner_silver = pkt.param;
+            }
+            14 => {
+                self.partner_emoney = pkt.param;
+            }
+            12 => {
+                self.partner_accepted = true;
+            }
+            11 => {
+                // AddItemFail: remove last optimistic own item if any.
+                self.own_items.pop();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn add_partner_item(&mut self, item: packet::ItemInfo) {
+        if !self.open {
+            return;
+        }
+        if let Some(existing) = self
+            .partner_items
+            .iter_mut()
+            .find(|i| i.identity == item.identity)
+        {
+            *existing = item;
+        } else if self.partner_items.len() < MAX_TRADE_ITEMS {
+            self.partner_items.push(item);
+        }
+    }
+}

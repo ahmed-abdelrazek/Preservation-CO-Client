@@ -549,3 +549,36 @@ The rewrite does not yet consume these role-effect notifications. Native string
 allocation/layout verification is pending; do not reuse an emulator size. See
 [gem effects](gem-effects.md) for IDs, caller gates, socket selection, Fury's native
 fastflash name and the separate Aegis override.
+
+## Weather, Social, Team, Guild, Trade, Booth & Chat Packets (December 13)
+
+REA 7.1.0 on frozen `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`, master factory `0x433115`) and `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`):
+
+| Type | Native handler / layout | Rewrite module |
+| --- | --- | --- |
+| `1016` (`CMsgWeather`, 20 B) | `0x485b62`: `+4 weather_type: i32 (1..=11)`, `+8 intensity: i32 (0..=999)`, `+12 direction: i32 (0..=359)`, `+16 appearance: u32` | `sandbox_net::packet::Weather`, `State::weather` |
+| `1019` (`CMsgFriend`, 36 B) | `0x457cd5`: `+4 id: u32`, `+8 action: u8 (10..=19)`, `+9 online: u8`, `+12 lookface: u32`, `+16 extra: u32`, `+20..36 name: [u8; 16]` | `sandbox_net::friends::FriendPacket` |
+| `2033` (`CMsgFriendInfo`, 40 B) | `0x48388b`: `+4 id: u32`, `+8 lookface: u32`, `+12 level: u8`, `+13 prof: u8`, `+14 pk: i16`, `+16 syn_and_rank: u32`, `+20..36 mate: [u8; 16]`, `+36 is_enemy: u8` | `sandbox_net::friends::FriendInfo` |
+| `2046` (`CMsgTradeBuddy`, 32 B) | `0x456ef2`: `+4 id: u32`, `+8 action: u8 (0,1,4,5)`, `+9 online: u8`, `+10 hours_left: u16`, `+12 extra: u32`, `+16..32 name: [u8; 16]` | `sandbox_net::friends::TradeBuddyPacket` |
+| `1023` (`CMsgTeam`, 12 B) | `0x47fbd6`: `+4 action: u32 (0..=14)`, `+8 player_id: u32` | `sandbox_net::team::TeamPacket` |
+| `1026` (`CMsgTeamMember`, `8+28*n` B) | `0x480a6b`: `+4 action: u8 (0/1)`, `+5 count: u8 (<=5)`, `+8..` rows `[name: 16, id: u32, lookface: u32, max_hp: u16, hp: u16]` | `sandbox_net::team::TeamMemberPacket` |
+| `1056` (`CMsgTrade`, 12 B) | `0x484494`: `+4 param: u32`, `+8 action: u16 (1..=16)`; partner items arrive via `1008` `mode == 2` | `sandbox_net::trade::TradePacket`, `State::trade` |
+| `1107` (`CMsgSyndicate`, 12+ B) | `0x4813ff`: `+4 action: u32 (1..=12)`, `+8 param: u32`, optional packed string | `sandbox_net::guild::SyndicatePacket` |
+| `1108` (`CMsgItemInfoEx`, 52 B) | `0x483ced`: `+4 item_id`, `+8 owner_id`, `+12 price`, `+16 item_type`, `+20 amount`, `+22 limit`, `+24 mode (1=Silver,3=CP,4=ViewEquip)`, `+25 ident`, `+26 pos`, `+32..38 gems/plus/bless/enchant`, `+44 color` | `sandbox_net::booth::BoothItem` |
+| `1004` (`CMsgTalk` outgoing) | Strict GBK `sender` / `recipient` (`<= 15 B`), `message` (`<= 255 B`), channels `2000/2001/2003/2004/2009/2104/2105` + 3 trailing bytes | `sandbox_net::creation::Talk::encode` |
+| `1010` / `1009` actions | `1010/94` (`Reborn`), `1010/137` (`Ghost`), `1010/140` (`QueryFriendInfo`), `1010/111,114` (`Booth`), `1009/21,22,23,24,29` (`Booth` query/add/remove/buy) | `sandbox_net::session::Session` |
+
+Round-trip, bounds, strict GBK rejection, `1008` `mode == 2` routing, blacklist filtering, and map-transfer cleanup are covered by automated tests in `sandbox-net::tests::social_windows` and `state::tests::weather_1016_decode_and_map_clear`. Live multi-client server verification remains pending.
+
+## Crafting & Open-Dialog Packets (December 14)
+
+REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`) and `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`):
+
+| Packet / Action | Native handler / wire layout | Rewrite module |
+| --- | --- | --- |
+| `1010/116` (`0x74`), `data = 1091` | `Conquer.exe 0x4c06dd`, `MsgServer.exe 0x44670f`: opens `Dialog55` (`Enchant`) | `sandbox_net::state::OpenDialog::Enchant` |
+| `1010/126` (`0x7e`), `data = 1/2` | `Conquer.exe 0x4c06dd`, `MsgServer.exe 0x44670f case 0x2d`: opens `Dialog51` (`Compose`, `1`) or `Dialog54` (`Craft Items` / `Fuse`, `2`) | `sandbox_net::state::OpenDialog::{Compose, Fuse}` |
+| `1009/19`, `1009/20` | `MsgServer.exe 0x467b25` (`Improve`), `0x468c22` (`UpLevel`), `0x451d66` (`IsNeedRepair`): `identity = equip_id`, `parameter = db_or_meteor_id`; `Conquer.exe 0x42dd4f`/`0x42def1`/`0x4b1e56`/`0x4b1f48` warn with `10373` on channel `0x7d5` if `(cur/100) < (max/100)` | `sandbox_net::items::{improve_quality, upgrade_level}` |
+| `1009/28` | `MsgServer.exe 0x46c7af` (`Enchant`): `identity = equip_id`, `parameter = gem_id` | `sandbox_net::items::enchant` |
+| `1028` (`0x0404` `CMsgFuse`, `12+4*n` B) | `MsgServer.exe 0x486556 -> 0x46c2d0`: `+4 npc_id: u32`, `+8 fuse_type: u16 (0)`, `+10 count: u16 (1..=20)`, `+12.. item_ids: [u32]` | `sandbox_net::items::fuse_items` |
+| `2036` (`CMsgDataArray`, `8+4*n` B) | `MsgServer.exe 0x48223f` action `0`: `+4 action: u8 (0)`, `+5 count: u8 (3..=5)`, `+8.. item_ids: [u32]` | `sandbox_net::items::compose_items` |

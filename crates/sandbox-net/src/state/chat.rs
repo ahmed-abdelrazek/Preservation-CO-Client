@@ -1,0 +1,207 @@
+use super::*;
+impl State {
+    /// Native Conquer.exe CGameMsg (0x47d43b / 0x47c29f / 0x47ac60): 3 top-left
+    /// system slots with 15s lifetime; repeating an active notice flashes it
+    /// red/black for 3s instead of adding a duplicate entry.
+    pub fn push_system_notice_at(&mut self, text: String, now: std::time::Instant) -> Result<()> {
+        if text.len() > 2048 {
+            return Err("Excessive server message".into());
+        }
+        self.system_notices.retain(|n| {
+            now.saturating_duration_since(n.created) < std::time::Duration::from_secs(15)
+        });
+        if let Some(existing) = self.system_notices.iter_mut().find(|n| n.text == text) {
+            existing.created = now;
+            existing.flash_until = Some(now + std::time::Duration::from_secs(3));
+            self.revision = self.revision.wrapping_add(1);
+            return Ok(());
+        }
+        self.system_notice_sequence = self.system_notice_sequence.wrapping_add(1);
+        if self.system_notices.len() >= 3 {
+            self.system_notices.remove(0);
+        }
+        self.system_notices.push(SystemNotice {
+            id: self.system_notice_sequence,
+            personal: false,
+            color: 0xff0000,
+            text,
+            created: now,
+            flash_until: None,
+        });
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+    pub fn push_system_notice(&mut self, text: String) -> Result<()> {
+        self.push_system_notice_at(text, std::time::Instant::now())
+    }
+    pub(crate) fn sent_chat(&mut self, talk: crate::creation::Talk) -> Result<()> {
+        let previous = self.message_sequence;
+        self.record_chat(talk)?;
+        if previous != self.message_sequence
+            && let Some(msg) = self.messages.last()
+        {
+            if self.sent_chat.len() >= 32 {
+                self.sent_chat.remove(0);
+            }
+            self.sent_chat
+                .push((std::time::Instant::now(), msg.clone()));
+        }
+        Ok(())
+    }
+    pub(crate) fn received_chat(&mut self, talk: crate::creation::Talk, style: u16) -> Result<()> {
+        if talk.channel != 2005 {
+            return self.talk(talk);
+        }
+        let now = std::time::Instant::now();
+        let personal = self.character.as_ref().is_some_and(|hero| {
+            !hero.name.is_empty()
+                && [&talk.sender, &talk.recipient, &talk.message]
+                    .iter()
+                    .any(|s| s.contains(&hero.name))
+        });
+        let text = talk.message.replace('~', " ");
+        self.push_system_notice_at(text.clone(), now)?;
+        if let Some(n) = self.system_notices.iter_mut().find(|n| n.text == text) {
+            n.personal = personal;
+            n.color = talk.color;
+            if style & 2 != 0 {
+                n.flash_until = Some(now + std::time::Duration::from_secs(3));
+            }
+        }
+        Ok(())
+    }
+    pub fn talk(&mut self, talk: crate::creation::Talk) -> Result<()> {
+        self.sent_chat.retain(|(at, _)| at.elapsed().as_secs() < 5);
+        if let Some(i) = self.sent_chat.iter().position(|(_, m)| {
+            m.channel == talk.channel
+                && m.sender == talk.sender
+                && m.recipient == talk.recipient
+                && m.text == talk.message
+        }) {
+            self.sent_chat.remove(i);
+            return Ok(());
+        }
+        self.record_chat(talk)
+    }
+    pub(crate) fn whisper_profile(&mut self, names: &[String]) {
+        let [name, detail] = names else { return };
+        if name.is_empty() || name.len() > 60 {
+            return;
+        }
+        let Some(profile) = crate::friends::WhisperProfile::parse(detail) else {
+            return;
+        };
+        let profiles = &mut self.social.whisper_profiles;
+        let key = name.to_ascii_lowercase();
+        if profiles.len() >= 32 && !profiles.contains_key(&key) {
+            profiles.pop_first();
+        }
+        profiles.insert(key, profile);
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn communication(&mut self, bytes: &[u8]) -> Result<()> {
+        match packet::word(bytes, 2)? {
+            1111 => {
+                if let Some(board) = crate::communication::board(bytes)? {
+                    self.board = board
+                }
+            }
+            2050 => {
+                packet::sized(bytes, 2050, 12)?;
+                if bytes[4] != 3 {
+                    return Ok(());
+                }
+                self.broadcast_rank =
+                    Some((self.revision.wrapping_add(1), packet::dword(bytes, 8)?));
+            }
+            2051 => crate::communication::queue(bytes, &mut self.queue)?,
+            _ => return Ok(()),
+        }
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+    pub(super) fn record_chat(&mut self, talk: crate::creation::Talk) -> Result<()> {
+        let text = talk.message.replace('~', " ");
+        if text.len() > 2048 {
+            return Err("Excessive server message".into());
+        }
+        if talk.channel == 2005 {
+            return self.push_system_notice(text);
+        }
+        if !talk.sender.is_empty()
+            && self
+                .blacklist
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(&talk.sender))
+        {
+            return Ok(());
+        }
+        self.message_sequence = self.message_sequence.wrapping_add(1);
+        let msg = ChatMessage {
+            sender_lookface: talk.sender_lookface,
+            id: self.message_sequence,
+            channel: talk.channel,
+            color: talk.color,
+            sender: talk.sender,
+            recipient: talk.recipient,
+            text,
+        };
+        if talk.channel == 2105
+            && let Some(guild) = &mut self.guild
+        {
+            guild.bulletin = msg.text.clone();
+        }
+        if talk.channel == 2104
+            && self
+                .character
+                .as_ref()
+                .is_some_and(|c| c.name == msg.sender)
+        {
+            self.booth.hawk = msg.text.clone();
+        }
+        if talk.channel == 2001 {
+            let hero_name = self.character.as_ref().map_or("", |c| c.name.as_str());
+            let incoming = !msg.sender.is_empty() && msg.sender != hero_name;
+            let peer = if incoming {
+                msg.sender.clone()
+            } else {
+                msg.recipient.clone()
+            };
+            if !peer.is_empty() {
+                self.push_whisper_message(&peer, msg.clone(), incoming);
+            }
+        }
+        if talk.channel == 2500 {
+            if self.broadcasts.len() >= 32 {
+                self.broadcasts.remove(0);
+            }
+            self.broadcasts.push(msg.clone());
+        }
+        if self.messages.len() >= 32 {
+            self.messages.remove(0);
+        }
+        self.messages.push(msg);
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+    pub fn message(&mut self, text: String) -> Result<()> {
+        if text.len() > 2048 {
+            return Err("Excessive server message".into());
+        }
+        self.message_sequence = self.message_sequence.wrapping_add(1);
+        if self.messages.len() >= 32 {
+            self.messages.remove(0);
+        }
+        self.messages.push(ChatMessage {
+            sender_lookface: 0,
+            id: self.message_sequence,
+            channel: 2005,
+            color: 0xffff_ff00,
+            sender: String::new(),
+            recipient: String::new(),
+            text,
+        });
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+}

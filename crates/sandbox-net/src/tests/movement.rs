@@ -325,3 +325,27 @@ fn cyclone_changes_future_steps_and_clear_restores_authored_duration() {
         Duration::from_millis(200)
     );
 }
+#[test]
+fn stun_stop_clears_queued_route_without_teleporting_in_flight_step() {
+    let start = Instant::now();
+    let mut state = state();
+    state.plan(route()).unwrap();
+    state.advance(start, 0).unwrap();
+    let active_step = state.snapshot.unwrap().step;
+    assert!(active_step.is_some());
+    state.stun_stop();
+    let snap = state.snapshot.unwrap();
+    assert_eq!(
+        snap.step.as_ref().map(|s| (s.sequence, s.from, s.to)),
+        active_step.as_ref().map(|s| (s.sequence, s.from, s.to))
+    );
+    // Subsequent advance after the in-flight step finishes must clear step
+    // and must not start another step from the cleared route.
+    assert!(
+        state
+            .advance(start + Duration::from_millis(600), 0)
+            .unwrap()
+            .is_none()
+    );
+    assert!(state.snapshot.unwrap().step.is_none());
+}

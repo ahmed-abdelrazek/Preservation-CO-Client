@@ -192,7 +192,9 @@ ordinal-11 IPv4 conversion import, then rejects addresses whose first octet is
 same message; runtime confirmation with a private endpoint remains pending.
 
 Our prepared Server.dat uses 127.0.0.1, so this is a known incompatibility in our
-initial startup configuration. Also, loopback in the client VM refers to that
+initial startup configuration. See [original-client-loopback.md](original-client-loopback.md)
+for the full root-cause analysis and the non-patching `192.0.2.1` + `reference-launcher.exe`
+host bypass used by `scripts/windows/run-original.ps1`. Also, loopback in the client VM refers to that
 VM, not the separate Docker container. No server is running inside the guest.
 Do not patch out the client check or expose recovery-mode services on a home LAN
 to work around it. The interactive test needs an explicit isolated private

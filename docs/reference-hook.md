@@ -25,8 +25,10 @@ now require Windows 10+. Historical VM results below describe older binaries;
 do not deploy new helper/hook builds into that Windows 8.1 guest or treat
 cross-build success as runtime compatibility. The existing VM is unchanged.
 
-The launcher accepts only a prepared ConquerLab client directory. It holds
-read-only file locks and checks the frozen SHA-256 identities before starting:
+The launcher accepts only a prepared ConquerLab client directory or a prepared
+disposable `private-validation/server-lab/*/client` copy (see
+[original-client-loopback.md](original-client-loopback.md) for the host `Server.dat`
+loopback bypass). It holds read-only file locks and checks the frozen SHA-256 identities before starting:
 
 | File | SHA-256 | connect import RVA |
 | --- | --- | --- |

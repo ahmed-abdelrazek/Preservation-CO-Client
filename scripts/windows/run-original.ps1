@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$LabPath='private-validation/server-lab/run02',
-    [switch]$PrepareOnly
+    [switch]$PrepareOnly,
+    [switch]$Wait
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
 $lab=Resolve-ProjectPath $LabPath -MustExist
@@ -19,7 +20,25 @@ $destination=Join-Path $client 'Conquer.exe.manifest'
 if (Test-Path -LiteralPath $destination) {
     if ([IO.File]::ReadAllText($destination) -ne [IO.File]::ReadAllText($template)) { throw 'Preserve or relocate the existing custom application manifest first.' }
 } else { Copy-Item -LiteralPath $template -Destination $destination }
-Write-Output 'Prepared application-local Flash activation for the original reference client; no registry registration was performed.'
+$serverDat=Join-Path $client 'Server.dat'
+$serverDatBackup=Join-Path $client 'Server.dat.before-hook'
+if (Test-Path -LiteralPath $serverDat) {
+    $rawDat=[IO.File]::ReadAllText($serverDat)
+    if ($rawDat -match '(?m)^Ip\d+=127\.') {
+        if (-not (Test-Path -LiteralPath $serverDatBackup)) {
+            Copy-Item -LiteralPath $serverDat -Destination $serverDatBackup
+        }
+        $patched=[regex]::Replace($rawDat,'(?m)^(Ip\d+)=127\.[^\r\n]*','$1=192.0.2.1')
+        [IO.File]::WriteAllText($serverDat,$patched,[Text.Encoding]::ASCII)
+    }
+}
+Write-Output 'Prepared application-local Flash activation and non-loopback Server.dat placeholder (192.0.2.1) for the original reference client; no registry registration was performed.'
 if ($PrepareOnly) { return }
-$game=Start-Process -FilePath (Join-Path $client 'Conquer.exe') -ArgumentList 'blacknull' -WorkingDirectory $client -WindowStyle Normal -PassThru
-Write-Output "Original Windows client PID $($game.Id). The network-none server lab is not host-accessible."
+$launcher=Resolve-ProjectPath 'dist/tools/windows-x86/reference-hook/reference-launcher.exe'
+if (-not (Test-Path -LiteralPath $launcher)) {
+    throw 'Build the reference hook first with ./scripts/windows/reference-hook.ps1.'
+}
+$launcherArgs=@('--client',$client)
+if ($Wait) { $launcherArgs+='--wait' }
+$game=Start-Process -FilePath $launcher -ArgumentList $launcherArgs -WorkingDirectory $client -WindowStyle Normal -PassThru
+Write-Output "Original Windows client routed via reference-launcher PID $($game.Id) (account 9958 -> 127.0.0.1:9958; game 5816 preserved)."

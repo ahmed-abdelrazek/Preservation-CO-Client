@@ -225,12 +225,23 @@ pub fn ani(b: &[u8]) -> Result<Animation> {
 pub use crate::enums::cursors::Kind;
 pub struct Cursors {
     fix: CustomCursor,
+    friend: CustomCursor,
+    inspect: CustomCursor,
     npc: Vec<CustomCursor>,
     npc_sequence: Vec<usize>,
     npc_rates: Vec<u32>,
     pickup: Vec<CustomCursor>,
     pickup_sequence: Vec<usize>,
     pickup_rates: Vec<u32>,
+    attack: Vec<CustomCursor>,
+    attack_sequence: Vec<usize>,
+    attack_rates: Vec<u32>,
+    invite: Vec<CustomCursor>,
+    invite_sequence: Vec<usize>,
+    invite_rates: Vec<u32>,
+    trade: Vec<CustomCursor>,
+    trade_sequence: Vec<usize>,
+    trade_rates: Vec<u32>,
     normal: Vec<CustomCursor>,
     button: CustomCursor,
     sequence: Vec<usize>,
@@ -277,6 +288,11 @@ impl Cursors {
         let pickup = ani(&assets.read("data/Cursor/pickup.ani")?)?;
         let npc = ani(&assets.read("data/Cursor/Npc.ani")?)?;
         let fix = cur(&assets.read("data/Cursor/Fix.cur")?)?;
+        let friend = cur(&assets.read("data/Cursor/Friend.cur")?)?;
+        let inspect = cur(&assets.read("data/Cursor/Descyr.cur")?)?;
+        let attack = ani(&assets.read("data/Cursor/pk.ani")?)?;
+        let invite = ani(&assets.read("data/Cursor/Invite.ani")?)?;
+        let trade = ani(&assets.read("data/Cursor/Trade.ani")?)?;
         let convert = |f: Frame| -> Result<CustomCursor> {
             Ok(event_loop.create_custom_cursor(CustomCursor::from_rgba(
                 f.rgba,
@@ -286,27 +302,29 @@ impl Cursors {
                 f.hotspot[1],
             )?))
         };
-        let normal = animation
-            .frames
-            .into_iter()
-            .map(convert)
-            .collect::<Result<Vec<_>>>()?;
+        let convert_frames = |frames: Vec<Frame>| -> Result<Vec<CustomCursor>> {
+            frames.into_iter().map(convert).collect()
+        };
+        let normal = convert_frames(animation.frames)?;
         Ok(Self {
             fix: convert(fix)?,
-            npc: npc
-                .frames
-                .into_iter()
-                .map(convert)
-                .collect::<Result<Vec<_>>>()?,
+            friend: convert(friend)?,
+            inspect: convert(inspect)?,
+            npc: convert_frames(npc.frames)?,
             npc_sequence: npc.sequence,
             npc_rates: npc.rates,
-            pickup: pickup
-                .frames
-                .into_iter()
-                .map(convert)
-                .collect::<Result<Vec<_>>>()?,
+            pickup: convert_frames(pickup.frames)?,
             pickup_sequence: pickup.sequence,
             pickup_rates: pickup.rates,
+            attack: convert_frames(attack.frames)?,
+            attack_sequence: attack.sequence,
+            attack_rates: attack.rates,
+            invite: convert_frames(invite.frames)?,
+            invite_sequence: invite.sequence,
+            invite_rates: invite.rates,
+            trade: convert_frames(trade.frames)?,
+            trade_sequence: trade.sequence,
+            trade_rates: trade.rates,
             normal,
             button: convert(button)?,
             sequence: animation.sequence,
@@ -315,66 +333,50 @@ impl Cursors {
         })
     }
     pub fn update(&mut self, window: &Window, now: Duration, kind: Kind) {
-        let text = kind == Kind::Text;
-        let button = kind == Kind::Button;
-        let pickup = kind == Kind::Pickup;
-        let npc = kind == Kind::Npc;
-        let index = if text {
-            usize::MAX
-        } else if button {
-            usize::MAX - 1
-        } else if kind == Kind::Repair {
-            usize::MAX - 2
-        } else {
-            let rates = if npc {
-                &self.npc_rates
-            } else if pickup {
-                &self.pickup_rates
-            } else {
-                &self.rates
-            };
-            let sequence = if npc {
-                &self.npc_sequence
-            } else if pickup {
-                &self.pickup_sequence
-            } else {
-                &self.sequence
-            };
-            let total: u64 = rates.iter().map(|n| u64::from(*n)).sum();
-            let mut tick = (now.as_millis() as u64 * 60 / 1000) % total;
-            let mut step = 0;
-            for (i, rate) in rates.iter().enumerate() {
-                if tick < u64::from(*rate) {
-                    step = i;
-                    break;
+        let index = match kind {
+            Kind::Text => usize::MAX,
+            Kind::Button => usize::MAX - 1,
+            Kind::Repair => usize::MAX - 2,
+            Kind::Friend => usize::MAX - 3,
+            Kind::Inspect => usize::MAX - 4,
+            Kind::Npc | Kind::Pickup | Kind::Attack | Kind::Invite | Kind::Trade | Kind::Normal => {
+                let (rates, sequence, base) = match kind {
+                    Kind::Npc => (&self.npc_rates, &self.npc_sequence, 2048),
+                    Kind::Pickup => (&self.pickup_rates, &self.pickup_sequence, 1024),
+                    Kind::Attack => (&self.attack_rates, &self.attack_sequence, 3072),
+                    Kind::Invite => (&self.invite_rates, &self.invite_sequence, 4096),
+                    Kind::Trade => (&self.trade_rates, &self.trade_sequence, 5120),
+                    _ => (&self.rates, &self.sequence, 0),
+                };
+                let total: u64 = rates.iter().map(|n| u64::from(*n)).sum();
+                let mut tick = (now.as_millis() as u64 * 60 / 1000) % total;
+                let mut step = 0;
+                for (i, rate) in rates.iter().enumerate() {
+                    if tick < u64::from(*rate) {
+                        step = i;
+                        break;
+                    }
+                    tick -= u64::from(*rate)
                 }
-                tick -= u64::from(*rate)
+                sequence[step] + base
             }
-            sequence[step]
-                + if npc {
-                    2048
-                } else if pickup {
-                    1024
-                } else {
-                    0
-                }
         };
         if self.current == Some(index) {
             return;
         }
         self.current = Some(index);
-        if text {
-            window.set_cursor(CursorIcon::Text)
-        } else if button {
-            window.set_cursor(self.button.clone())
-        } else if kind == Kind::Repair {
-            window.set_cursor(self.fix.clone())
-        } else if npc {
-            window.set_cursor(self.npc[index - 2048].clone())
-        } else if pickup {
-            window.set_cursor(self.pickup[index - 1024].clone())
-        } else {
-            window.set_cursor(self.normal[index].clone())
+        match kind {
+            Kind::Text => window.set_cursor(CursorIcon::Text),
+            Kind::Button => window.set_cursor(self.button.clone()),
+            Kind::Repair => window.set_cursor(self.fix.clone()),
+            Kind::Friend => window.set_cursor(self.friend.clone()),
+            Kind::Inspect => window.set_cursor(self.inspect.clone()),
+            Kind::Npc => window.set_cursor(self.npc[index - 2048].clone()),
+            Kind::Pickup => window.set_cursor(self.pickup[index - 1024].clone()),
+            Kind::Attack => window.set_cursor(self.attack[index - 3072].clone()),
+            Kind::Invite => window.set_cursor(self.invite[index - 4096].clone()),
+            Kind::Trade => window.set_cursor(self.trade[index - 5120].clone()),
+            Kind::Normal => window.set_cursor(self.normal[index].clone()),
         }
     }
     /// The OS may replace the active cursor when focus or pointer ownership changes.

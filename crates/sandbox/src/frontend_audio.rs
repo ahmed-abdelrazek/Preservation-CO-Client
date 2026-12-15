@@ -36,7 +36,7 @@ fn cue(action: Action, hover: bool, page: Page) -> Option<(&'static str, &'stati
         Action::Next => ("classSelection", "rollOver_next", "click_next"),
         Action::Back => ("classSelection", "rollOver_return", "click_return"),
         Action::Create => ("bodySelection", "rollOver_create", "click_create"),
-        Action::Accept | Action::Dismiss | Action::DialogAccept => {
+        Action::Accept | Action::Dismiss | Action::DialogAccept | Action::Logout => {
             ("dialogBox", "rollOver_OK", "click_OK")
         }
         Action::Cancel | Action::DialogCancel => ("dialogBox", "rollOver_Cancel", "click_cancel"),

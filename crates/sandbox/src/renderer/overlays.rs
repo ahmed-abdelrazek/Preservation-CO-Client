@@ -239,299 +239,65 @@ impl Renderer {
             });
         }
     }
-    pub(super) fn counter_glyph(
-        &mut self,
-        assets: &mut Assets,
-        red: bool,
-        glyph: char,
-        tint: Option<(u8, [u8; 3])>,
-    ) -> Option<(String, [f32; 2])> {
-        let key = match (red, tint) {
-            (true, None) => format!("@ko-red-{glyph}"),
-            (true, Some((id, _))) => format!("@ko-red-{id}-{glyph}"),
-            (false, None) => format!("@ko-normal-{glyph}"),
-            (false, Some((id, _))) => format!("@ko-xp-{id}-{glyph}"),
+    /// Native `Conquer.exe 0x4a9066` / `0x4de50f`: 20-second `CountB` countdown at
+    /// `(viewport_w - 80, viewport_h - 200)` with 1,000 ms steps and fade/zoom phases.
+    pub(super) fn draw_revive_countdown(&mut self, assets: &mut Assets, draws: &mut Vec<Draw>) {
+        let Some(started) = self.revive_started else {
+            return;
         };
-        if !self.textures.contains_key(&key) && !self.missing.contains(&key) {
-            let asset = if red {
-                format!("c3/effect/CountR/CountR{glyph}.dds")
-            } else {
-                format!("c3/effect/CountB/CountB{glyph}.dds")
-            };
-            match assets.image(&asset) {
-                Ok(raw) => {
-                    let prepared = prepare_counter_glyph(&raw, tint);
-                    self.upload(&key, prepared);
-                }
-                Err(_) => {
-                    self.missing.insert(key.clone());
-                }
-            }
+        let elapsed = started.elapsed().as_secs_f32();
+        if elapsed >= 20.0 {
+            return;
         }
-        self.textures.get(&key).map(|t| (key, t.size))
-    }
-    pub(super) fn ko_emblem(&mut self, assets: &mut Assets) -> Option<[f32; 2]> {
-        let key = "@ko-emblem";
-        if !self.textures.contains_key(key) && !self.missing.contains(key) {
-            match assets.image("data/pic/ko/ko.dds") {
-                Ok(raw) => {
-                    let opaque = raw.pixels().all(|p| p[3] == 255);
-                    let prepared = if opaque {
-                        image::RgbaImage::from_fn(raw.width(), raw.height(), |x, y| {
-                            let [r, g, b, _] = raw.get_pixel(x, y).0;
-                            let peak = r.max(g).max(b);
-                            let alpha = if peak < 12 {
-                                0
-                            } else if peak < 48 {
-                                ((u16::from(peak - 12) * 255) / 36) as u8
-                            } else {
-                                255
-                            };
-                            image::Rgba([r, g, b, alpha])
-                        })
-                    } else {
-                        raw
-                    };
-                    self.upload(key, prepared);
-                }
-                Err(_) => {
-                    self.missing.insert(key.to_owned());
-                }
-            }
+        let step = elapsed.floor() as u32;
+        let remaining = 20_u32.saturating_sub(step);
+        let phase = elapsed - step as f32;
+        let (scale, opacity) = if phase < 0.4 {
+            (1.0, (phase / 0.4).clamp(0.0, 1.0))
+        } else if phase < 0.75 {
+            (1.0, 1.0)
+        } else {
+            let t = ((phase - 0.75) / 0.5).clamp(0.0, 1.0);
+            (1.0 + t, 1.0 - t)
+        };
+        if opacity <= 0.01 {
+            return;
         }
-        self.textures.get(key).map(|t| t.size)
-    }
-    pub(super) fn draw_counter_run(
-        &mut self,
-        assets: &mut Assets,
-        glyphs: &[char],
-        style: CounterRunStyle,
-    ) -> Option<CounterRun> {
-        let mut items = Vec::with_capacity(glyphs.len());
-        for &g in glyphs {
-            let (key, size) = self.counter_glyph(assets, style.red, g, style.tint)?;
-            let scale_h = if g == 'Z' { style.z_h } else { style.digit_h };
-            let aspect = if size[1] > 0.0 {
-                size[0] / size[1]
-            } else {
-                0.72
-            };
-            items.push((key, [scale_h * aspect, scale_h]));
-        }
-        if items.is_empty() {
-            return None;
-        }
-        let total_w = items.iter().map(|(_, s)| s[0]).sum::<f32>()
-            + style.spacing * (items.len().saturating_sub(1) as f32);
-        Some(CounterRun { items, total_w })
-    }
-    pub(super) fn draw_kill_counter(
-        &mut self,
-        assets: &mut Assets,
-        player_ground: [f32; 2],
-        player_height: f32,
-        draws: &mut Vec<Draw>,
-    ) {
-        let Some(ko) = self.ko_display else {
-            self.xp_pop = None;
+        let glyphs: Vec<char> = remaining.to_string().chars().collect();
+        let Some(CounterRun { items, total_w }) = self.draw_counter_run(
+            assets,
+            &glyphs,
+            CounterRunStyle {
+                red: false,
+                tint: None,
+                digit_h: 44.0 * scale,
+                z_h: 44.0 * scale,
+                spacing: -2.0 * scale,
+            },
+        ) else {
             return;
         };
         let viewport = self.logical();
-        if let Some((xp_count, superman)) = ko.active_xp {
-            // Native 0x4db83d: active XP replaces the bottom-right purple counter with large red CountK (CountR).
-            let now = std::time::Instant::now();
-            match self.xp_pop {
-                Some((prev, _)) if prev != xp_count => self.xp_pop = Some((xp_count, now)),
-                None => self.xp_pop = Some((xp_count, now)),
-                _ => {}
+        let total_h = 44.0 * scale;
+        let mut x =
+            (viewport[0] - 80.0 - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
+        let y = (viewport[1] - 200.0 - total_h * 0.5)
+            .clamp(8.0, (viewport[1] - total_h - 8.0).max(8.0));
+        for (key, size) in items {
+            let mut vertices = quad([x, y], size, viewport);
+            for v in &mut vertices {
+                v.opacity = opacity;
             }
-            let pop = self
-                .xp_pop
-                .map(|(_, started)| {
-                    let e = started.elapsed().as_secs_f32();
-                    if xp_count > 0 && e < 0.14 {
-                        1.22 - 0.22 * (e / 0.14)
-                    } else {
-                        1.0
-                    }
-                })
-                .unwrap_or(1.0);
-            let glyphs: Vec<char> = xp_count
-                .to_string()
-                .chars()
-                .chain(std::iter::once('Z'))
-                .collect();
-            if let Some(CounterRun { items, total_w }) = self.draw_counter_run(
-                assets,
-                &glyphs,
-                CounterRunStyle {
-                    red: true,
-                    tint: None,
-                    digit_h: 82.0 * pop,
-                    z_h: 96.0 * pop,
-                    spacing: -3.0 * pop,
-                },
-            ) {
-                let mut x = (viewport[0] - total_w - 22.0).max(8.0);
-                let y = (viewport[1] - 178.0).max(8.0);
-                for (key, size) in items {
-                    let dy = if key.ends_with('Z') { -7.0 * pop } else { 0.0 };
-                    draws.push(Draw {
-                        texture: key,
-                        vertices: quad([x, y + dy], size, viewport),
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                    x += size[0] - 3.0 * pop;
-                }
-            }
-            // Native 0x4b79b0: above hero shows Ko emblem + zero-padded green (Cyclone) or red (Superman) digits.
-            let zoom = self.zoom.factor();
-            let anchor_x = self.zoom_anchor[0] + (player_ground[0] - self.zoom_anchor[0]) * zoom;
-            let anchor_y = self.zoom_anchor[1] + (player_ground[1] - self.zoom_anchor[1]) * zoom;
-            if let Some(emblem_size) = self.ko_emblem(assets) {
-                let ko_size = [emblem_size[0] * (2.0 / 3.0), emblem_size[1] * (2.0 / 3.0)];
-                let ko_x = (anchor_x - ko_size[0] * 0.95)
-                    .clamp(8.0, (viewport[0] - ko_size[0] - 8.0).max(8.0));
-                let ko_y = (anchor_y - (player_height + 100.0) * zoom - ko_size[1] * 0.5)
-                    .clamp(8.0, (viewport[1] - 150.0).max(8.0));
-                draws.push(Draw {
-                    texture: "@ko-emblem".into(),
-                    vertices: quad([ko_x, ko_y], ko_size, viewport),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
-            let tint = if superman {
-                Some((1_u8, [255, 0, 0]))
-            } else {
-                Some((0_u8, [0, 255, 0]))
-            };
-            let above: Vec<char> = format!("{:02}", xp_count).chars().collect();
-            if let Some(CounterRun { items, total_w }) = self.draw_counter_run(
-                assets,
-                &above,
-                CounterRunStyle {
-                    red: false,
-                    tint,
-                    digit_h: 34.0,
-                    z_h: 34.0,
-                    spacing: -1.5,
-                },
-            ) {
-                let mut x =
-                    (anchor_x - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
-                let y = (anchor_y - (player_height + 126.0) * zoom)
-                    .clamp(8.0, (viewport[1] - 150.0).max(8.0));
-                for (key, size) in items {
-                    draws.push(Draw {
-                        texture: key,
-                        vertices: quad([x, y], size, viewport),
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                    x += size[0] - 1.5;
-                }
-            }
-            return;
-        }
-        self.xp_pop = None;
-        let bonus = ko.xp_bonus.and_then(|(old_normal, added, ended_at)| {
-            let elapsed = ended_at.elapsed().as_secs_f32();
-            (added > 0 && elapsed < 3.0).then_some((old_normal, added, elapsed))
-        });
-        let shown_normal = match (ko.normal, bonus) {
-            (Some(normal), Some((old_normal, added, elapsed))) => {
-                let frac = (f64::from(elapsed) / 0.75).clamp(0.0, 1.0);
-                Some(
-                    old_normal
-                        .saturating_add((f64::from(added) * frac).round() as u32)
-                        .min(normal),
-                )
-            }
-            (Some(normal), None) => Some(normal),
-            (None, _) => None,
-        };
-        let mut center_x = (viewport[0] - 58.0).max(8.0);
-        if let Some(normal) = shown_normal {
-            let glyphs: Vec<char> = normal
-                .to_string()
-                .chars()
-                .chain(std::iter::once('Z'))
-                .collect();
-            if let Some(CounterRun { items, total_w }) = self.draw_counter_run(
-                assets,
-                &glyphs,
-                CounterRunStyle {
-                    red: false,
-                    tint: None,
-                    digit_h: 48.0,
-                    z_h: 56.0,
-                    spacing: -2.0,
-                },
-            ) {
-                let mut x = (viewport[0] - total_w - 20.0).max(8.0);
-                center_x = x + total_w * 0.45;
-                let y = (viewport[1] - 138.0).max(8.0);
-                for (key, size) in items {
-                    let dy = if key.ends_with('Z') { -4.0 } else { 0.0 };
-                    draws.push(Draw {
-                        texture: key,
-                        vertices: quad([x, y + dy], size, viewport),
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                    x += size[0] - 2.0;
-                }
-            }
-        }
-        // Native 0x4dc1c7 / 0x4dc281: after active XP ends, float the red CountR bonus total above the counter for 3s.
-        if let Some((_, added, elapsed)) = bonus {
-            let glyphs: Vec<char> = added.to_string().chars().collect();
-            if let Some(CounterRun { items, total_w }) = self.draw_counter_run(
-                assets,
-                &glyphs,
-                CounterRunStyle {
-                    red: true,
-                    tint: None,
-                    digit_h: 56.0,
-                    z_h: 56.0,
-                    spacing: -2.0,
-                },
-            ) {
-                let fade = (1.0 - elapsed / 3.0).clamp(0.0, 1.0);
-                let mut x =
-                    (center_x - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
-                let y = (viewport[1] - 200.0 - elapsed * 10.0).max(8.0);
-                for (key, size) in items {
-                    let mut vertices = quad([x, y], size, viewport);
-                    for v in &mut vertices {
-                        v.opacity = fade;
-                    }
-                    draws.push(Draw {
-                        texture: key,
-                        vertices,
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                    x += size[0] - 2.0;
-                }
-            }
+            draws.push(Draw {
+                texture: key,
+                vertices,
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+            x += size[0] - 2.0 * scale;
         }
     }
     pub(super) fn draw_portrait(
@@ -585,5 +351,91 @@ impl Renderer {
             });
         }
         Ok(())
+    }
+    pub(super) fn draw_weather(&mut self, time: f32, draws: &mut Vec<Draw>) {
+        let Some(weather) = self.weather else {
+            return;
+        };
+        if weather.weather_type <= 1 || weather.intensity <= 0 {
+            return;
+        }
+        let (key, rgba, speed, size, slant): (&str, [u8; 4], f32, [f32; 2], f32) =
+            match weather.weather_type {
+                // Rain
+                2 => (
+                    "@weather/rain",
+                    [185, 215, 255, 165],
+                    680.0,
+                    [1.5, 16.0],
+                    -0.22,
+                ),
+                // Snow / Snowstorm
+                3 | 11 => (
+                    "@weather/snow",
+                    [245, 250, 255, 210],
+                    110.0,
+                    [3.5, 3.5],
+                    0.18,
+                ),
+                // Flowers / Leaves / Cherry Blossoms / Dandelion / Firefly
+                4 | 6 | 7 => (
+                    "@weather/petal",
+                    [255, 195, 220, 200],
+                    85.0,
+                    [5.0, 4.0],
+                    0.35,
+                ),
+                5 => ("@weather/leaf", [215, 145, 65, 210], 95.0, [6.0, 4.0], 0.45),
+                8 => (
+                    "@weather/firefly",
+                    [235, 255, 140, 220],
+                    45.0,
+                    [3.0, 3.0],
+                    0.6,
+                ),
+                9 => (
+                    "@weather/seed",
+                    [255, 255, 240, 190],
+                    60.0,
+                    [4.0, 4.0],
+                    0.35,
+                ),
+                // Clouds
+                10 => (
+                    "@weather/cloud",
+                    [235, 240, 250, 55],
+                    35.0,
+                    [96.0, 28.0],
+                    0.0,
+                ),
+                _ => return,
+            };
+        if !self.textures.contains_key(key) {
+            self.upload(key, image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba)));
+        }
+        let viewport = self.logical();
+        let count = (weather.intensity as usize / 6).clamp(12, 180);
+        let dir_rad = (weather.direction as f32).to_radians();
+        let wind_x = dir_rad.sin() * 90.0 + slant * speed;
+        for i in 0..count {
+            let h1 = ((i as u32).wrapping_mul(2654435761) % 1000) as f32 / 1000.0;
+            let h2 = ((i as u32).wrapping_mul(2246822519) % 1000) as f32 / 1000.0;
+            let h3 = ((i as u32).wrapping_mul(3266489917) % 1000) as f32 / 1000.0;
+            let x = (h1 * viewport[0] + time * (wind_x + (h3 - 0.5) * 40.0))
+                .rem_euclid(viewport[0] + 64.0)
+                - 32.0;
+            let y = (h2 * viewport[1] + time * (speed * (0.8 + h3 * 0.4)))
+                .rem_euclid(viewport[1] + 64.0)
+                - 32.0;
+            draws.push(Draw {
+                texture: key.into(),
+                vertices: quad([x, y], size, viewport),
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+        }
     }
 }

@@ -2,4 +2,5 @@
 pub enum Style {
     Sans,
     Mono,
+    Chat,
 }

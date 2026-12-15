@@ -126,6 +126,7 @@ fn multi_tile_noticeboard_sorts_behind_ghostmaster_and_in_front_of_rear_actor() 
     let obj = |tag: &str, tile: [f32; 2], base: [f32; 2]| super::WorldObject {
         tile,
         base,
+        scene_part: false,
         draws: vec![super::Draw {
             texture: tag.into(),
             vertices: Vec::new(),
@@ -135,6 +136,7 @@ fn multi_tile_noticeboard_sorts_behind_ghostmaster_and_in_front_of_rear_actor() 
             scissor: None,
             blend: crate::weapon_effects::Blend::Alpha,
         }],
+        children: Vec::new(),
     };
     let ordered = super::order_world_objects(vec![
         obj("noticeboard", [435.0, 446.0], [2.0, 5.0]),

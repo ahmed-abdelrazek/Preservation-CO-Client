@@ -74,7 +74,9 @@ struct App {
     assets: Assets,
     map: map::Map,
     character: character::Character,
+    portrait_character: Option<character::Character>,
     player: movement::Player,
+    pre_ghost_running: Option<bool>,
     audio: Option<audio::MovementAudio>,
     frontend_audio: frontend_audio::FrontendAudio,
     world_audio: world_audio::WorldAudio,
@@ -95,18 +97,29 @@ struct App {
     modifiers: winit::keyboard::ModifiersState,
     held: bool,
     queued_jump: Option<[i32; 2]>,
+    spell_stun_until: Option<Instant>,
     online_goal: Option<([i32; 2], bool, bool)>,
     pending_pickup: Option<pickup::Intent>,
     /// Target of the chase the session worker is running (UI mirror only).
     pending_attack: Option<u32>,
+    last_npc_id: Option<u32>,
     movement_epoch: u64,
     auto_path: Option<AutoPathState>,
     autorun_started: Option<Instant>,
     autorun_end: Option<Instant>,
     region_tracker: region_banner::Tracker,
 }
+mod commands;
 mod events;
+mod frontend_events;
+mod interactions;
+mod keyboard;
+mod mouse;
 mod navigation;
 mod network;
+mod pathfinding;
+mod redraw;
 mod run;
+mod service_commands;
+mod window_update;
 pub(crate) use run::run;

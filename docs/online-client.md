@@ -386,7 +386,9 @@ four-image channel streams decoded textures to the UI. Each event-loop pass
 uploads at most two textures, yielding after four milliseconds. World entry waits
 for both worker completion and the closed/drained texture channel. Cancellation
 closes that receiver, so a blocked old worker cannot publish into a later session.
-The screen retains only the original Loading lettering and animated dots; stage/count details stay internal. The lettering crop loops independently of progress at the authored 30 Hz, with ten frames per dot state;
+The screen shows the original bar, pulsing tip and transparent Loading lettering.
+Stage and count details stay internal. The dots loop independently of progress
+at the authored 30 Hz, with ten frames per dot state, and
 there is no added preview timer or fabricated online success. Existing skipped
 map/non-image resources remain skipped and are cached as unavailable. Required
 character assets still fail explicitly. Headless `--check-online-world` now runs
@@ -425,9 +427,10 @@ uploads. Interactive loading smoothness and motion still require owner testing.
 Loading-lettering follow-up: all 169 workspace tests, Clippy, Windows checks and
 Windows/Linux builds pass. The headless preview now exports four online loading
 frames with progress held at 75%; consecutive images must differ. Pixel checks
-found zero changes across the stationary bar and changes in each lettering crop.
-The original and rewritten artwork were inspected. Only original gold lettering
-and its independent dots are visible; internal preparation status is not drawn.
+originally found zero changes across the stationary bar and changes in each
+lettering crop. The December 14 correction restores the seven-frame light
+at the end of the fill even while progress is stationary. See
+[the frontend notes](frontend-preview.md) for the role.dat layers and timing.
 
 ## Progress and scene stutter follow-up
 
@@ -657,3 +660,29 @@ exceeds server elapsed time. `sandbox-net::telemetry::tick_reply` and
 32-byte reply carrying `identity ^ client_ms` (`client_ms >= 1`, monotonic real-time
 elapsed ms), 16 random bytes, and the native GBK name checksum (`0x9d4b_5703` if
 `< 4` bytes, else `(name[0] ^ 0x23) | ((name[1] ^ 0x98) << 8)`).
+
+## NPC Profiles, Headgear Visibility, Map Layers, Audio & Weather (December 13)
+
+REA 7.1.0 on frozen `GameData.dll` (`f9201b407c2b278b4210d2323418e00be058df9ad0f524424814bdccfb09d4d2`), `RoleView.dll` (`bc675ae6f15b2723063a15f8c924e806a7426211081c11094516f5942cec3fc9`), and `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`):
+
+- **NPC `FixDir`, `Effect`, and `ASB`/`ADB` (`GameData.dll 0x100036a6`, `npc.rs`, `renderer/entities.rs`)**: Removed early rejections for `FixDir != 0`, `Effect != "none"`, and non-`(5, 6)` `ASB`/`ADB` blends. NPCs now apply `Blend::from_d3d(asb, adb)` (`depth_write = (asb == 5 && adb == 6)`), fixed facing `0` when `FixDir != 0`, and optional looping `3DEffect.ini` attachments in the NPC's `depth_group` (warning and skipping missing effect entries without failing the NPC).
+- **Headgear & Garment Visibility (`RoleView.dll 0x10001c76` `SetArmet` & `0x100029ab` `Draw`, `character.rs`)**: Replaced the provisional `117/118` rule with `resolve_head_key`: armor/garment `(kind / 1000) % 1000 == 137 && (20..=90).contains(&(kind % 100))` or `(kind / 10_000) % 100 == 18` suppresses both armet and hair; garment `(kind / 10_000) % 100 == 19` forces hair; armet families `117/118/177/178/141/142` and `112x8x` fall back to hair.
+- **PUX Multi-Layer Ground, Parallax, DMap Effects & Audio (`map.rs`, `world_effects.rs`, `world_audio.rs`, `audio.rs`, `renderer/frame.rs`, `renderer/overlays.rs`)**: Removed the flat-PUL restriction so PUX `cell_layers`/`texture_groups` and `DMap.additional_puzzle_layers` (`ParallaxLayer`, `parallax_origin`) render; `world_effects::load` loads `DMap.effect_objects` and `DMap.transformed_effect_objects` (skipping missing `3DEffect.ini` names); `WorldAudio::update_ambient` plays `DMap.sound_objects` with `ambient_gain` proximity & `interval_ms` scheduling on a background decode worker; `MovementAudio::combat` plays remote actor attack/death SFX with 19-cell `remote_gain` attenuation (capped at 4/frame); `1016` (`CMsgWeather`) drives `Renderer::draw_weather`.
+
+Automated tests verify `resolve_head_key`, `npc::Model` loading with `FixDir`/`Effect`/`ASB`/`ADB`, `parallax_origin`, `ambient_gain`, `remote_gain`, and `1016` weather decoding/clearing; live interactive visual/audio parity checks remain pending.
+
+## Bridge `.msk` Textures & Lab Localization/Rates (December 13 Follow-Up)
+
+- **`.msk` Map Object Textures (`assets.rs`, `MapScene.ani`)**: `Assets::image` resolves `.msk` paths (such as `data/map/mapobj/plain/plain/bridge05.msk`..`bridge07.msk` for Twin City bridges) via their sibling `.dds` / `.tga` / `.jpg` / `.bmp` texture in `data.wdf` (`msk_map_object_textures_resolve_sibling_dds`).
+- **Playtest Lab Rates & English City/Conductress Dialogs**: In the live `preservation-co-online` lab (`private-validation/server-lab/online-client-8a0e9ca21d55`), `cq_disdain` (`exp_factor`/`xp_exp_factor`) and `cq_magictype.need_exp` were scaled 10x further, `weapon-exp-10x.enabled` was set to `1000`, Conductress dialogs (`11361`/`11360`/`11362..11369`/`11366`/`11411..11462`/`16000`) and 185 `cq_action` rows were updated to canonical English city names (`Phoenix Castle`, `Ape City`, `Desert City`, `Bird Island`, `Mining Cave`, `Market`, `Twin City`), and `tools/localization/english-overrides.json` was updated to match.
+
+## December 14 Transfer Speed & Guild/Twin City Server Text
+
+- **Same-Map Relocation & Faster Cross-Map Transfers (`app/network.rs`, `online_world.rs`)**: `Event::World` relocates in-place without reloading when `self.map.id == world.location.map` (instant same-map Revive). Cross-map transfers use `sync_channel(64)`, a `64`-texture / `24 ms` per-frame drain budget (`16` / `8 ms` on initial login), a `1024.0` non-ground sprite preload margin (leaving far offscreen sprites to background streaming), and skip remote NPC model blocking and the `33 ms` draw throttle in `update_world_handoff` when `!gate.requires_loading_frame && gate.animations_warmed`.
+- **Guild & Twin City `cq_action` Cleanup (`preservation-co-online`)**: Backed up live MySQL to `cq-before-guild-text-fix.sql`, updated 184 `cq_action` rows replacing `Twin Dragon`/`Twin Dragons`/`Twin Long City` with `Twin City` and standalone `gang`/`gangs` with `guild`/`guilds` (preserving `GangStation*`, `Gangnam~Region`, and `gangwoods`), and added `"帮派": "guild"` to `tools/localization/english-overrides.json`.
+- **Desert City Conductress & Monster-Kill CP Rewards (`preservation-co-online`)**: Backed up live MySQL to `cq-before-desert-npc-and-cp-rewards.sql` (leaving `server/baseline/cq.sql` untouched). Renamed `cq_action 11413` (`Bird~Island. 10363`, which teleports to Mystic Castle entrance `1000 85 323`) to `Mystic~Castle. 10363` and replaced `"London"` in `11434`/`1212777` with `Mystic Castle`. Verified in `MsgServer.exe 0x4466ab`/`0x448729` (`type = 1001`, `e_money += N`) that `cq_monstertype.action` awards CPs (`attrib 30`) directly to the killer on death and chains via `id_next`; added `cq_action` rows `1950000000 + id` awarding `25..=100` CPs scaled by monster level (`1..=130`) across all 432 `attack_user = 3` monsters while preserving their prior `id_next` actions.
+
+## December 14 Bridge Depth Sorting, Mall Garments & Job Center PromoMerchant
+
+- **Bridge `C2DMapTerrainObjPart` Child Sorting (`Conquer.exe 0x48b224` / `0x4908a3` / `0x49070d`, `map.rs`, `renderer/mod.rs`, `renderer/frame.rs`)**: `MapScenePart` sprites are marked `scene_part: true` (distinct from cover `TerrainObject`s `scene_part: false`). In `order_world_objects`, actors, NPCs, floor items, and effects whose rounded tile satisfies `InMyBase` (`0x4908a3`: `x > tx - bw && x <= tx && y > ty - bh && y <= ty`) are attached into that `scene_part`'s `children` list (`0x49070d`) and rendered immediately after the bridge deck sprite so players never clip through bridges (`scene_part_bridge_renders_before_actors_in_its_footprint`).
+- **Shopping Mall Garments & Job Center `PromoMerchant` (`tools/server-lab/playtest-shops.sql`, `item_catalog.rs`)**: Added the 35 missing Shopping Mall (`ownerid = 2888`) garments from `Shop.dat` into `cq_goods`, added `PromoMerchant` (`id = 4999`, map `1004` at `(52, 50)`, `idxserver = -1`, `type = 1`, `sort = 1`) selling all 8 class promotion items (`1072031` @ `250`, `1072050` @ `300`, `1080001` @ `600`, `1088001` @ `13`, `721080` @ `1500`, `1088000` @ `215`, `721258` @ `135`, `721259` @ `150` CPs) with matching supplemental client catalog `4999`, renamed `35016` to `WuxingOven`, and updated WuxingOven's `5059000..5060477` dialog tree to match `Redux 3.05` (`[35016] WuxingOven.cs`) / `FelixCo 5721` English wording while preserving Enchant, Compose (`+1..+9` & `+9..+12`), and Craft Items (`+1 Stone`).

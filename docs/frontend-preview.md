@@ -299,9 +299,13 @@ abort asset preparation. Key repeat cannot turn the initial press into an exit.
 In the world, Escape opens the separate panel and clears held walking/queued
 jumps while allowing the current motion segment and world animations to finish.
 Its mouse/keyboard input takes priority over movement and minimap controls.
-Cancel/Escape returns to the world; OK/Enter exits. OfflineTG currently displays
-an in-game notice that training is unavailable in the local preview. It does not
-start a server operation or pretend to provide offline training.
+Cancel/Escape returns to the world; OK/Enter exits. An owner-requested `Logout`
+button styled from `Control.Ani`'s `Exercise` border/gradient sits beside
+`OfflineTG`, `OK`, and `Cancel` on `Dialog15` and disconnects back to the
+Login screen (`Event::Disconnect` -> `reset_online_session` + `return_login`).
+OfflineTG currently displays an in-game notice that training is unavailable in
+the local preview. It does not start a server operation or pretend to provide
+offline training.
 
 `--preview-screens` also exports `world-exit-dialog.png` and
 `world-offline-notice.png`. The small overlay is cached and uploaded only when
@@ -335,15 +339,32 @@ The debug game package uses optimization level 2 while retaining debug symbols,
 assertions and overflow checks. This keeps the cached CPU animation compositor
 within the frame budget; simulation and authored animation clocks remain separate.
 
-Loading lettering uses the existing original gold bitmap crop at authored
-(448,128), 128x64, centered under the bar. Its empty/one/two/three-dot states
-come from prepared frames 48/64/80/97 and run on their own 40-frame, 30 Hz cycle.
-The entire crop (including its background) replaces the progress-selected text,
-so a stationary bar cannot freeze the dots or retain dots from a previous state.
-No preparation phases/counts or replacement system-font label are displayed.
-This applies to both online loading and the independent offline preview.
+The November 30 recording 034311 at 00:11.5–00:12.5 shows a stationary bar
+with a moving light and changing dots. The exported role.dat sprite 150
+display list places the gradient (bitmap 132), bright core (134), rails
+(137 and 138), glow (140), dragon ends (130) and label (144) on separate
+layers. The rewrite composes these prepared images directly, including at
+zero progress. This skips the blank and dragons-only opening frames that
+could previously persist during a network stall.
+
+Sprite 143 plays seven alpha multipliers (256, 213, 171, 128, 171, 213,
+256 over 256) at 30 Hz. Sprite 149 clips transparent bitmap 144 to widths
+67.5, 71.5, 75.5 and 80 pixels over 40 frames at 30 Hz. Both loops run
+independently of progress. The client scales tip travel to the available
+width and keeps the lettering and end caps at authored size. These are
+local presentation clocks. No server message selects their frames.
 
 The bar eases toward reported progress with an 80ms response, never exceeding
 actual progress. Its visual easing cannot enter the world or change the offline
-3.5-second gate. Loading frame PNGs prefetch on a background job; the original
-lettering clock and appearance remain unchanged. No preparation text is shown.
+3.5-second gate. The seven PNG layers prefetch on a background job.
+No preparation text is shown.
+
+## Exit Dialog (`Dialog15`, `Logout` & `OfflineTG`)
+
+`crates/sandbox/src/world_dialog.rs` derives the `58x25` `Logout` button frames from
+`Control.Ani` `[Exercise]` (`data/interface/Style01/Exercise/Exercise.dds`), whose
+power-of-two padded surface is `128x32` with authored artwork in `0..78, 0..25`.
+`build_logout_frames` clamps the source bounds to `(78, 25)` so the right border
+samples `72..78` rather than transparent padding, and `View::render` uses
+`button_frame_index` (`usize::from(f.pressed == Some(action))`) so neither
+`OfflineTraining` nor `Logout` highlights on hover, matching `OK` and `Cancel`.

@@ -1,0 +1,168 @@
+use super::events::hotbar_key_index;
+use super::*;
+impl App {
+    pub(super) fn key_pressed(
+        &mut self,
+        event: winit::event::KeyEvent,
+        event_loop: &ActiveEventLoop,
+    ) {
+        if self.world_transfer && !self.world_ready {
+            return;
+        }
+        if self.front.page == frontend::Page::World
+            && !self.front.has_modal()
+            && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+            && !event.repeat
+        {
+            if self.world_ui.close() {
+                return;
+            }
+            if self
+                .world_ui
+                .status
+                .as_ref()
+                .is_some_and(|s| s.inspected_equipment.is_some())
+                && let Some(session) = &self.session
+            {
+                session.clear_inspected_equipment();
+                return;
+            }
+        }
+        if self.front.page == frontend::Page::World
+            && self.world_ui.editing()
+            && !self.front.has_modal()
+        {
+            if !event.repeat
+                || (self.world_ui.chat_editing()
+                    && !matches!(
+                        event.physical_key,
+                        PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape)
+                    ))
+            {
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                        let command = self.world_ui.accept();
+                        self.world_ui_command(command, event_loop);
+                    }
+                    PhysicalKey::Code(KeyCode::Backspace) => self.world_ui.bank_text("", true),
+                    _ => {
+                        if let Some(text) = event.text {
+                            self.world_ui.bank_text(&text, false);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if self.front.page == frontend::Page::World
+            && self.world_ui.modal()
+            && !self.front.has_modal()
+        {
+            if !event.repeat && event.physical_key == PhysicalKey::Code(KeyCode::Enter) {
+                let command = self.world_ui.accept();
+                self.world_ui_command(command, event_loop);
+            }
+            return;
+        }
+        if self.front.page == frontend::Page::World
+            && self.npc_dialog.visible()
+            && (self.npc_dialog.input_focused
+                || event.physical_key == PhysicalKey::Code(KeyCode::Escape))
+            && !self.front.has_modal()
+        {
+            if !event.repeat {
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Escape) => self.npc_answer(255),
+                    PhysicalKey::Code(KeyCode::Enter) => {
+                        if let Some((link, _, _)) = self.npc_dialog.page.input {
+                            if self.npc_dialog.input_focused {
+                                self.npc_answer(link);
+                            } else {
+                                self.npc_dialog.input_focused = true;
+                            }
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::Backspace) => self.npc_dialog.backspace(),
+                    _ => {
+                        if let Some(text) = event.text {
+                            self.npc_dialog.insert(&text);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if self.front.page != frontend::Page::World
+            || self.front.has_modal()
+            || event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+        {
+            self.front_key(&event, event_loop);
+            return;
+        }
+        if event.physical_key == PhysicalKey::Code(KeyCode::Enter) && !event.repeat {
+            self.world_ui.handle_social_enter();
+            return;
+        }
+        match event.physical_key {
+            PhysicalKey::Code(code)
+                if !event.repeat
+                    && let Some(index) = hotbar_key_index(
+                        code,
+                        self.modifiers.control_key(),
+                        self.modifiers.alt_key(),
+                        |i| self.world_ui.hotbar.slots[i].is_some(),
+                    ) =>
+            {
+                let command = self.world_ui.activate_hotbar(index);
+                self.world_ui_command(command, event_loop);
+            }
+            PhysicalKey::Code(code) if !event.repeat && format!("{code:?}").starts_with("Key") => {
+                let name = format!("{code:?}");
+                if let Some(key) = name.as_bytes().get(3).copied()
+                    && let Some(command) = self.world_ui.shortcut(key)
+                {
+                    self.world_ui_command(command, event_loop);
+                    if let Err(error) = self.world_ui.save() {
+                        self.front.notice = Some(error.to_string());
+                        self.front.edited();
+                    }
+                }
+            }
+            PhysicalKey::Code(KeyCode::Space) => {
+                self.pending_attack = None;
+                self.held = false;
+                self.queued_jump = None;
+                self.player.stop();
+                if let Some(session) = &self.session {
+                    session.stop();
+                }
+                self.online_goal = None;
+                self.pending_pickup = None;
+            }
+            PhysicalKey::Code(KeyCode::Slash) if !event.repeat => {
+                if self.front.online && self.is_ghost() {
+                    return;
+                }
+                self.player.running = !self.player.running;
+                self.world_ui.set_running(self.player.running);
+                if self.front.online
+                    && let Some((target, _, false)) = self.online_goal
+                {
+                    self.online_goal = None;
+                    self.pending_pickup = None;
+                    self.move_online_to(target, false);
+                }
+            }
+            PhysicalKey::Code(KeyCode::F6) if !event.repeat && self.modifiers.control_key() => {
+                self.fps_limit = match self.fps_limit {
+                    None => Some(30),
+                    Some(30) => Some(60),
+                    Some(60) => Some(144),
+                    _ => None,
+                };
+                self.next_redraw = Instant::now();
+            }
+            _ => {}
+        }
+    }
+}

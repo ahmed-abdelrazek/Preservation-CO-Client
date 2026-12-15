@@ -108,6 +108,23 @@ pub fn export_intro(root: &Path, assets: &mut Assets, directory: &Path) -> Resul
                 .save(directory.join(format!("intro-{label}-{name}.png")))?;
         }
     }
+    front.intro = None;
+    front.online = true;
+    front.page = Page::Loading(crate::frontend::Destination::Creation, Duration::ZERO);
+    view.set_viewport([1024., 768.]);
+    for (name, progress, ms) in [
+        ("empty", 0., 0),
+        ("bright", 0.22, 1400),
+        ("dim", 0.22, 1500),
+        ("full", 1., 2800),
+    ] {
+        front.online_progress = Some((progress, String::new()));
+        front.edited();
+        let frame = view.render(&front, Duration::from_millis(ms)).0;
+        image::imageops::crop_imm(frame, 0, 286, 1024, 192)
+            .to_image()
+            .save(directory.join(format!("loading-{name}.png")))?;
+    }
     std::fs::write(
         directory.join("checks.json"),
         serde_json::to_vec_pretty(

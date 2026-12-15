@@ -6,4 +6,9 @@ pub enum Kind {
     Pickup,
     Npc,
     Repair,
+    Attack,
+    Invite,
+    Trade,
+    Friend,
+    Inspect,
 }

@@ -1,0 +1,404 @@
+use super::*;
+impl App {
+    pub(super) fn right_mouse_press(&mut self, event_loop: &ActiveEventLoop) {
+        if self.world_ui.cancel_inspect() {
+            return;
+        }
+        if self.front.online && self.is_dead() {
+            return;
+        }
+        self.world_ui.close_pk_menu();
+        if self.npc_dialog.contains(self.cursor, self.viewport()) && !self.world_ui.modal() {
+            return;
+        }
+        if self.world_ui.repair_cursor() {
+            let command = self.world_ui.right_click(self.cursor, self.viewport());
+            self.world_ui_command(command, event_loop);
+            return;
+        }
+        if self.front.online
+            && !self.world_ui.contains(self.cursor, self.viewport())
+            && let Some(skill) = self.world_ui.selected_skill
+            && let (Some(renderer), Some(session)) = (&self.renderer, &self.session)
+            && !renderer.minimap_contains(self.cursor)
+        {
+            if let Some(status) = session.status(None)
+                && !self.world_ui.skill_enabled_for(&status, skill)
+            {
+                self.world_ui.update(status);
+                return;
+            }
+            let scene = renderer::Scene {
+                map: &self.map,
+                character: &self.character,
+                portrait_character: None,
+                player: &self.player.pose(),
+                npcs: &self.npcs,
+            };
+            let target = renderer.actor_at(scene, self.cursor).unwrap_or(0);
+            let cursor = renderer.unzoom_cursor(self.cursor);
+            let camera = renderer.camera(&self.map, self.player.pose().position);
+            let p = self
+                .map
+                .unproject([cursor[0] + camera[0], cursor[1] + camera[1]])
+                .map(|n| n.round() as i32);
+            if let (Ok(x), Ok(y)) = (u16::try_from(p[0]), u16::try_from(p[1])) {
+                self.held = false;
+                self.online_goal = None;
+                self.pending_pickup = None;
+                self.queued_jump = None;
+                self.pending_attack = None;
+                session.stop();
+                let result = session
+                    .movement()
+                    .ok_or_else(|| -> Box<dyn std::error::Error> { "World is not ready".into() })
+                    .and_then(|movement| {
+                        self.world_ui.cast_target(
+                            skill,
+                            (movement.identity, movement.destination()),
+                            self.npcs
+                                .actors
+                                .records
+                                .get(&target)
+                                .map(|a| (target, a.position)),
+                            [x, y],
+                        )
+                    })
+                    .and_then(|(target, position)| session.cast(skill, target, position));
+                if let Err(error) = result {
+                    if let Some(status) = session.status(None)
+                        && !self.world_ui.skill_enabled_for(&status, skill)
+                    {
+                        self.world_ui.update(status);
+                        return;
+                    }
+                    self.front.notice = Some(error.to_string());
+                    self.front.edited();
+                }
+            }
+            return;
+        }
+        let command = self.world_ui.right_click(self.cursor, self.viewport());
+        self.end_attack_intent();
+        self.held = false;
+        self.world_ui_command(command, event_loop);
+    }
+    pub(super) fn left_mouse_input(&mut self, state: ElementState, event_loop: &ActiveEventLoop) {
+        if state == ElementState::Released {
+            self.held = false;
+        }
+        if state == ElementState::Pressed {
+            self.cancel_attack_intent();
+        }
+        if !self.focused {
+            return;
+        }
+        if self.world_transfer && !self.world_ready && self.front.page == frontend::Page::World {
+            return;
+        }
+        if self.front.page != frontend::Page::World || self.front.has_modal() {
+            let action = self.ui_hit();
+            if state == ElementState::Pressed {
+                self.ui_pressed = action;
+                self.front.pressed = action;
+                if self.front.history_open
+                    && !matches!(
+                        action,
+                        Some(frontend::Action::ChooseAccount(_) | frontend::Action::ToggleHistory)
+                    )
+                {
+                    self.front.history_open = false;
+                }
+                self.front.revision = self.front.revision.wrapping_add(1);
+            } else {
+                self.front.pressed = None;
+                self.front.revision = self.front.revision.wrapping_add(1);
+                let pressed = self.ui_pressed.take();
+                if let Some(action) = action.filter(|action| Some(*action) == pressed) {
+                    self.frontend_audio.click(
+                        self.audio.as_ref().and_then(|a| a.mixer()),
+                        self.front.page,
+                        action,
+                    );
+                    let event = self.front.apply(action, self.front_started.elapsed());
+                    self.front_event(event, event_loop);
+                }
+            }
+            return;
+        }
+        if self.modifiers.alt_key()
+            && !self.world_ui.dragging_footer_skill()
+            && !self.world_ui.contains(self.cursor, self.viewport())
+            && !self.npc_dialog.contains(self.cursor, self.viewport())
+        {
+            self.world_ui.pointer(self.cursor, self.viewport());
+            self.world_ui.highlight_chat(true);
+            if self.world_ui.chat_row_click(state == ElementState::Pressed) {
+                return;
+            }
+        }
+        if self.world_ui.contains(self.cursor, self.viewport())
+            && (!self.npc_dialog.contains(self.cursor, self.viewport()) || self.world_ui.modal())
+            || self.world_ui.pointer_captured()
+        {
+            self.held = false;
+            if state == ElementState::Pressed {
+                let viewport = self.viewport();
+                self.world_ui.press(self.cursor, viewport);
+            } else {
+                let floor = !self.world_ui.contains(self.cursor, self.viewport())
+                    && !self.npc_dialog.contains(self.cursor, self.viewport())
+                    && !self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.minimap_contains(self.cursor));
+                let [w, h] = self.viewport();
+                let floor = floor
+                    && (!self.world_ui.dragging_footer_skill()
+                        || ((0.0..w).contains(&self.cursor[0])
+                            && (0.0..h).contains(&self.cursor[1])));
+                if self.world_ui.button_released()
+                    && let Some(audio) = &mut self.audio
+                {
+                    audio.button_click();
+                }
+                let command = self.world_ui.release_at(floor);
+                self.world_ui_command(command, event_loop);
+                if let Err(error) = self.world_ui.save() {
+                    self.front.notice = Some(format!("Settings could not be saved: {error}"));
+                    self.front.edited();
+                }
+            }
+            return;
+        }
+        self.world_ui.close_pk_menu();
+        if self.npc_dialog.contains(self.cursor, self.viewport()) || self.npc_pressed.is_some() {
+            let hit = self.npc_dialog.hit(self.cursor, self.viewport());
+            if state == ElementState::Pressed {
+                self.npc_pressed = hit;
+            } else {
+                let pressed = self.npc_pressed.take();
+                if let Some(action) = hit.filter(|action| Some(*action) == pressed)
+                    && let Some(link) = self.npc_dialog.activate(action)
+                {
+                    if self
+                        .npc_dialog
+                        .page
+                        .input
+                        .as_ref()
+                        .is_some_and(|i| i.0 == link)
+                    {
+                        self.npc_dialog.input_focused = true;
+                    } else {
+                        self.npc_answer(link);
+                    }
+                }
+            }
+            return;
+        }
+        self.npc_dialog.input_focused = false;
+        if self.renderer.as_mut().is_some_and(|renderer| {
+            renderer.minimap_pointer(self.cursor, state == ElementState::Pressed)
+        }) {
+            if state == ElementState::Pressed {
+                self.pending_pickup = None;
+            }
+            self.held = false;
+            return;
+        }
+        if state == ElementState::Pressed && self.modifiers.shift_key() {
+            self.held = false;
+            let target = self.renderer.as_ref().and_then(|r| {
+                r.actor_at(
+                    renderer::Scene {
+                        map: &self.map,
+                        character: &self.character,
+                        portrait_character: None,
+                        player: &self.player.pose(),
+                        npcs: &self.npcs,
+                    },
+                    self.cursor,
+                )
+            });
+            if let Some(actor) = target.and_then(|id| self.npcs.actors.records.get(&id))
+                && actor.spawn.human()
+                && !actor.spawn.name().is_empty()
+            {
+                let position = actor.position;
+                self.world_ui.address_player(actor.spawn.name().to_owned());
+                self.move_cursor_or_face(Some(position));
+            } else if !self.front.online || !self.is_dead() {
+                self.move_cursor();
+            }
+            return;
+        }
+        if state == ElementState::Pressed
+            && self.front.online
+            && !self.is_dead()
+            && let Some(target) = self.renderer.as_ref().and_then(|r| {
+                r.actor_at(
+                    renderer::Scene {
+                        map: &self.map,
+                        character: &self.character,
+                        portrait_character: None,
+                        player: &self.player.pose(),
+                        npcs: &self.npcs,
+                    },
+                    self.cursor,
+                )
+            })
+        {
+            if self.world_ui.inspect_mode
+                && let Some(actor) = self.npcs.actors.records.get(&target)
+                && actor.spawn.human()
+            {
+                self.held = false;
+                self.world_ui.cancel_inspect();
+                if let Some(session) = &self.session
+                    && let Err(error) =
+                        session.inspect_equipment(target, actor.spawn.name().to_owned())
+                {
+                    let _ = session.push_system_notice(error.to_string());
+                }
+                return;
+            }
+            if let Some(pick) = self.world_ui.social_ui.target_pick.take() {
+                if let Some(session) = &self.session
+                    && let Some(actor) = self.npcs.actors.records.get(&target)
+                    && actor.spawn.human()
+                {
+                    let res = match pick {
+                        crate::enums::world_ui::TargetPick::AddFriend => {
+                            session.friend_action(target, 10, actor.spawn.name())
+                        }
+                        crate::enums::world_ui::TargetPick::AddPartner => {
+                            session.trade_buddy_action(target, 0, actor.spawn.name())
+                        }
+                        crate::enums::world_ui::TargetPick::TeamInvite => {
+                            session.team_action(4, target)
+                        }
+                        crate::enums::world_ui::TargetPick::TeamJoin => {
+                            session.team_action(1, target)
+                        }
+                        crate::enums::world_ui::TargetPick::Trade => {
+                            session.trade_action(1, target)
+                        }
+                    };
+                    if let Err(e) = res {
+                        self.front.notice = Some(e.to_string());
+                        self.front.edited();
+                    }
+                }
+                return;
+            }
+            self.held = false;
+            self.online_goal = None;
+            self.pending_pickup = None;
+            self.queued_jump = None;
+            if !self
+                .npcs
+                .actors
+                .records
+                .get(&target)
+                .is_some_and(|actor| self.world_ui.attack_target(actor))
+            {
+                return;
+            }
+            if let Some(session) = &self.session {
+                session.stop();
+                let clip = self
+                    .character
+                    .duration(Action::Attack)
+                    .clamp(Duration::from_millis(100), Duration::from_secs(5));
+                match session.chase(
+                    target,
+                    self.modifiers.control_key(),
+                    self.player.running,
+                    self.character.step_durations(),
+                    clip,
+                    self.world_ui
+                        .status
+                        .as_ref()
+                        .map_or(1, |s| self.world_ui.catalog.attack_reach(&s.items)),
+                ) {
+                    Ok(()) => self.pending_attack = Some(target),
+                    Err(error) => {
+                        self.front.notice = Some(error.to_string());
+                        self.front.edited();
+                    }
+                }
+            }
+            return;
+        }
+        if state == ElementState::Pressed
+            && self.front.online
+            && !self.is_dead()
+            && !self.modifiers.control_key()
+            && let Some(id) = self.renderer.as_ref().and_then(|r| {
+                r.ground_at(
+                    renderer::Scene {
+                        map: &self.map,
+                        character: &self.character,
+                        portrait_character: None,
+                        player: &self.player.pose(),
+                        npcs: &self.npcs,
+                    },
+                    self.cursor,
+                )
+            })
+        {
+            self.held = false;
+            self.cancel_auto_path();
+            self.online_goal = None;
+            self.pending_pickup = None;
+            self.queued_jump = None;
+            let target = self
+                .session
+                .as_ref()
+                .and_then(|s| s.status(None))
+                .and_then(|s| {
+                    s.ground
+                        .iter()
+                        .find(|i| i.identity == id)
+                        .map(|i| [i.x, i.y])
+                });
+            if let Some(target) = target {
+                let movement = self.session.as_ref().and_then(|s| s.movement());
+                if let Some(movement) = movement {
+                    self.move_online_to(target.map(i32::from), false);
+                    self.pending_pickup = Some(pickup::Intent::new(id, target, movement));
+                }
+            }
+            return;
+        }
+        if state == ElementState::Pressed
+            && self.front.online
+            && !self.is_dead()
+            && let Some(id) = self.renderer.as_ref().and_then(|r| {
+                r.npc_at(
+                    renderer::Scene {
+                        map: &self.map,
+                        character: &self.character,
+                        portrait_character: None,
+                        player: &self.player.pose(),
+                        npcs: &self.npcs,
+                    },
+                    self.cursor,
+                    self.clock.presentation_seconds(),
+                )
+            })
+        {
+            self.held = false;
+            self.cancel_auto_path();
+            self.online_goal = None;
+            self.pending_pickup = None;
+            self.queued_jump = None;
+            self.interact_npc(id);
+            return;
+        }
+        self.held = state == ElementState::Pressed;
+        if self.held {
+            self.move_cursor();
+        }
+    }
+}

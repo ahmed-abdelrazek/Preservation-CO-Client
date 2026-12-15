@@ -23,6 +23,17 @@ pub(crate) fn font() -> Result<Arc<fontdue::Font>> {
         system_font(&[fontdb::Family::Name("Arial"), fontdb::Family::SansSerif])
     })
 }
+pub(crate) fn serif_font() -> Result<Arc<fontdue::Font>> {
+    static FONT: CachedFont = OnceLock::new();
+    cached_font(&FONT, || {
+        system_font(&[
+            fontdb::Family::Name("Times New Roman"),
+            fontdb::Family::Name("Georgia"),
+            fontdb::Family::Serif,
+            fontdb::Family::SansSerif,
+        ])
+    })
+}
 pub(crate) fn monospace_font() -> Result<Arc<fontdue::Font>> {
     static FONT: CachedFont = OnceLock::new();
     cached_font(&FONT, || {
@@ -31,6 +42,34 @@ pub(crate) fn monospace_font() -> Result<Arc<fontdue::Font>> {
             fontdb::Family::Monospace,
         ])
     })
+}
+pub(crate) const CHAT_FONT: &[u8] = include_bytes!("../fonts/vazirmatn/Vazirmatn-Medium.ttf");
+pub(crate) fn chat_row_font() -> Result<Arc<fontdue::Font>> {
+    static FONT: CachedFont = OnceLock::new();
+    cached_font(&FONT, || {
+        Ok(fontdue::Font::from_bytes(
+            CHAT_FONT,
+            fontdue::FontSettings::default(),
+        )?)
+    })
+}
+pub(crate) fn write_chat(
+    image: &mut RgbaImage,
+    font: &fontdue::Font,
+    text: &str,
+    origin: [f32; 2],
+    size: f32,
+    color: [u8; 3],
+) {
+    if !crate::unicode_text::draw_spans(
+        image,
+        origin,
+        size,
+        &[(text, color)],
+        crate::unicode_text::Style::Chat,
+    ) {
+        write_sized(image, font, text, origin, size, color);
+    }
 }
 fn system_font(families: &[fontdb::Family<'_>]) -> Result<fontdue::Font> {
     system_font_style(families, fontdb::Style::Normal)
@@ -48,15 +87,27 @@ fn system_font_style(
     families: &[fontdb::Family<'_>],
     style: fontdb::Style,
 ) -> Result<fontdue::Font> {
+    system_font_weight(families, style, fontdb::Weight::NORMAL)
+}
+fn system_font_weight(
+    families: &[fontdb::Family<'_>],
+    style: fontdb::Style,
+    weight: fontdb::Weight,
+) -> Result<fontdue::Font> {
     let mut database = fontdb::Database::new();
     database.load_system_fonts();
-    let id = database
-        .query(&fontdb::Query {
-            families,
-            style,
-            ..Default::default()
-        })
-        .ok_or("No system sans-serif font available")?;
+    let Some(id) = database.query(&fontdb::Query {
+        families,
+        style,
+        weight,
+        ..Default::default()
+    }) else {
+        // Minimal Linux images may have no installed fonts at all.
+        return Ok(fontdue::Font::from_bytes(
+            CHAT_FONT,
+            fontdue::FontSettings::default(),
+        )?);
+    };
     Ok(database
         .with_face_data(id, |bytes, index| {
             fontdue::Font::from_bytes(
@@ -204,7 +255,7 @@ pub fn image_scaled(character: &Character, scale: f32) -> Result<RgbaImage> {
         ],
         size,
     );
-    if character.maximum_health == 0 {
+    if character.maximum_health == 0 || character.health == 0 {
         return Ok(image);
     }
     fill(&mut image, 102..154, 28..34, scale, Rgba([0, 0, 0, 255]));

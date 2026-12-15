@@ -9,6 +9,19 @@ use sandbox_data::{
 };
 
 pub use crate::enums::weapon_effects::Blend;
+impl Blend {
+    pub const fn from_d3d(asb: u32, adb: u32) -> Self {
+        match (asb, adb) {
+            (5, 6) => Self::Alpha,
+            (5, 2 | 7) => Self::Additive,
+            (3, 2 | 7) => Self::ColorAdditive,
+            (9, 2 | 7) => Self::DestAdditive,
+            (5, 9) => Self::AlphaDest,
+            (8, 4) => Self::InvDestInvSrc,
+            _ => Self::Alpha,
+        }
+    }
+}
 #[derive(Clone)]
 pub struct Timing {
     pub interval_ms: f32,
@@ -90,15 +103,7 @@ impl Catalog {
         for i in 0..amount {
             let object = number(&format!("EffectId{i}"))?;
             let texture = number(&format!("TextureId{i}"))?;
-            let blend = match (number(&format!("ASB{i}"))?, number(&format!("ADB{i}"))?) {
-                (5, 6) => Blend::Alpha,
-                (5, 2 | 7) => Blend::Additive,
-                (3, 2 | 7) => Blend::ColorAdditive,
-                (9, 2 | 7) => Blend::DestAdditive,
-                (5, 9) => Blend::AlphaDest,
-                (8, 4) => Blend::InvDestInvSrc,
-                _ => Blend::Alpha,
-            };
+            let blend = Blend::from_d3d(number(&format!("ASB{i}"))?, number(&format!("ADB{i}"))?);
             let doc = C3Document::parse(
                 &assets.read(
                     self.objects

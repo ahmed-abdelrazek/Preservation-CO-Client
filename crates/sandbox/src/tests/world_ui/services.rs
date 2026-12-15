@@ -1,0 +1,403 @@
+use super::*;
+#[test]
+fn double_clicking_equipped_item_cancels_latched_drag_and_unequips() {
+    let mut b = [0_u8; 44];
+    b[0] = 44;
+    b[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+    b[4..8].copy_from_slice(&77_u32.to_le_bytes());
+    b[8..12].copy_from_slice(&410_339_u32.to_le_bytes());
+    b[12] = 1;
+    b[16] = 1;
+    b[18] = 4; // Right-hand equipped
+    let equipped = sandbox_net::packet::ItemInfo::decode(&b).unwrap();
+    let mut bag_raw = b;
+    bag_raw[4..8].copy_from_slice(&78_u32.to_le_bytes());
+    bag_raw[18] = 0; // Bag item
+    let bag_item = sandbox_net::packet::ItemInfo::decode(&bag_raw).unwrap();
+
+    let now = std::time::Instant::now();
+    // Same equipped item clicked twice within 400 ms -> triggers unequip target.
+    assert_eq!(
+        super::input::double_click_equipped_target(
+            &DragSource::Owned(equipped.clone()),
+            Some(Action::Item(77)),
+            Some((77, now)),
+            now + std::time::Duration::from_millis(120),
+        ),
+        Some(77)
+    );
+    // Slow second click (>= 400 ms) or bag item does not trigger equipped unequip.
+    assert_eq!(
+        super::input::double_click_equipped_target(
+            &DragSource::Owned(equipped),
+            Some(Action::Item(77)),
+            Some((77, now)),
+            now + std::time::Duration::from_millis(500),
+        ),
+        None
+    );
+    assert_eq!(
+        super::input::double_click_equipped_target(
+            &DragSource::Owned(bag_item),
+            Some(Action::Item(78)),
+            Some((78, now)),
+            now + std::time::Duration::from_millis(100),
+        ),
+        None
+    );
+}
+#[test]
+fn revive_buttons_keep_normal_cursor() {
+    assert!(super::keeps_normal_cursor(Action::Revive));
+    assert!(super::keeps_normal_cursor(Action::ReviveHere));
+}
+
+#[test]
+fn shop_repair_keeps_hammer_cursor_active_everywhere_until_cancelled() {
+    assert!(View::repair_cursor_active(true, Some(Panel::Shop(2))));
+    assert!(!View::repair_cursor_active(false, Some(Panel::Shop(2))));
+    assert!(!View::repair_cursor_active(true, None));
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let mut assets = Assets::open(&root).unwrap();
+    if let Ok(mut view) = View::load(
+        &mut assets,
+        std::env::temp_dir().join("test-repair-prefs.json"),
+    ) {
+        let shop = view
+            .catalog
+            .shops
+            .iter()
+            .find_map(|(&id, shop)| (shop.currency == 0).then_some(id))
+            .expect("silver shop in the original catalog");
+        assert!(view.shop(shop, &mut assets));
+        assert!(!view.repair_cursor());
+        view.repair = true;
+        view.hover = None;
+        assert!(view.repair_cursor());
+        view.hover = Some(Action::ShopHelp);
+        assert!(view.repair_cursor());
+        let _ = view.right_click([0.0, 0.0], [1024.0, 768.0]);
+        assert!(!view.repair_cursor());
+    }
+}
+
+#[test]
+fn crafting_fuse_score_and_panels_match_native_assets() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let mut assets = Assets::open(&root).unwrap();
+    let fuse_bytes = assets.read("ini/fuse.ini").unwrap();
+    let fuse_table = super::crafting::parse_fuse_ini(&fuse_bytes);
+    assert_eq!(super::crafting::fuse_score(1_088_000, &fuse_table), 2000);
+    assert_eq!(super::crafting::fuse_score(1_088_001, &fuse_table), 300);
+    assert!(super::crafting::fuse_score(111_045, &fuse_table) > 0);
+
+    let control_ani = SectionCatalog::parse(&assets.read("ani/Control.Ani").unwrap());
+    for key in [
+        "Dialog26",
+        "Dialog55",
+        "Dialog54",
+        "Dialog51",
+        "Image510",
+        "Image511",
+        "Button260",
+        "Button540",
+        "Button541",
+        "Button542",
+        "Button555",
+    ] {
+        assert!(
+            control_ani.section(key).is_some(),
+            "Control.Ani missing {key}"
+        );
+    }
+
+    let mut craft_ui = super::crafting::CraftUiState {
+        fuse_table,
+        ..Default::default()
+    };
+    let mut raw = [0u8; 44];
+    raw[12..14].copy_from_slice(&100_u16.to_le_bytes());
+    raw[14..16].copy_from_slice(&100_u16.to_le_bytes());
+    let db = sandbox_net::packet::ItemInfo {
+        identity: 501,
+        kind: 1_088_000,
+        slot: 0,
+        mode: 1,
+        color: 3,
+        raw,
+    };
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::CraftItems, &db, &[]),
+        Ok(true)
+    );
+    assert_eq!(craft_ui.fuse_items, vec![501]);
+    assert!((craft_ui.fuse_probability(&[db]) - 20.0).abs() < 1e-3);
+    craft_ui.prune(&[]);
+    assert!(craft_ui.fuse_items.is_empty());
+
+    if let Ok(mut view) = View::load(
+        &mut assets,
+        std::env::temp_dir().join("test-craft-prefs.json"),
+    ) {
+        view.open_improve();
+        assert_eq!(view.panel, Some(Panel::Improve));
+        assert!(view.inventory);
+
+        view.open_enchant();
+        assert_eq!(view.panel, Some(Panel::Enchant));
+
+        view.open_craft_items(35016);
+        assert_eq!(view.panel, Some(Panel::CraftItems));
+        assert_eq!(view.craft_ui.fuse_npc, 35016);
+    }
+}
+
+#[test]
+fn improve_warns_and_blocks_equipment_needing_repair() {
+    let make_gear = |id: u32, cur: u16, max: u16| {
+        let mut raw = [0u8; 44];
+        raw[12..14].copy_from_slice(&cur.to_le_bytes());
+        raw[14..16].copy_from_slice(&max.to_le_bytes());
+        sandbox_net::packet::ItemInfo {
+            identity: id,
+            kind: 111_045,
+            slot: 0,
+            mode: 1,
+            color: 3,
+            raw,
+        }
+    };
+    let damaged_950 = make_gear(1, 950, 1000);
+    let damaged_999 = make_gear(2, 999, 1000);
+    let full = make_gear(3, 1000, 1000);
+    let zero = make_gear(4, 0, 0);
+    assert!(super::crafting::needs_repair(&damaged_950));
+    assert!(super::crafting::needs_repair(&damaged_999));
+    assert!(!super::crafting::needs_repair(&full));
+    assert!(!super::crafting::needs_repair(&zero));
+
+    let mut craft_ui = super::crafting::CraftUiState::default();
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Improve, &damaged_999, &[]),
+        Err(super::crafting::IMPROVE_REPAIR_NOTICE)
+    );
+    assert_eq!(craft_ui.improve_main, None);
+    assert_eq!(
+        craft_ui.assign_drop(Panel::Improve, Action::CraftMainSlot, &damaged_950, &[]),
+        Err(super::crafting::IMPROVE_REPAIR_NOTICE)
+    );
+    assert_eq!(craft_ui.improve_main, None);
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Improve, &full, &[]),
+        Ok(true)
+    );
+    assert_eq!(craft_ui.improve_main, Some(3));
+}
+
+#[test]
+fn compose_extra_gem_slots_only_unlock_above_plus_four() {
+    let make_item = |identity: u32, kind: u32, plus: u8| {
+        let mut raw = [0u8; 44];
+        raw[28] = plus;
+        sandbox_net::packet::ItemInfo {
+            identity,
+            kind,
+            slot: 0,
+            mode: 1,
+            color: 3,
+            raw,
+        }
+    };
+    let armor_p4 = make_item(1, 130_005, 4);
+    let armor_p5 = make_item(2, 130_005, 5);
+    let stone1 = make_item(10, 730_001, 1);
+    let stone2 = make_item(11, 730_001, 1);
+    let stone3 = make_item(12, 730_001, 1);
+    let gem1 = make_item(20, 700_001, 0);
+    let gem2 = make_item(21, 700_011, 0);
+    let owned_p4 = vec![
+        armor_p4.clone(),
+        stone1.clone(),
+        stone2.clone(),
+        stone3.clone(),
+        gem1.clone(),
+        gem2.clone(),
+    ];
+
+    let mut craft_ui = super::crafting::CraftUiState::default();
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &armor_p4, &owned_p4),
+        Ok(true)
+    );
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &stone1, &owned_p4),
+        Ok(true)
+    );
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &stone2, &owned_p4),
+        Ok(true)
+    );
+    // +4 item only has 2 minor slots; 3rd stone must not spill into slot 3.
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &stone3, &owned_p4),
+        Ok(false)
+    );
+    assert_eq!(craft_ui.compose_slots[3], None);
+    assert_eq!(craft_ui.compose_slots[4], None);
+    // Gems and stones cannot be dropped into extra slots while main is +4.
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(3),
+            &stone3,
+            &owned_p4
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(3),
+            &gem1,
+            &owned_p4
+        ),
+        Ok(false)
+    );
+
+    // +5 main unlocks bottom slots 3 & 4 for gems only.
+    let owned_p5 = vec![
+        armor_p5.clone(),
+        stone1.clone(),
+        stone2.clone(),
+        stone3.clone(),
+        gem1.clone(),
+        gem2.clone(),
+    ];
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(0),
+            &armor_p5,
+            &owned_p5
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &stone3, &owned_p5),
+        Ok(false)
+    );
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &gem1, &owned_p5),
+        Ok(true)
+    );
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(4),
+            &gem2,
+            &owned_p5
+        ),
+        Ok(true)
+    );
+    assert_eq!(craft_ui.compose_slots[3], Some(20));
+    assert_eq!(craft_ui.compose_slots[4], Some(21));
+
+    // Replacing slot 0 with a +4 item clears gem slots 3 & 4.
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(0),
+            &armor_p4,
+            &owned_p4
+        ),
+        Ok(true)
+    );
+    assert_eq!(craft_ui.compose_slots[3], None);
+    assert_eq!(craft_ui.compose_slots[4], None);
+}
+
+#[test]
+fn pk_mode_popup_and_action_panel_match_native_controls() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let Ok(mut view) = View::load(
+        &mut assets,
+        std::env::temp_dir().join("test-pk-action-prefs.json"),
+    ) else {
+        return;
+    };
+    assert_eq!(view.pk_mode(), 3);
+    assert_eq!(view.pk_mode_art(), "Button412");
+
+    view.set_inspect_mode(true);
+    let revision = view.revision;
+    assert!(view.cancel_inspect());
+    assert!(!view.inspect_mode);
+    assert_ne!(view.revision, revision);
+    assert!(!view.cancel_inspect());
+
+    let viewport = [1024., 768.];
+    let (action, rect, _) = view
+        .buttons()
+        .into_iter()
+        .find(|(a, _, _)| *a == Action::SkillTray)
+        .unwrap();
+    let [x, y, w, h] = placed_rect(view.panel, view.inventory, view.width, action, rect);
+    let slot = [x + w * 0.5, y + h * 0.5];
+    view.selected_skill = Some(1000);
+    view.press(slot, viewport);
+    view.pointer([slot[0] + 2., slot[1]], viewport);
+    view.release_at(false);
+    assert!(view.skills_open);
+    assert_eq!(view.selected_skill, Some(1000));
+    view.skills_open = false;
+    for floor in [false, true] {
+        view.press(slot, viewport);
+        view.pointer([500., 300.], viewport);
+        assert!(view.dragging_footer_skill());
+        assert!(view.pointer_captured());
+        assert!(matches!(view.release_at(floor), Command::None));
+        assert_eq!(view.selected_skill, (!floor).then_some(1000));
+        assert!(!view.pointer_captured());
+        assert!(!view.skills_open);
+    }
+
+    // Action panel must not contain a floating Vend/BoothOpen button.
+    view.actions_open = true;
+    assert!(
+        !view
+            .buttons()
+            .iter()
+            .any(|(action, _, _)| *action == Action::BoothOpen)
+    );
+    view.actions_open = false;
+
+    // Clicking the PK footer button opens Dialog 191 with all 4 modes.
+    let toggle_rect = view
+        .buttons()
+        .iter()
+        .find(|(a, _, _)| *a == Action::PkModeToggle)
+        .map(|(_, r, _)| *r)
+        .expect("PkModeToggle footer button");
+    let center = |r: [f32; 4]| [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5];
+    view.pointer(center(toggle_rect), [1024.0, 768.0]);
+    view.press(center(toggle_rect), [1024.0, 768.0]);
+    assert!(matches!(view.release(), Command::None));
+    assert!(view.pk_menu_open);
+
+    let peace_rect = view
+        .buttons()
+        .iter()
+        .find(|(a, _, _)| *a == Action::SetPkMode(1))
+        .map(|(_, r, _)| *r)
+        .expect("Peace mode choice");
+    assert!(view.contains(center(peace_rect), [1024.0, 768.0]));
+    view.pointer(center(peace_rect), [1024.0, 768.0]);
+    assert!(view.hand_cursor());
+    view.press(center(peace_rect), [1024.0, 768.0]);
+    assert!(matches!(view.release(), Command::SetPkMode(1)));
+    assert!(!view.pk_menu_open);
+}

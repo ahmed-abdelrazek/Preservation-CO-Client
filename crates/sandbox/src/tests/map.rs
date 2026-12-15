@@ -11,3 +11,10 @@ fn camera_stops_at_each_puzzle_edge_and_centers_small_maps() {
         [-256., -128.]
     );
 }
+
+#[test]
+fn parallax_origin_scales_camera_by_move_rate() {
+    use super::parallax_origin;
+    assert_eq!(parallax_origin([400.0, 200.0], 50, 25), [200.0, 50.0]);
+    assert_eq!(parallax_origin([400.0, 200.0], 0, 100), [0.0, 200.0]);
+}

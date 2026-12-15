@@ -1,0 +1,325 @@
+use super::*;
+impl Scene {
+    /// Native 0x4be685 delays a creature's death by the attacker's `DieDelay` record
+    /// (key built by 0x4b5351 from the attacker's body digit, its distance to the victim,
+    /// its weapon and its swing action), or 200 ms when no record matches.
+    ///
+    /// Assumptions: the attacker has already turned to face the victim (the native
+    /// attack command does that), so the relative direction is 0; the swing is action
+    /// 401 unless the attacker's latest action was a spell; the weapon code is the right
+    /// hand class, or any two-weapon code when a second weapon is held.
+    pub(super) fn die_delay(
+        &self,
+        attacker: u32,
+        from: Option<([f32; 2], u8)>,
+        to: Option<([f32; 2], u8)>,
+    ) -> u32 {
+        use sandbox_data::action_delay::DEFAULT_MS;
+        let (Some(table), Some((from, _)), Some((to, _))) = (self.action_delay.as_ref(), from, to)
+        else {
+            return DEFAULT_MS;
+        };
+        let facts = if attacker == self.local_identity {
+            self.hero_attacker
+        } else if let Some(actor) = self.records.get(&attacker) {
+            // Spawn equipment is garment, headgear, armor, right hand, left hand.
+            Attacker {
+                lookface: actor.spawn.lookface,
+                right: actor.spawn.equipment[3],
+                left: actor.spawn.equipment[4],
+            }
+        } else {
+            return DEFAULT_MS;
+        };
+        // A spell cast is not a melee swing: its action id has no record.
+        for (_, _, event) in self.events.iter().rev() {
+            match event {
+                sandbox_net::combat::Event::Spell(p) if p.actor == attacker => {
+                    return DEFAULT_MS;
+                }
+                sandbox_net::combat::Event::AttackStarted(p) if p.actor == attacker => break,
+                sandbox_net::combat::Event::Interaction(p)
+                    if p.actor == attacker && [2, 25].contains(&p.kind) =>
+                {
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let distance = (from[0] - to[0]).abs().max((from[1] - to[1]).abs()).round() as u32;
+        let body = facts.lookface % 10;
+        let weapon_class = |kind: u32| kind / 1000;
+        let dual = facts.right != 0 && (400..600).contains(&weapon_class(facts.left));
+        let delays = if dual {
+            table.dual(body, distance, 401)
+        } else {
+            table.single(body, distance, weapon_class(facts.right), 401)
+        };
+        delays.map_or(DEFAULT_MS, |d| d.die)
+    }
+    /// Fixes each newly received kill's presentation (native 0x4be685) from what is
+    /// known now: the fall direction (0x4b53fc), the severity type from the victim's
+    /// previous hit, and any knockback flight. Later movement must not change it.
+    pub(super) fn intake_deaths(
+        &mut self,
+        hero_position: [f32; 2],
+        hero_facing: u16,
+        open: &dyn Fn([i32; 2]) -> bool,
+    ) {
+        let hero = self.local_identity;
+        let latest = self.events.iter().map(|e| e.0).max().unwrap_or(0);
+        if latest < self.deaths_seen {
+            self.deaths_seen = 0;
+            self.deaths.clear();
+            self.souls.clear();
+            self.last_damage.clear();
+        }
+        self.souls
+            .retain(|s| s.started.elapsed().as_secs_f32() <= 3.5);
+        let mut fresh: Vec<(u64, Instant, sandbox_net::combat::Interaction)> = self
+            .events
+            .iter()
+            .filter(|(sequence, _, _)| *sequence > self.deaths_seen)
+            .filter_map(|(sequence, received, event)| match event {
+                sandbox_net::combat::Event::Interaction(p) if [2, 14].contains(&p.kind) => {
+                    Some((*sequence, *received, p.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        fresh.sort_by_key(|(sequence, _, _)| *sequence);
+        let place = |scene: &Self, id: u32| -> Option<([f32; 2], u8)> {
+            if id == hero {
+                Some((hero_position, (hero_facing % 8) as u8))
+            } else {
+                scene
+                    .records
+                    .get(&id)
+                    .map(|a| (a.position.map(f32::from), (a.facing % 8) as u8))
+            }
+        };
+        for (sequence, received, p) in fresh {
+            if p.kind == 2 {
+                // Native 0x4be685 remembers the last damaging hit on a creature
+                // (role+0xdac); the kill's severity is measured against it.
+                if p.value > 0 && p.target != hero {
+                    self.last_damage.insert(p.target, p.value);
+                }
+                continue;
+            }
+            let victim = p.target;
+            if p.actor >= 1_000_000
+                && victim < 1_000_000
+                && let Some((victim_pos, _)) = place(self, victim)
+            {
+                if self.souls.len() >= 32 {
+                    self.souls.remove(0);
+                }
+                self.souls.push(SoulFlight {
+                    victim_pos,
+                    killer: p.actor,
+                    started: received,
+                });
+            }
+            // An unknown attacker is native direction -1: the default 330/331 fall.
+            let direction = match (place(self, p.actor), place(self, victim)) {
+                (Some((from, _)), Some((to, facing))) => {
+                    death_direction(crate::motion_math::direction_towards(from, to), facing)
+                }
+                _ => 0,
+            };
+            let monster = self
+                .records
+                .get(&victim)
+                .and_then(|a| self.model(a).map(|m| (a, m.maximum_health, m.plain_death)));
+            let kind = match monster {
+                Some((_, maximum, plain)) if maximum > 0 => death_type(
+                    victim,
+                    self.last_damage.get(&victim).copied().unwrap_or(0),
+                    maximum,
+                    plain,
+                    p.value as u16,
+                    death_roll(victim, sequence),
+                ),
+                // Unknown capacity (an unmatched name): the plain fall, not a guess.
+                _ => 1,
+            };
+            let flight = match monster {
+                Some((actor, _, _)) if direction != 0 => plan_flight(
+                    kind,
+                    direction,
+                    actor.facing as u8 % 8,
+                    actor.position,
+                    open,
+                ),
+                _ => None,
+            };
+            let delay_ms = if victim >= 1_000_000 {
+                // Player victims get the command at once (0x4be685 posts it directly).
+                0
+            } else {
+                self.die_delay(p.actor, place(self, p.actor), place(self, victim))
+            };
+            self.deaths.insert(
+                victim,
+                Death {
+                    direction,
+                    flight,
+                    delay_ms,
+                },
+            );
+        }
+        self.deaths_seen = self.deaths_seen.max(latest);
+        if self.deaths.len() > 512 {
+            self.deaths
+                .retain(|id, _| *id == hero || self.records.contains_key(id));
+        }
+        if self.last_damage.len() > 512 {
+            self.last_damage
+                .retain(|id, _| self.records.contains_key(id));
+        }
+    }
+    /// Fall and corpse clips for `identity`'s received kill (native 0x4d68c6 and
+    /// 0x4d6b4e): the direction picks 330/331, 336/337, 332/333 or 334/335, and a
+    /// knockback kill throws the corpse along its planned path first.
+    pub fn death_actions(&self, identity: u32) -> Fall {
+        let Some(death) = self.deaths.get(&identity) else {
+            return Fall::plain(Action::Dead, Action::Corpse);
+        };
+        let delay = death.delay_ms as f32 / 1000.;
+        if let Some(flight) = death.flight {
+            return Fall {
+                air: flight.air,
+                landed: flight.landed,
+                travel: Some((flight.from.map(f32::from), flight.to.map(f32::from))),
+                delay,
+            };
+        }
+        let plain = match death.direction {
+            2 => Fall::plain(Action::DeadFront, Action::CorpseFront),
+            3 => Fall::plain(Action::DeadLeft, Action::CorpseLeft),
+            4 => Fall::plain(Action::DeadRight, Action::CorpseRight),
+            _ => Fall::plain(Action::Dead, Action::Corpse),
+        };
+        Fall { delay, ..plain }
+    }
+    /// Applies the native receipt-time rule to newly received hero hits/misses.
+    ///
+    /// Client 0x4be685 posts action 320/310 only if the hero is not already in a
+    /// walk/run/jump, hit or swing (0x4b4ad5/0x4b4b91). A blocked reaction is
+    /// discarded for good, so it cannot appear once the step or swing ends.
+    /// `hero` is the hero's current locomotion/idle pose and `position` its tile.
+    pub fn intake_hits(
+        &mut self,
+        hero: Action,
+        position: [f32; 2],
+        hero_facing: u16,
+        open: &dyn Fn([i32; 2]) -> bool,
+        model: &Character,
+        now: Instant,
+    ) {
+        self.intake_deaths(position, hero_facing, open);
+        let identity = self.local_identity;
+        self.intake_with(|scene| {
+            if hero.is_locomotion() {
+                return hero;
+            }
+            let swinging = scene.events.iter().any(|(_, received, event)| {
+                matches!(event, sandbox_net::combat::Event::AttackStarted(p) if p.actor == identity)
+                    && now.saturating_duration_since(*received)
+                        < sandbox_net::combat::attack_duration(
+                            model.duration(Action::Attack),
+                            scene.local_flags,
+                        )
+            });
+            if swinging {
+                return Action::Attack;
+            }
+            match scene.reaction(identity, position, model, now) {
+                Some((active @ (Action::Hit | Action::Hurt), _)) => active,
+                _ => hero,
+            }
+        });
+    }
+    /// `current` reports the hero's pose given the already-accepted presentation.
+    pub(super) fn intake_with(&mut self, mut current: impl FnMut(&Self) -> Action) {
+        let latest = self.events.iter().map(|e| e.0).max().unwrap_or(0);
+        if latest < self.intake_seen {
+            // Map/session reset restarted the sequence numbers.
+            self.intake_seen = 0;
+            self.spell_stun_triggered.clear();
+            self.suppressed.clear();
+        }
+        let identity = self.local_identity;
+        let fresh: Vec<(u64, Action)> = self
+            .events
+            .iter()
+            .filter(|(sequence, _, _)| *sequence > self.intake_seen)
+            .filter_map(|(sequence, _, event)| {
+                let reaction = match event {
+                    sandbox_net::combat::Event::Interaction(p)
+                        if p.target == identity && [2, 25].contains(&p.kind) =>
+                    {
+                        if p.value > 0 {
+                            Action::Hit
+                        } else {
+                            Action::Hurt
+                        }
+                    }
+                    _ => return None,
+                };
+                Some((*sequence, reaction))
+            })
+            .collect();
+        let mut ordered = fresh;
+        ordered.sort_by_key(|(sequence, _)| *sequence);
+        for (sequence, reaction) in ordered {
+            // Evaluate with the candidate excluded, so only earlier presentation counts.
+            self.suppressed.insert(sequence);
+            if crate::action::reaction_allowed(current(self), reaction) {
+                self.suppressed.remove(&sequence);
+            }
+        }
+        self.intake_seen = self.intake_seen.max(latest);
+        let live: HashSet<u64> = self.events.iter().map(|e| e.0).collect();
+        self.suppressed.retain(|sequence| live.contains(sequence));
+    }
+    /// Native `Conquer.exe 0x4921e2`: hostile `sort 1/3/4/5` spells stun the hero
+    /// in place with `Action::Hit` (`320`) once the spell lands, overriding active locomotion.
+    pub fn take_local_spell_stun(&mut self, model: &Character, now: Instant) -> Option<Instant> {
+        let live: HashSet<u64> = self.events.iter().map(|e| e.0).collect();
+        self.spell_stun_triggered
+            .retain(|sequence| live.contains(sequence));
+        let identity = self.local_identity;
+        let hit_duration =
+            sandbox_net::combat::locomotion_duration(model.duration(Action::Hit), self.local_flags);
+        let mut until = None;
+        for (sequence, received, event) in &self.events {
+            if self.spell_stun_triggered.contains(sequence) {
+                continue;
+            }
+            if let sandbox_net::combat::Event::Spell(p) = event
+                && p.actor != identity
+                && p.targets.iter().any(|t| t.0 == identity && t.1 > 0)
+                && let Some(d) = self
+                    .magic
+                    .as_ref()
+                    .and_then(|c| c.records.get(&(u32::from(p.skill), u32::from(p.level))))
+                && shows_presentation(d)
+                && [1, 3, 4, 5].contains(&d.sort())
+            {
+                let delay = self.flight(p, d).map_or_else(
+                    || (d.number(1116).min(60_000) + d.number(1580).min(60_000)) as f32 / 1000.,
+                    |(_, _, distance)| crate::projectile::arrival(distance),
+                );
+                let impact = *received + std::time::Duration::from_secs_f32(delay);
+                let end = impact + hit_duration;
+                if now >= impact && now < end {
+                    self.spell_stun_triggered.insert(*sequence);
+                    until = Some(until.map_or(end, |prev: Instant| prev.max(end)));
+                }
+            }
+        }
+        until
+    }
+}

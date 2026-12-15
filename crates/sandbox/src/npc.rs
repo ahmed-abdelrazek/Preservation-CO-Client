@@ -19,6 +19,11 @@ pub struct Part {
 pub struct Model {
     pub name: String,
     pub parts: Vec<Part>,
+    pub fix_dir: bool,
+    pub asb: u32,
+    pub adb: u32,
+    pub effect_parts: Vec<crate::character::Part>,
+    pub effect_particles: Vec<crate::weapon_effects::ParticleEffect>,
     interval: f32,
 }
 impl Model {
@@ -27,15 +32,23 @@ impl Model {
         let definition = catalog
             .section(&format!("NpcType{appearance}"))
             .ok_or("NPC appearance missing from npc.ini")?;
-        if definition.first("FixDir").unwrap_or("0") != "0" {
-            return Err("Fixed-direction NPC orientation is not verified yet".into());
-        }
-        if definition.first("Effect").unwrap_or("none") != "none"
-            || definition.first("ASB").unwrap_or("5") != "5"
-            || definition.first("ADB").unwrap_or("6") != "6"
-        {
-            return Err("NPC effect/blend requires a separate native presentation profile".into());
-        }
+        let fix_dir = definition
+            .first("FixDir")
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(0)
+            != 0;
+        let asb = definition
+            .first("ASB")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(5);
+        let adb = definition
+            .first("ADB")
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(6);
+        let effect_name = definition
+            .first("Effect")
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"));
         let object: u32 = definition
             .first("SimpleObjID")
             .ok_or("Missing NPC object")?
@@ -121,13 +134,40 @@ impl Model {
             .and_then(|i| read(16 + i * 20).ok())
             .unwrap_or(33)
             .max(5) as f32;
+        let (effect_parts, effect_particles) = if let Some(name) = effect_name {
+            match crate::weapon_effects::Catalog::load(assets)
+                .and_then(|effects| effects.named(assets, name, 0, &textures))
+            {
+                Ok((eparts, eparticles)) => {
+                    for p in &eparts {
+                        let _ = assets.image(&p.texture);
+                    }
+                    for p in &eparticles {
+                        let _ = assets.image(&p.texture);
+                    }
+                    (eparts, eparticles)
+                }
+                Err(error) => {
+                    eprintln!("NPC {appearance} effect {name:?} unavailable: {error}");
+                    (Vec::new(), Vec::new())
+                }
+            }
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Ok(Self {
             name: definition.first("Name").unwrap_or("").to_owned(),
             parts,
+            fix_dir,
+            asb,
+            adb,
+            effect_parts,
+            effect_particles,
             interval,
         })
     }
     pub fn vertices(&self, part: &Part, seconds: f32, facing: u16) -> Vec<([f32; 3], [f32; 2])> {
+        let facing = if self.fix_dir { 0 } else { facing };
         let frame =
             (seconds * 1000.0 / self.interval).rem_euclid(part.motion.frame_count.max(1) as f32);
         let palette: Vec<_> = (0..part.motion.bone_count)

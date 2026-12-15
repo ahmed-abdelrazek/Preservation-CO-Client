@@ -31,6 +31,9 @@ if [[ "$action" = build-linux || "$action" = build-windows || "$action" = build-
     [[ "$action" != build-tools ]] || output="$REPO_ROOT/dist/tools/linux-x64"
     mkdir -p -- "$output"
     "$ENGINE" "${RUN[@]}" -v "$output:/artifacts:rw$LABEL" "$RUST_IMAGE" cp "/build/target/$target/$profile/$binary" "/artifacts/$binary"
+    if [[ "$package" = conquer-sandbox ]]; then
+        cp -- "$REPO_ROOT/crates/sandbox/fonts/vazirmatn/OFL.txt" "$output/Vazirmatn-OFL.txt"
+    fi
     printf '%s\n' "$output/$binary"
     exit 0
 fi

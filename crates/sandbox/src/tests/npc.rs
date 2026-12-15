@@ -23,3 +23,41 @@ fn full_cache_frees_appearances_no_visible_npc_uses() {
     scene.evict_unneeded();
     assert_eq!(scene.failed.len(), 3);
 }
+
+#[test]
+fn blend_from_d3d_and_npc_fixdir_effect_profiles_load() {
+    use crate::weapon_effects::Blend;
+    assert_eq!(Blend::from_d3d(5, 6), Blend::Alpha);
+    assert_eq!(Blend::from_d3d(5, 2), Blend::Additive);
+    assert_eq!(Blend::from_d3d(3, 7), Blend::ColorAdditive);
+    assert_eq!(Blend::from_d3d(9, 2), Blend::DestAdditive);
+    assert_eq!(Blend::from_d3d(5, 9), Blend::AlphaDest);
+    assert_eq!(Blend::from_d3d(8, 4), Blend::InvDestInvSrc);
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let catalog = SectionCatalog::parse(&assets.read("ini/npc.ini").unwrap());
+    let mut checked = 0;
+    for section in catalog.sections() {
+        let fix_dir = section.first("FixDir").unwrap_or("0") != "0";
+        let effect = section.first("Effect").unwrap_or("none");
+        let asb = section.first("ASB").unwrap_or("5");
+        let adb = section.first("ADB").unwrap_or("6");
+        if (fix_dir || !effect.eq_ignore_ascii_case("none") || asb != "5" || adb != "6")
+            && let Some(id) = section
+                .name
+                .strip_prefix("NpcType")
+                .and_then(|s| s.parse::<u16>().ok())
+            && let Ok(model) = Model::load(&mut assets, id)
+        {
+            assert_eq!(model.fix_dir, fix_dir);
+            checked += 1;
+            if checked >= 3 {
+                break;
+            }
+        }
+    }
+    assert!(checked > 0);
+}

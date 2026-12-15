@@ -30,6 +30,38 @@ impl Renderer {
         let mut ground_draws = Vec::new();
         let mut world_objects = Vec::new();
         let mut world_overlays = Vec::new();
+        for layer in &map.parallax_layers {
+            let layer_cam =
+                crate::map::parallax_origin(camera, layer.move_rate_x, layer.move_rate_y);
+            for sprite in &layer.sprites {
+                let p = [
+                    sprite.origin[0] - layer_cam[0],
+                    sprite.origin[1] - layer_cam[1],
+                ];
+                if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -256.0 || p[1] < -256.0 {
+                    continue;
+                }
+                let path = &sprite.frames
+                    [(time * 1000.0 / sprite.interval as f32) as usize % sprite.frames.len()];
+                self.texture(assets, path);
+                let Some(texture) = self.textures.get(path) else {
+                    continue;
+                };
+                let size = texture.size;
+                if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
+                    continue;
+                }
+                ground_draws.push(Draw {
+                    texture: path.clone(),
+                    vertices: quad(p, size, viewport),
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
+        }
         for sprite in &map.sprites {
             let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
             let margin = if sprite.depth == f32::NEG_INFINITY {
@@ -65,7 +97,9 @@ impl Renderer {
                 world_objects.push(WorldObject {
                     tile: sprite.tile,
                     base: sprite.base,
+                    scene_part: sprite.scene_part,
                     draws: vec![draw],
+                    children: Vec::new(),
                 });
             }
         }
@@ -81,7 +115,8 @@ impl Renderer {
                 continue;
             }
             let position = effect.position;
-            let batches = effect.model.sample(time);
+            let scale = effect.scale;
+            let batches = effect.model.sample_with_rotation(time, effect.rotation);
             let mut effect_draws = Vec::with_capacity(batches.len());
             for batch in batches {
                 self.texture(assets, &batch.texture);
@@ -92,8 +127,8 @@ impl Renderer {
                         .into_iter()
                         .map(|(p, uv, opacity)| Vertex {
                             position: clip(
-                                [origin[0] + p[0], origin[1] + p[1]],
-                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                                [origin[0] + p[0] * scale[0], origin[1] + p[1] * scale[1]],
+                                (0.5 + p[2] * scale[2] * 0.0005).clamp(0.001, 0.999),
                                 viewport,
                             ),
                             uv,
@@ -111,7 +146,9 @@ impl Renderer {
                 world_objects.push(WorldObject {
                     tile: position,
                     base: [1.0, 1.0],
+                    scene_part: false,
                     draws: effect_draws,
+                    children: Vec::new(),
                 });
             }
         }
@@ -166,7 +203,7 @@ impl Renderer {
                 blend: Blend::Alpha,
             });
         }
-        let (mut action, mut action_progress) =
+        let (base_action, base_progress) =
             player
                 .action_elapsed
                 .map_or((player.action, player.progress), |elapsed| {
@@ -174,67 +211,16 @@ impl Renderer {
                         .action
                         .presentation(elapsed, character.duration(player.action).as_secs_f32())
                 });
-        let mut attack_facing = player.facing;
-        for (_, received, event) in scene.npcs.actors.events.iter().rev() {
-            if let sandbox_net::combat::Event::Interaction(p) = event
-                && p.target == scene.npcs.local_identity
-                && p.kind == 14
-                && character.health == 0
-            {
-                action = scene
-                    .npcs
-                    .actors
-                    .death_actions(scene.npcs.local_identity)
-                    .air;
-                action_progress = Some(
-                    (received.elapsed().as_secs_f32() / character.duration(action).as_secs_f32())
-                        .min(1.),
-                );
-                break;
-            }
-            if let sandbox_net::combat::Event::AttackStarted(p) = event
-                && p.actor == scene.npcs.local_identity
-            {
-                let elapsed = received.elapsed().as_secs_f32();
-                let attack = crate::action::Action::Attack;
-                if !crate::action::reaction_allowed(action, attack) {
-                    // Still stepping: the movement pose wins, never a swing pose
-                    // that would slide along the steps.
-                    break;
-                }
-                let duration = sandbox_net::combat::attack_duration(
-                    character.duration(attack),
-                    scene.npcs.actors.local_flags,
-                )
-                .as_secs_f32();
-                if elapsed < duration {
-                    action = attack;
-                    action_progress = Some(elapsed / duration);
-                    if let Some(target) = scene.npcs.actors.records.get(&p.target) {
-                        let direction = crate::motion_math::direction_towards(
-                            player.position,
-                            target.position.map(f32::from),
-                        );
-                        attack_facing = -(f32::from(direction) + 1.) * std::f32::consts::FRAC_PI_4;
-                    }
-                }
-                break;
-            }
-        }
-        if !matches!(
-            action,
-            crate::action::Action::Dead | crate::action::Action::Corpse
-        ) && let Some((reaction, progress)) = scene.npcs.actors.reaction(
-            scene.npcs.local_identity,
+        let (action, action_progress, attack_facing) = scene.npcs.actors.hero_combat_pose(
+            base_action,
+            base_progress,
             player.position,
+            player.facing,
             character,
+            local_ghost,
+            character.health,
             std::time::Instant::now(),
-        ) && crate::action::reaction_allowed(action, reaction)
-        {
-            action = reaction;
-            action_progress = Some(progress);
-            attack_facing = player.facing;
-        }
+        );
         let cool = character.cool_sample(player.action, player.action_elapsed, player.cool_echo);
         let mut hero_meshes = Vec::new();
         for (part, part_time) in character.parts.iter().map(|part| (part, time)).chain(
@@ -325,7 +311,9 @@ impl Renderer {
             world_objects.push(WorldObject {
                 tile: player.position,
                 base: [1.0, 1.0],
+                scene_part: false,
                 draws: hero_draws,
+                children: Vec::new(),
             });
         }
         if !self.textures.contains_key("@label") {
@@ -347,6 +335,12 @@ impl Renderer {
             scissor: None,
             blend: Blend::Alpha,
         });
+        self.draw_speech(
+            "",
+            [origin[0], origin[1] - 122.],
+            viewport,
+            &mut world_overlays,
+        );
         // Magnify only the scene around the player's ground position. HUD,
         // minimap, cursors and dialogs below remain in window coordinates.
         self.draw_ground(assets, scene, &mut world_objects, &mut world_overlays);
@@ -368,6 +362,9 @@ impl Renderer {
         let mut draws = ground_draws;
         for object in order_world_objects(world_objects) {
             draws.extend(object.draws);
+            for child in object.children {
+                draws.extend(child.draws);
+            }
         }
         draws.extend(world_overlays);
         let anchor = clip(ground, 0., viewport);
@@ -379,243 +376,7 @@ impl Renderer {
                 }
             }
         }
-        if !self.textures.contains_key("@build") {
-            self.upload("@build", crate::labels::build_banner(&self.server_name)?);
-        }
-        draws.push(Draw {
-            texture: "@build".into(),
-            vertices: {
-                // Texture pixels are physical: draw 1:1 on whole device pixels.
-                let size = self.textures["@build"].size.map(|v| v / self.scale);
-                let origin = [4.0, 3.0].map(|v: f32| (v * self.scale).round() / self.scale);
-                quad(origin, size, viewport)
-            },
-            depth_test: false,
-            depth_write: false,
-            depth_group: 0,
-            scissor: None,
-            blend: Blend::Alpha,
-        });
-        if self.minimap_map != Some(map.id) {
-            self.minimap_map = Some(map.id);
-            self.minimap = None;
-            match crate::minimap::Minimap::load(assets, map.id) {
-                Ok(Some(minimap)) => {
-                    for (key, image) in &minimap.images {
-                        self.upload(key, image);
-                    }
-                    self.minimap = Some(minimap);
-                }
-                Ok(None) => {}
-                Err(error) => eprintln!("Minimap unavailable: {error}"),
-            }
-        }
-        if self.minimap_visible
-            && let Some(minimap) = &self.minimap
-        {
-            let quads = minimap.quads(map, player.position, camera, viewport);
-            let map_rect = quads.first().map(|q| q.rect);
-            for item in quads {
-                let mut vertices = quad(
-                    [item.rect[0], item.rect[1]],
-                    [item.rect[2], item.rect[3]],
-                    viewport,
-                );
-                for vertex in &mut vertices {
-                    vertex.uv = [
-                        item.uv[0] + vertex.uv[0] * item.uv[2],
-                        item.uv[1] + vertex.uv[1] * item.uv[3],
-                    ];
-                }
-                draws.push(Draw {
-                    texture: item.texture.into(),
-                    vertices,
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
-            if let Some(rect) = map_rect
-                && let Some(region_name) = self
-                    .minimap_region
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            {
-                let needs_upload = self
-                    .minimap_region_cached
-                    .as_ref()
-                    .is_none_or(|(cached, _)| cached != &region_name)
-                    || !self.textures.contains_key("@minimap-region");
-                if needs_upload && let Ok(font) = crate::labels::font() {
-                    let s = self.scale;
-                    let w = ((region_name.chars().count() as f32 * 8.0 + 12.0) * s).ceil() as u32;
-                    let h = (20.0 * s).ceil() as u32;
-                    let mut img = image::RgbaImage::new(w.max(16), h.max(16));
-                    crate::labels::write_sized(
-                        &mut img,
-                        font.as_ref(),
-                        &region_name,
-                        [2.0 * s, 2.0 * s],
-                        12.0 * s,
-                        [0, 0, 0],
-                    );
-                    crate::labels::write_sized(
-                        &mut img,
-                        font.as_ref(),
-                        &region_name,
-                        [1.0 * s, 1.0 * s],
-                        12.0 * s,
-                        [255, 255, 80],
-                    );
-                    let logical_size = [img.width() as f32 / s, img.height() as f32 / s];
-                    self.upload("@minimap-region", img);
-                    self.minimap_region_cached = Some((region_name, logical_size));
-                }
-                if let Some((_, size)) = self.minimap_region_cached {
-                    draws.push(Draw {
-                        texture: "@minimap-region".into(),
-                        vertices: quad([rect[0] + 6.0, rect[1] + 4.0], size, viewport),
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                }
-            }
-        }
-        let mut ui = Vec::new();
-        if let Some((_, rect)) = self.hud {
-            // Beneath the HUD image: open windows (Status, Inventory...) cover the icons.
-            self.draw_status_icons(assets, scene, time, &mut ui);
-            ui.push(Draw {
-                texture: "@hud".into(),
-                vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            });
-            if !self.equipment_slots.is_empty() {
-                let started = *self.equipment_started.get_or_insert(time);
-                for (i, (slot, count)) in self.equipment_slots.iter().enumerate() {
-                    let frame = quality_frame(time - started, *count);
-                    ui.push(Draw {
-                        texture: format!("@equipment-slot/{i}/{frame}"),
-                        vertices: quad([slot[0], slot[1]], [slot[2], slot[3]], viewport),
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                }
-            }
-            if let Some(portrait) = self.portrait_rect {
-                self.draw_portrait(assets, character, time, portrait, &mut ui)?;
-            }
-            if let Some((frame, r)) = self.hud_item_use {
-                ui.push(Draw {
-                    texture: format!("@item-use/{frame}"),
-                    vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
-            if let Some((frame, blocks)) = &self.hud_xp_blocks {
-                for r in blocks {
-                    ui.push(Draw {
-                        texture: format!("@xp-block/{frame}"),
-                        vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                }
-            }
-            if let Some((r, index)) = self.hud_xp_bar {
-                let mut vertices = quad([r[0], r[1]], [r[2], r[3]], viewport);
-                for vertex in &mut vertices {
-                    vertex.uv = [(index as f32 + 0.5) / 511., 0.5];
-                }
-                ui.push(Draw {
-                    texture: "@xp-bar".into(),
-                    vertices,
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
-            if self.hud_foreground {
-                ui.push(Draw {
-                    texture: "@hud-foreground".into(),
-                    vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
-            self.draw_xp_fire(assets, scene, &mut ui);
-            if let Some((name, started, looping)) = self.autorun_effect.clone() {
-                let anchor = [ground[0], ground[1] - 72.0 - player.height * 0.5];
-                self.draw_overlay_effect(assets, &name, started, looping, anchor, &mut ui);
-            }
-            if let Some((name, started)) = self.region_banner.clone() {
-                let anchor = [viewport[0] * 0.5, viewport[1] * 0.48];
-                self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);
-            }
-            self.draw_kill_counter(assets, ground, player.height, &mut ui);
-            let pointer_layers = self
-                .hud_tooltip
-                .map(|r| ("@hud-tooltip".to_owned(), r))
-                .into_iter()
-                .chain(self.hud_drag.clone());
-            for (texture, r) in pointer_layers {
-                ui.push(Draw {
-                    texture,
-                    vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
-        }
-        if let Some((image, revision, rect)) = overlay {
-            if self.world_dialog_revision != Some(revision) {
-                self.upload("@world-dialog", image);
-                self.world_dialog_revision = Some(revision);
-            }
-            let dialog = Draw {
-                texture: "@world-dialog".into(),
-                vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            };
-            if self.hud_above_dialog {
-                ui.insert(0, dialog);
-            } else {
-                ui.push(dialog);
-            }
-        }
-        draws.extend(ui);
+        self.draw_interface(assets, scene, time, overlay, ground, &mut draws)?;
         if self.stream.is_some() {
             let mut remaining = 8;
             for sprite in &map.sprites {

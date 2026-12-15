@@ -1,0 +1,396 @@
+use super::*;
+impl Renderer {
+    pub(super) fn texture(&mut self, assets: &mut Assets, path: &str) {
+        if self.textures.contains_key(path) || self.missing.contains(path) {
+            return;
+        }
+        if let Some(stream) = &mut self.stream {
+            stream.request(path);
+            return;
+        }
+        let image = match assets.image(path) {
+            Ok(image) => image,
+            Err(error) => {
+                eprintln!("Skipped texture {path}: {error}");
+                self.missing.insert(path.to_owned());
+                return;
+            }
+        };
+        self.upload(path, image);
+    }
+    pub fn prepare_texture(&mut self, path: &str, image: Option<image::RgbaImage>) {
+        if self.textures.contains_key(path) {
+            return;
+        }
+        if let Some(image) = image {
+            self.upload(path, image);
+        } else {
+            self.missing.insert(path.to_owned());
+        }
+    }
+    pub fn assets_ready(&self) -> bool {
+        self.stream.as_ref().is_none_or(|stream| stream.idle())
+    }
+    pub fn prepared_paths(&self) -> HashSet<String> {
+        self.textures
+            .keys()
+            .filter(|p| !p.starts_with('@'))
+            .cloned()
+            .collect()
+    }
+    pub fn set_map_effects(&mut self, effects: Vec<crate::world_effects::Instance>) {
+        self.map_effects = effects;
+    }
+    pub fn set_hud(
+        &mut self,
+        layers: crate::world_ui::GpuLayers<'_>,
+        rect: [f32; 4],
+        portrait: Option<[f32; 4]>,
+    ) {
+        let crate::world_ui::GpuLayers {
+            xp_bar,
+            xp_blocks: (block_art, blocks),
+            image,
+            foreground,
+            tooltip,
+            drag,
+            revision,
+            equipment,
+            status_effects,
+            item_use: (use_frames, activation),
+        } = layers;
+        self.hud_status = status_effects
+            .into_iter()
+            .map(|(name, r)| {
+                (
+                    name,
+                    [
+                        rect[0] + r[0] * rect[2] / image.width() as f32,
+                        rect[1] + r[1] * rect[3] / image.height() as f32,
+                        r[2] * rect[2] / image.width() as f32,
+                        r[3] * rect[3] / image.height() as f32,
+                    ],
+                )
+            })
+            .collect();
+        if xp_bar.is_some() && !self.textures.contains_key("@xp-bar") {
+            let palette = image::RgbaImage::from_fn(511, 1, |x, _| {
+                image::Rgba(crate::xp_timer::palette(x as usize))
+            });
+            self.upload("@xp-bar", palette);
+        }
+        self.hud_xp_bar = xp_bar.map(|(r, index)| {
+            (
+                [
+                    rect[0] + r[0] * rect[2] / image.width() as f32,
+                    rect[1] + r[1] * rect[3] / image.height() as f32,
+                    r[2] * rect[2] / image.width() as f32,
+                    r[3] * rect[3] / image.height() as f32,
+                ],
+                index,
+            )
+        });
+        if !block_art.is_empty() && !self.textures.contains_key("@xp-block/0") {
+            for (frame, art) in block_art.iter().enumerate() {
+                self.upload(&format!("@xp-block/{frame}"), art);
+            }
+        }
+        self.hud_xp_blocks = blocks.and_then(|(frame, positions)| {
+            let art = block_art.get(frame)?;
+            let (w, h) = (art.width() as f32, art.height() as f32);
+            Some((
+                frame,
+                positions
+                    .into_iter()
+                    .map(|p| {
+                        [
+                            rect[0] + p[0] * rect[2] / image.width() as f32,
+                            rect[1] + p[1] * rect[3] / image.height() as f32,
+                            w * rect[2] / image.width() as f32,
+                            h * rect[3] / image.height() as f32,
+                        ]
+                    })
+                    .collect(),
+            ))
+        });
+        if !self.textures.contains_key("@item-use/0") {
+            for (frame, image) in use_frames.iter().enumerate() {
+                self.upload(&format!("@item-use/{frame}"), image);
+            }
+        }
+        self.hud_item_use = activation.map(|(frame, r)| {
+            (
+                frame,
+                [
+                    rect[0] + r[0] * rect[2] / image.width() as f32,
+                    rect[1] + r[1] * rect[3] / image.height() as f32,
+                    r[2] * rect[2] / image.width() as f32,
+                    r[3] * rect[3] / image.height() as f32,
+                ],
+            )
+        });
+        if let Some((slots, slot_revision)) = equipment {
+            if self.equipment_revision != Some(slot_revision) {
+                for (i, slot) in slots.iter().enumerate() {
+                    for (frame, image) in slot.frames.iter().enumerate() {
+                        self.upload(&format!("@equipment-slot/{i}/{frame}"), image);
+                    }
+                }
+                self.equipment_revision = Some(slot_revision);
+                self.equipment_started = None;
+            }
+            self.equipment_slots = slots
+                .iter()
+                .map(|slot| {
+                    (
+                        [
+                            rect[0]
+                                + (slot.rect[0]
+                                    + if slot.rect[0] >= 754.0 {
+                                        image.width().saturating_sub(1024) as f32
+                                    } else {
+                                        0.0
+                                    })
+                                    * rect[2]
+                                    / image.width() as f32,
+                            rect[1] + slot.rect[1] * rect[3] / image.height() as f32,
+                            slot.rect[2] * rect[2] / image.width() as f32,
+                            slot.rect[3] * rect[3] / image.height() as f32,
+                        ],
+                        slot.frames.len(),
+                    )
+                })
+                .collect();
+        } else {
+            self.equipment_slots.clear();
+            self.equipment_started = None;
+        }
+        if self.hud.is_none_or(|(previous, _)| previous != revision) {
+            self.upload("@hud", image);
+            if let Some(image) = foreground {
+                self.upload("@hud-foreground", image);
+            }
+        }
+        self.hud_foreground = foreground.is_some();
+        // Pointer-following layers: `revision` covers the tooltip image, and
+        // only their position changes per pointer move.
+        let to_screen = |origin: [f32; 2], size: [u32; 2]| {
+            [
+                rect[0] + origin[0] * rect[2] / image.width() as f32,
+                rect[1] + origin[1] * rect[3] / image.height() as f32,
+                size[0] as f32 * rect[2] / image.width() as f32,
+                size[1] as f32 * rect[3] / image.height() as f32,
+            ]
+        };
+        if let Some((tip, origin)) = tooltip {
+            if self.tooltip_revision != Some(revision) {
+                self.upload("@hud-tooltip", tip);
+                self.tooltip_revision = Some(revision);
+            }
+            self.hud_tooltip = Some(to_screen(origin, [tip.width(), tip.height()]));
+        } else {
+            self.tooltip_revision = None;
+            self.hud_tooltip = None;
+        }
+        self.hud_drag = match drag {
+            Some((key, art, origin)) => {
+                if !self.textures.contains_key(&key) {
+                    self.upload(&key, art);
+                }
+                Some((key, to_screen(origin, [art.width(), art.height()])))
+            }
+            None => None,
+        };
+        self.portrait_rect = portrait;
+        self.hud = Some((revision, rect));
+    }
+    pub fn prepare_minimap(&mut self, map: u32, minimap: Option<crate::minimap::Minimap>) {
+        if let Some(minimap) = &minimap {
+            for (key, image) in &minimap.images {
+                self.upload(key, image);
+            }
+        }
+        self.minimap_map = Some(map);
+        self.minimap = minimap;
+    }
+    pub fn stop_streaming(&mut self) {
+        self.stream = None;
+    }
+    pub fn poll_gpu(&self) -> Result<()> {
+        self.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|error| format!("GPU warm-up poll failed: {error:?}"))?;
+        Ok(())
+    }
+    pub fn gpu_fence(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let fence = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let callback = fence.clone();
+        self.queue.on_submitted_work_done(move || {
+            callback.store(true, std::sync::atomic::Ordering::Release)
+        });
+        fence
+    }
+    pub fn warm_scene(&mut self, assets: &mut Assets, scene: Scene<'_>, time: f32) -> Result<()> {
+        if self.warm_target.is_none() {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("world-warmup"),
+                size: wgpu::Extent3d {
+                    width: self.config.width,
+                    height: self.config.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.warm_target = Some(texture.create_view(&Default::default()));
+        }
+        self.warming = true;
+        let result = self.draw(assets, scene, time, None);
+        self.warming = false;
+        result.map(|_| ())
+    }
+    pub fn enable_streaming(&mut self, assets: Assets) -> std::io::Result<()> {
+        self.stream = Some(crate::texture_stream::Stream::start(assets)?);
+        Ok(())
+    }
+    pub(super) fn upload(&mut self, path: &str, image: impl std::borrow::Borrow<image::RgbaImage>) {
+        let image: &image::RgbaImage = image.borrow();
+        if image.width() > self.device.limits().max_texture_dimension_2d
+            || image.height() > self.device.limits().max_texture_dimension_2d
+        {
+            self.missing.insert(path.to_owned());
+            return;
+        }
+        // Same-size refresh (animated front page, HUD revisions): write into
+        // the resident texture instead of creating a new texture, view and
+        // bind group every time.
+        if let Some(existing) = self.textures.get(path)
+            && existing.size == [image.width() as f32, image.height() as f32]
+        {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &existing.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                image.as_raw(),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * image.width()),
+                    rows_per_image: Some(image.height()),
+                },
+                wgpu::Extent3d {
+                    width: image.width(),
+                    height: image.height(),
+                    depth_or_array_layers: 1,
+                },
+            );
+            existing.used.set(self.frame);
+            return;
+        }
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: image.width(),
+                    height: image.height(),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            image.as_raw(),
+        );
+        let view = texture.create_view(&Default::default());
+        let sampler = if matches!(path, "@label" | "@build") {
+            &self.nearest_sampler
+        } else {
+            &self.linear_sampler
+        };
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        self.textures.insert(
+            path.to_owned(),
+            Texture {
+                texture,
+                bind,
+                size: [image.width() as f32, image.height() as f32],
+                used: std::cell::Cell::new(self.frame),
+            },
+        );
+    }
+    /// Marks resident textures as in use now, so a later trim keeps them.
+    pub fn touch_textures(&self, paths: &HashSet<String>) {
+        for path in paths {
+            if let Some(texture) = self.textures.get(path) {
+                texture.used.set(self.frame);
+            }
+        }
+    }
+    /// Frame counter for `trim_textures`; advances once per submitted frame.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+    /// Frees path-keyed textures (map, scene and actor art) that were neither
+    /// uploaded nor drawn since `floor`. Reserved `@` textures (HUD, labels,
+    /// shadow) are kept. Anything still needed is requested again on demand.
+    pub fn trim_textures(&mut self, floor: u64) -> usize {
+        let before = self.textures.len();
+        self.textures
+            .retain(|path, texture| path.starts_with('@') || texture.used.get() >= floor);
+        before - self.textures.len()
+    }
+    pub fn camera(&self, map: &Map, position: [f32; 2]) -> [f32; 2] {
+        let p = map.project(position);
+        let shifted = [p[0] + self.camera_pan[0], p[1] + self.camera_pan[1]];
+        crate::map::camera_origin(shifted, map.extent, self.logical())
+    }
+    pub fn scroll_zoom(&mut self, lines: f32) {
+        self.zoom.scroll(lines);
+    }
+    pub fn zoom_factor(&self) -> f32 {
+        self.zoom.factor()
+    }
+    pub fn unzoom_cursor(&self, position: [f32; 2]) -> [f32; 2] {
+        self.zoom.unzoom_about(position, self.zoom_anchor)
+    }
+    pub fn minimap_contains(&self, position: [f32; 2]) -> bool {
+        self.minimap_visible
+            && self
+                .minimap
+                .as_ref()
+                .is_some_and(|m| m.contains(position, self.logical()))
+    }
+    pub fn minimap_pointer(&mut self, position: [f32; 2], down: bool) -> bool {
+        if !self.minimap_visible {
+            return false;
+        }
+        let viewport = self.logical();
+        self.minimap
+            .as_mut()
+            .is_some_and(|minimap| minimap.pointer(position, down, viewport))
+    }
+}

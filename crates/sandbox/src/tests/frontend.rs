@@ -315,3 +315,16 @@ fn empty_fields_and_out_of_phase_actions_cannot_skip_flow() {
     f.return_login();
     assert_eq!(f.focus, Field::Account);
 }
+#[test]
+fn world_exit_dialog_logout_disconnects_and_returns_to_login() {
+    let mut f = front();
+    f.page = Page::World;
+    f.escape(Duration::ZERO);
+    assert_eq!(f.confirmation, Some(Confirmation::Exit));
+    assert!(matches!(
+        f.apply(Action::Logout, Duration::ZERO),
+        Event::Disconnect
+    ));
+    assert_eq!(f.page, Page::Login);
+    assert_eq!(f.confirmation, None);
+}

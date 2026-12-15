@@ -1,0 +1,382 @@
+use super::*;
+impl App {
+    pub(super) fn update_status(&mut self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let was_dead = self.is_dead();
+        if let Some(status) = session.status(self.world_ui.status.as_ref().map(|s| s.revision)) {
+            if let Some(renderer) = &mut self.renderer {
+                renderer.set_ground_names(
+                    status
+                        .ground
+                        .iter()
+                        .filter_map(|i| {
+                            Some((i.identity, self.world_ui.catalog.known_name(i.kind)?))
+                        })
+                        .collect(),
+                );
+                renderer.set_ground(
+                    status
+                        .ground
+                        .iter()
+                        .cloned()
+                        .map(|i| {
+                            let path = self.world_ui.catalog.floor_path(i.kind, i.color);
+                            (i, path)
+                        })
+                        .collect(),
+                );
+            }
+            self.world_ui.catalog.prepare_colored(
+                &mut self.assets,
+                status.items.iter().map(|i| (i.kind, i.color)),
+            );
+            if let Some(w) = &status.warehouse {
+                self.world_ui.catalog.prepare_colored(
+                    &mut self.assets,
+                    w.items.iter().map(|i| (i.kind, i.color())),
+                );
+            }
+            let old = self.world_ui.status.as_ref();
+            let rank = status
+                .broadcast_rank
+                .filter(|r| old.and_then(|s| s.broadcast_rank) != Some(*r));
+            let delivered = status.broadcasts.last().map(|m| m.id)
+                != old.and_then(|s| s.broadcasts.last()).map(|m| m.id);
+            if let Some((_, place)) = rank {
+                self.front.notice =
+                    Some(format!("Your message to broadcast ranks at {place} place"));
+                self.front.edited();
+            }
+            if (delivered || rank.is_some())
+                && let world_ui::Command::Queue { mine, index } = self.world_ui.broadcast_query()
+                && let Err(e) = session.broadcast_queue(mine, index)
+            {
+                self.front.notice = Some(e.to_string());
+                self.front.edited();
+            }
+            if let Some(peer) = self.world_ui.open_whisper_peer()
+                && status
+                    .whispers
+                    .iter()
+                    .any(|w| w.peer.eq_ignore_ascii_case(peer) && w.unread > 0)
+            {
+                session.mark_whisper_read(peer);
+            }
+            self.world_ui.update(status);
+        }
+        if !was_dead && self.is_dead() {
+            self.held = false;
+            self.online_goal = None;
+            self.queued_jump = None;
+            self.pending_pickup = None;
+            self.player.stop();
+            session.stop();
+            if self.npc_dialog.visible() {
+                let _ = session.answer(self.npc_dialog.page.revision, 255, "");
+            }
+            self.auto_path = None;
+            self.autorun_started = None;
+            self.pending_attack = None;
+            session.cancel_chase();
+            if self.world_ui.service().is_some() {
+                self.world_ui.close();
+            }
+        }
+        if self.is_ghost() {
+            if self.pre_ghost_running.is_none() {
+                self.pre_ghost_running = Some(self.player.running);
+            }
+            if self.player.running {
+                self.player.running = false;
+                self.world_ui.set_running(false);
+            }
+        } else if let Some(saved) = self.pre_ghost_running.take() {
+            self.player.running = saved;
+            self.world_ui.set_running(saved);
+        }
+        if self
+            .appearance_job
+            .as_ref()
+            .is_some_and(|job| job.is_finished())
+        {
+            let result = self
+                .appearance_job
+                .take()
+                .expect("finished appearance job")
+                .join();
+            if self.world_ui.status.as_ref().map(|s| s.appearance_revision)
+                == self.appearance_revision
+            {
+                match result {
+                    Ok(Ok(appearance)) => {
+                        self.character = appearance.character;
+                        self.portrait_character = appearance.portrait_character;
+                        if let Some(renderer) = &mut self.renderer {
+                            for (path, image) in appearance.textures {
+                                renderer.prepare_texture(&path, Some(image));
+                            }
+                            renderer.reset_character();
+                        }
+                        if let Some(audio) = &mut self.audio {
+                            audio.apply(appearance.audio);
+                        }
+                    }
+                    _ => {
+                        self.front.notice=Some("The server changed your appearance, but its assets could not be loaded.".into());
+                        self.front.edited();
+                    }
+                }
+            }
+        }
+        let Some(status) = &self.world_ui.status else {
+            return;
+        };
+        if self.world_ready
+            && self.appearance_job.is_none()
+            && Some(status.appearance_revision) != self.appearance_revision
+            && let Some(movement) = session.movement()
+        {
+            let world = sandbox_net::packet::World {
+                character: status.character.clone(),
+                items: status.items.clone(),
+                location: movement.location,
+            };
+            let flags = status.attributes.get(&26).copied().unwrap_or(0);
+            let root = self.asset_root.clone();
+            self.appearance_revision = Some(status.appearance_revision);
+            self.appearance_job = Some(std::thread::spawn(move || {
+                online_world::Appearance::prepare_with_flags(&root, &world, flags)
+                    .map_err(|e| e.to_string())
+            }));
+        }
+        let health = status
+            .attributes
+            .get(&0)
+            .copied()
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32;
+        let maximum = self
+            .world_ui
+            .maximum_health()
+            .unwrap_or(0)
+            .min(u32::MAX as u64) as u32;
+        if (self.character.health, self.character.maximum_health) != (health, maximum) {
+            self.character.health = health;
+            self.character.maximum_health = maximum;
+            if let Some(renderer) = &mut self.renderer {
+                renderer.reset_character();
+            }
+        }
+    }
+    pub(super) fn ui_hit(&self) -> Option<frontend::Action> {
+        if self.front.page == frontend::Page::World {
+            world_dialog::hit(&self.front, self.cursor, self.viewport())
+        } else {
+            frontend_view::hit(&self.front, self.cursor, self.viewport())
+        }
+    }
+    pub(super) fn viewport(&self) -> [f32; 2] {
+        self.window.as_ref().map_or([1024.0, 768.0], |w| {
+            let size = w.inner_size();
+            display_scale::logical_size([size.width, size.height], self.scale)
+        })
+    }
+    pub(super) fn front_event(&mut self, event: frontend::Event, event_loop: &ActiveEventLoop) {
+        match event {
+            frontend::Event::None => {}
+            frontend::Event::Disconnect => self.reset_online_session(),
+            frontend::Event::Connect(login) => {
+                self.reset_online_session();
+                match sandbox_net::session::Session::start(
+                    self.asset_root.join("Conquer.exe"),
+                    login,
+                ) {
+                    Ok(session) => self.session = Some(session),
+                    Err(error) => {
+                        self.front.return_login();
+                        self.front.error = Some(format!("Could not start connection: {error}"));
+                    }
+                }
+            }
+            frontend::Event::Exit => event_loop.exit(),
+            frontend::Event::SaveHistory => {
+                if let Err(error) = account_history::write(&self.profile_path, &self.front.history)
+                {
+                    self.front.error = Some(format!("Could not save account history: {error}"));
+                    self.front.revision += 1;
+                }
+            }
+            frontend::Event::Prepare(created) => {
+                self.world_ready = false;
+                let root = self.asset_root.clone();
+                self.character_job = Some(std::thread::spawn(move || {
+                    if ![10, 20, 40, 100].contains(&created.profession) {
+                        return Err("Invalid starting profession".into());
+                    }
+                    let mut assets = Assets::open(&root).map_err(|e| e.to_string())?;
+                    let mut character = character::Character::load_preview(
+                        &mut assets,
+                        created.body,
+                        created.profession,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    character.name = created.name;
+                    Ok(character)
+                }));
+            }
+            frontend::Event::CreateOnline(created) => {
+                let body = created.body + if created.body <= 2 { 2000 } else { 1000 };
+                let result = self
+                    .session
+                    .as_ref()
+                    .ok_or("Creation session is closed")
+                    .and_then(|session| {
+                        session
+                            .create_character(&created.name, body as u16, created.profession)
+                            .map_err(|_| "Character creation request was not accepted")
+                    });
+                if let Err(error) = result {
+                    self.front.page = frontend::Page::Details;
+                    self.front.error = Some(error.into());
+                }
+            }
+        }
+    }
+    pub(super) fn front_key(
+        &mut self,
+        event: &winit::event::KeyEvent,
+        event_loop: &ActiveEventLoop,
+    ) {
+        let now = self.front_started.elapsed();
+        let page = self.front.page;
+        if self.front.has_modal()
+            && !matches!(
+                event.physical_key,
+                PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape)
+            )
+        {
+            return;
+        }
+        match event.physical_key {
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !event.repeat => {
+                let cue = if self.front.has_modal() {
+                    self.front.modal_action()
+                } else if self.front.history_open {
+                    frontend::Action::ChooseAccount(self.front.history_index)
+                } else {
+                    match self.front.page {
+                        frontend::Page::Login => frontend::Action::Login,
+                        frontend::Page::Class => frontend::Action::Next,
+                        frontend::Page::Details => frontend::Action::Create,
+                        _ => frontend::Action::Accept,
+                    }
+                };
+                self.frontend_audio.click(
+                    self.audio.as_ref().and_then(|a| a.mixer()),
+                    self.front.page,
+                    cue,
+                );
+                let action = self.front.enter(now);
+                self.front_event(action, event_loop);
+            }
+            PhysicalKey::Code(KeyCode::Escape) if !event.repeat => {
+                if self.front.has_modal() {
+                    self.frontend_audio.click(
+                        self.audio.as_ref().and_then(|a| a.mixer()),
+                        page,
+                        frontend::Action::DialogCancel,
+                    );
+                }
+                self.ui_pressed = None;
+                self.front.pressed = None;
+                if page == frontend::Page::World {
+                    self.held = false;
+                    self.queued_jump = None;
+                    self.player.stop();
+                    if let Some(session) = &self.session {
+                        session.stop();
+                    }
+                    self.online_goal = None;
+                    self.cancel_auto_path();
+                    self.pending_pickup = None;
+                }
+                let event = self.front.escape(now);
+                self.front.hover = self.ui_hit();
+                self.front_event(event, event_loop);
+            }
+            PhysicalKey::Code(KeyCode::Tab) => self.front.tab(self.modifiers.shift_key()),
+            PhysicalKey::Code(KeyCode::ArrowDown | KeyCode::ArrowUp)
+                if self.front.page == frontend::Page::Login
+                    && self.front.focus == frontend::Field::Account =>
+            {
+                if !self.front.history_open {
+                    self.front.history_open = true;
+                    self.front.history_index = 0;
+                } else if !self.front.history.is_empty() {
+                    let len = self.front.history.len();
+                    self.front.history_index =
+                        if event.physical_key == PhysicalKey::Code(KeyCode::ArrowDown) {
+                            (self.front.history_index + 1) % len
+                        } else {
+                            (self.front.history_index + len - 1) % len
+                        };
+                }
+                self.front.edited();
+            }
+            _ => {
+                let control = self.modifiers.control_key();
+                let visual = self.front.focus != frontend::Field::Password;
+                if let Some(input) = self.front.input() {
+                    match event.physical_key {
+                        PhysicalKey::Code(KeyCode::Backspace) => input.backspace(),
+                        PhysicalKey::Code(KeyCode::Delete) => input.delete(),
+                        PhysicalKey::Code(KeyCode::ArrowLeft) => {
+                            if let Some(caret) = visual
+                                .then(|| {
+                                    unicode_text::visual_move(&input.value, input.caret, false)
+                                })
+                                .flatten()
+                            {
+                                input.caret = caret;
+                                input.selected = false;
+                            } else {
+                                input.left();
+                            }
+                        }
+                        PhysicalKey::Code(KeyCode::ArrowRight) => {
+                            if let Some(caret) = visual
+                                .then(|| unicode_text::visual_move(&input.value, input.caret, true))
+                                .flatten()
+                            {
+                                input.caret = caret;
+                                input.selected = false;
+                            } else {
+                                input.right();
+                            }
+                        }
+                        PhysicalKey::Code(KeyCode::Home) => {
+                            input.caret = 0;
+                            input.selected = false;
+                        }
+                        PhysicalKey::Code(KeyCode::End) => {
+                            input.caret = input.value.len();
+                            input.selected = false;
+                        }
+                        PhysicalKey::Code(KeyCode::KeyA) if control => input.selected = true,
+                        _ if !control && !self.modifiers.alt_key() => {
+                            if let Some(text) = &event.text {
+                                self.frontend_audio
+                                    .typing(self.audio.as_ref().and_then(|a| a.mixer()), page);
+                                input.insert(text);
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.front.edited();
+                }
+            }
+        }
+    }
+}

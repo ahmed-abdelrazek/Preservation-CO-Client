@@ -18,6 +18,9 @@ pub struct Item {
     plus: u8,
     pub description: String,
     requirements: [u32; 4],
+    req_sex: u32,
+    req_vitality: u32,
+    req_spirit: u32,
     handling: [u32; 2],
     recovery: [u32; 2],
     flags: u32,
@@ -83,6 +86,9 @@ impl Catalog {
                     sockets: [number(24)?.try_into()?, number(25)?.try_into()?],
                     plus: number(28)?.try_into()?,
                     requirements: [number(2)?, number(3)?, number(6)?, number(7)?],
+                    req_sex: number(5)?,
+                    req_vitality: number(8)?,
+                    req_spirit: number(9)?,
                     handling: [number(32)?, number(17)?],
                     recovery: [number(19)?, number(20)?],
                     flags: number(10)?,
@@ -129,6 +135,9 @@ impl Catalog {
             plus: 0,
             description: "Teleports to the Serpent hunting area bridge (535,558).".into(),
             requirements: [0; 4],
+            req_sex: 0,
+            req_vitality: 0,
+            req_spirit: 0,
             handling: [0; 2],
             recovery: [0; 2],
             flags: 0,
@@ -164,6 +173,9 @@ impl Catalog {
                 plus: 0,
                 description: "CP card supplied by the server.".into(),
                 requirements: [0; 4],
+                req_sex: 0,
+                req_vitality: 0,
+                req_spirit: 0,
                 handling: [0; 2],
                 recovery: [0; 2],
                 flags: 0,
@@ -205,6 +217,27 @@ impl Catalog {
                 },
             );
         }
+        // Supplemental Job Center PromoMerchant (id=4999, map 1004 at 50,48) CP shop
+        // and fallback CP display prices matching the server-lab cq_itemtype values.
+        shops.entry(4999).or_insert_with(|| Shop {
+            currency: 1,
+            items: vec![
+                1072031, 1072050, 1080001, 1088001, 721080, 1088000, 721258, 721259,
+            ],
+        });
+        for (id, cp) in [
+            (1072031, 250),
+            (1072050, 300),
+            (1080001, 600),
+            (721080, 1500),
+            (721258, 135),
+        ] {
+            if let Some(item) = items.get_mut(&id)
+                && item.cp_price == 0
+            {
+                item.cp_price = cp;
+            }
+        }
         let mut additions = HashMap::new();
         let addition_bytes = assets.read("ini/ItemAdd.ini")?;
         if addition_bytes.len() > 4 * 1024 * 1024 {
@@ -242,17 +275,16 @@ impl Catalog {
         })
     }
     pub fn floor_path(&self, kind: u32, color: u16) -> String {
-        let colored = if (1..=9).contains(&color) && matches!(kind/1000,111..=119|130..=139) {
-            u32::from(color) * 1_000_000 + kind
-        } else {
-            kind
-        };
+        let colored =
+            if (1..=9).contains(&color) && matches!(kind / 1000, 111..=119 | 130..=139 | 900) {
+                u32::from(color) * 1_000_000 + kind
+            } else {
+                kind
+            };
         self.floor_paths
             .get(&colored)
             .or_else(|| {
-                matches!(kind/1000,111..=119|130..=139)
-                    .then_some(kind)
-                    .and_then(|kind| kind.checked_add(3_000_000))
+                kind.checked_add(3_000_000)
                     .and_then(|key| self.floor_paths.get(&key))
             })
             .or_else(|| self.floor_paths.get(&kind))
@@ -330,16 +362,20 @@ impl Catalog {
             .map_or(1, |item| item.range.max(1))
     }
     pub fn icon_key(&self, kind: u32, color: u16) -> u32 {
-        if matches!(kind/1000,111..=119|130..=139) {
+        if matches!(kind / 1000, 111..=119 | 130..=139 | 900) {
             let colored =
                 u32::from(if (1..=9).contains(&color) { color } else { 3 }) * 1_000_000 + kind;
             if self.paths.contains_key(&colored) {
                 return colored;
             }
-            let normal = 3_000_000 + kind;
-            if self.paths.contains_key(&normal) {
-                return normal;
-            }
+        }
+        if self.paths.contains_key(&kind) {
+            return kind;
+        }
+        if let Some(normal) = kind.checked_add(3_000_000)
+            && self.paths.contains_key(&normal)
+        {
+            return normal;
         }
         kind
     }
@@ -366,300 +402,7 @@ impl Catalog {
             }
         }
     }
-    pub fn offer_tooltip(&self, kind: u32, currency: u32) -> Vec<TooltipLine> {
-        let Some(meta) = self.items.get(&kind) else {
-            return vec![TooltipLine {
-                text: self.name(kind),
-                color: [255, 210, 60],
-            }];
-        };
-        // Display metadata only. This record never enters inventory or transport.
-        let mut raw = [0_u8; 44];
-        raw[..2].copy_from_slice(&44_u16.to_le_bytes());
-        raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
-        raw[8..12].copy_from_slice(&kind.to_le_bytes());
-        raw[12..14].copy_from_slice(&meta.amount[0].to_le_bytes());
-        raw[14..16].copy_from_slice(&meta.amount[1].to_le_bytes());
-        raw[24..26].copy_from_slice(&meta.sockets);
-        raw[28] = meta.plus;
-        let Ok(item) = sandbox_net::packet::ItemInfo::decode(&raw) else {
-            return Vec::new();
-        };
-        let mut lines = self.tooltip(&item);
-        if slot(kind) == 0 {
-            lines.insert(
-                1,
-                TooltipLine {
-                    text: format!("Dura.: {}/{}", meta.amount[0] / 100, meta.amount[1] / 100),
-                    color: [240, 240, 240],
-                },
-            );
-        }
-        let at = lines
-            .iter()
-            .position(|l| l.text == meta.description)
-            .unwrap_or(lines.len());
-        lines.insert(
-            at,
-            TooltipLine {
-                text: format!(
-                    "Price: {} {}",
-                    crate::currency::text(if currency == 1 {
-                        meta.cp_price
-                    } else {
-                        meta.price
-                    }),
-                    if currency == 1 { "CPs" } else { "silver" }
-                ),
-                color: [255, 255, 0],
-            },
-        );
-        lines
-    }
-    pub fn sell_price(&self, item: &sandbox_net::packet::ItemInfo) -> Option<u64> {
-        let price = self.items.get(&item.kind)?.price;
-        let current = u64::from(u16::from_le_bytes([item.raw[12], item.raw[13]]));
-        let maximum = u64::from(u16::from_le_bytes([item.raw[14], item.raw[15]]));
-        // Native 0x4b2948: price scaled by current/maximum durability, then /3.
-        Some(
-            (u64::from(price) * current)
-                .checked_div(maximum)
-                .unwrap_or(0)
-                / 3,
-        )
-    }
-    /// The catalog name, if the item type is known.
-    pub fn known_name(&self, id: u32) -> Option<String> {
-        self.items.get(&id).map(|i| i.name.clone())
-    }
-    pub fn name(&self, id: u32) -> String {
-        self.items
-            .get(&id)
-            .map(|i| i.name.clone())
-            .unwrap_or_else(|| format!("Item {id}"))
-    }
-    pub fn display_report(&self, items: &[sandbox_net::packet::ItemInfo]) -> serde_json::Value {
-        serde_json::json!(
-            items
-                .iter()
-                .map(|item| {
-                    let icon = self.icon_key(item.kind, item.color);
-                    serde_json::json!({"kind":item.kind,"name":self.name(item.kind),
-                "knownMetadata":self.items.contains_key(&item.kind),
-                "iconPath":self.paths.get(&icon),"iconDecoded":self.icons.contains_key(&icon),
-                "defaultInventoryIcon":!self.paths.contains_key(&icon),
-                "defaultFloorIcon":self.floor_path(item.kind,item.color).ends_with("Default.dds"),
-                "floorPath":self.floor_path(item.kind,item.color),
-                "requiredClass":self.items.get(&item.kind).and_then(|meta|self.professions.get(&meta.requirements[0]))})
-                })
-                .collect::<Vec<_>>()
-        )
-    }
-    pub fn recovery(&self, kind: u32) -> [u32; 2] {
-        self.items.get(&kind).map_or([0; 2], |m| m.recovery)
-    }
-    pub fn confirm_drop(&self, item: &sandbox_net::packet::ItemInfo) -> bool {
-        let Some(meta) = self.items.get(&item.kind) else {
-            return true;
-        };
-        // Native ordinary drops are immediate; rare/special items are confirmed.
-        // Keep unclassified metadata/status profiles conservative.
-        if meta.flags != 0 || item.raw[24..=30].iter().any(|v| *v != 0) {
-            return true;
-        }
-        if item.kind < 700_000 && item.kind % 10 < 7 {
-            return false;
-        }
-        if (1_000_000..1_001_000).contains(&item.kind) && meta.recovery.iter().any(|v| *v > 0) {
-            return false;
-        }
-        true
-    }
-    pub fn tooltip(&self, item: &sandbox_net::packet::ItemInfo) -> Vec<TooltipLine> {
-        let mut lines = Vec::new();
-        let white = [240, 240, 240];
-        let green = [80, 255, 120];
-        let purple = [210, 30, 255];
-        let gold = [255, 210, 60];
-        let mut push = |text: String, color| lines.push(TooltipLine { text, color });
-        let equipment = slot(item.kind) > 0;
-        let quality = if equipment {
-            match item.kind % 10 {
-                9 => "Super ",
-                8 => "Elite ",
-                7 => "Unique ",
-                6 => "Refined ",
-                _ => "",
-            }
-        } else {
-            ""
-        };
-        let plus = item.raw[28];
-        let upgrade = if plus > 0 {
-            format!("(+{plus})")
-        } else {
-            String::new()
-        };
-        push(format!("{quality}{}{upgrade}", self.name(item.kind)), gold);
-        if let Some(meta) = self.items.get(&item.kind) {
-            if meta.requirements[0] > 0 {
-                let class = self
-                    .professions
-                    .get(&meta.requirements[0])
-                    .map_or("Unknown", String::as_str);
-                push(format!("Class: {class}"), white);
-            }
-            if meta.requirements[1] > 0 && equipment {
-                push(
-                    format!("Weapon Skill: Level {}", meta.requirements[1]),
-                    white,
-                );
-            }
-            if meta.level > 0 {
-                push(format!("Level: {}", meta.level), white);
-            }
-            for (label, value) in [
-                ("Strength", meta.requirements[2]),
-                ("Agility", meta.requirements[3]),
-            ] {
-                if value > 0 {
-                    push(format!("{label}: {value}"), white);
-                }
-            }
-            if equipment {
-                if meta.combat[1] > 0 {
-                    push(
-                        format!("Attack: {}-{}", meta.combat[0], meta.combat[1]),
-                        white,
-                    );
-                }
-                if meta.combat[2] > 0 {
-                    push(format!("Defense: +{}", meta.combat[2]), white);
-                }
-                if meta.combat[3] > 0 {
-                    push(format!("Magic Attack: +{}", meta.combat[3]), white);
-                }
-                if meta.combat[4] > 0 {
-                    push(format!("Magic Defense: +{}%", meta.combat[4]), white);
-                }
-                if meta.handling[1] > 0 {
-                    push(format!("Agility: +{}", meta.handling[1]), white);
-                }
-            }
-        }
-        let sockets = [item.raw[24], item.raw[25]];
-        let count = sockets.iter().filter(|g| **g != 0).count();
-        if count > 0 {
-            push(format!("Socket {count} gem(s)"), white);
-        }
-        for (i, gem) in sockets.into_iter().enumerate().filter(|(_, g)| *g != 0) {
-            push(format!("Socket Gem {}: {}", i + 1, gem_name(gem)), green);
-            let strength = match gem % 10 {
-                1 => 5,
-                2 => 10,
-                3 => 15,
-                _ => 0,
-            };
-            if strength > 0 {
-                if gem / 10 == 0 {
-                    push(format!("Magic Atk +{strength}%"), green);
-                } else if gem / 10 == 1 {
-                    push(format!("Attack +{strength}%"), green);
-                }
-            }
-        }
-        if equipment {
-            if let Some(meta) = self.items.get(&item.kind)
-                && meta.handling[0] > 0
-            {
-                // Native 0x471ae4..0x471aea divides 100000 by the interval.
-                push(
-                    format!("Attack Rate: {}", 100_000 / meta.handling[0]),
-                    white,
-                );
-            }
-            push(
-                format!(
-                    "Dura.: {}/{}",
-                    u16::from_le_bytes([item.raw[12], item.raw[13]]) / 100,
-                    u16::from_le_bytes([item.raw[14], item.raw[15]]) / 100
-                ),
-                white,
-            );
-            if plus > 0
-                && let Some(add) = self.additions.get(&(upgrade_key(item.kind), plus))
-            {
-                for (label, value) in [
-                    ("Attack", add[0]),
-                    ("Defense", add[1]),
-                    ("Magic Attack", add[2]),
-                    ("Magic Defense", add[3]),
-                ] {
-                    if value > 0 {
-                        push(format!("{label}: +{value}"), purple);
-                    }
-                }
-            }
-            if item.raw[29] > 0 {
-                push(format!("Damage: -{}%", item.raw[29]), [255, 150, 40]);
-            }
-            if item.raw[30] > 0 {
-                push(format!("Enchanted HP: {}", item.raw[30]), gold);
-            }
-        } else if let Some(meta) = self.items.get(&item.kind) {
-            for (label, value) in [("Life", meta.recovery[0]), ("Mana", meta.recovery[1])] {
-                if value > 0 {
-                    push(format!("{label}: +{value}"), white);
-                }
-            }
-        }
-        if let Some(meta) = self.items.get(&item.kind)
-            && !meta.description.trim().is_empty()
-            && !meta.description.eq_ignore_ascii_case("none")
-        {
-            push(meta.description.clone(), white);
-        }
-        lines
-    }
 }
-fn gem_name(gem: u8) -> String {
-    if gem == 0 {
-        return "None".into();
-    }
-    if gem == 255 {
-        return "Empty".into();
-    }
-    let family = match gem / 10 {
-        0 => "Phoenix",
-        1 => "Dragon",
-        2 => "Fury",
-        3 => "Rainbow",
-        4 => "Kylin",
-        5 => "Violet",
-        6 => "Moon",
-        7 => "Tortoise",
-        _ => return format!("Gem {gem}"),
-    };
-    let quality = match gem % 10 {
-        1 => "Normal",
-        2 => "Refined",
-        3 => "Super",
-        _ => return format!("Gem {gem}"),
-    };
-    format!("{quality} {family}")
-}
-fn upgrade_key(kind: u32) -> u32 {
-    let key = match kind / 1000 {
-        421 | 500 => kind,
-        _ => match kind / 100000 {
-            4 => 444000 + kind % 1000,
-            5 => 555000 + kind % 1000,
-            _ => kind,
-        },
-    };
-    key / 10 * 10
-}
-
 /// Slot inference is an offered UI action; the server still validates all requirements.
 pub fn slot(kind: u32) -> u32 {
     match kind / 1000 {
@@ -704,6 +447,22 @@ pub fn equip_slot(
     let _ = items;
     Ok(normal)
 }
+pub fn profession_meets(player: u32, required: u32) -> bool {
+    if required == 0 {
+        return true;
+    }
+    match required {
+        100 => matches!(player, 100..=101 | 132..=135 | 142..=145),
+        101 => matches!(player, 101 | 132..=135 | 142..=145),
+        132..=135 => (132..=135).contains(&player) && player >= required,
+        142..=145 => (142..=145).contains(&player) && player >= required,
+        _ => player / 10 == required / 10 && player >= required,
+    }
+}
+
+mod tooltips;
+use properties::*;
+mod properties;
 #[cfg(test)]
 #[path = "tests/item_catalog.rs"]
 mod tests;

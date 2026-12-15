@@ -11,6 +11,9 @@ fn ordinary_drops_are_immediate_but_upgraded_unknown_and_special_profiles_confir
         plus: 0,
         description: String::new(),
         requirements: [0; 4],
+        req_sex: 0,
+        req_vitality: 0,
+        req_spirit: 0,
         handling: [0; 2],
         recovery: [100, 0],
         flags: 0,
@@ -104,6 +107,9 @@ fn attack_reach_comes_from_the_equipped_bow_and_defaults_to_adjacent() {
         plus: 0,
         description: String::new(),
         requirements: [0; 4],
+        req_sex: 0,
+        req_vitality: 0,
+        req_spirit: 0,
         handling: [0; 2],
         recovery: [0; 2],
         flags: 0,
@@ -159,6 +165,9 @@ fn combat_display_halves_base_offhand_before_full_upgrade_and_gem_bonuses() {
         sockets: [0; 2],
         plus: 0,
         requirements: [0; 4],
+        req_sex: 0,
+        req_vitality: 0,
+        req_spirit: 0,
         handling: [0; 2],
         recovery: [0; 2],
         flags: 0,
@@ -218,4 +227,113 @@ fn combat_display_halves_base_offhand_before_full_upgrade_and_gem_bonuses() {
         catalog.combat(&state.snapshot().unwrap()),
         Some(["184-345".into(), "30".into(), "57".into(), "70".into()])
     );
+}
+#[test]
+fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
+    assert!(profession_meets(135, 100));
+    assert!(profession_meets(135, 132));
+    assert!(!profession_meets(142, 132));
+    assert!(profession_meets(15, 10));
+    assert!(!profession_meets(12, 15));
+
+    let shield = Item {
+        name: "SteelShield".into(),
+        level: 40,
+        price: 1000,
+        cp_price: 0,
+        amount: [100, 100],
+        sockets: [0; 2],
+        plus: 0,
+        description: "A shield.".into(),
+        requirements: [20, 0, 50, 20],
+        req_sex: 0,
+        req_vitality: 10,
+        req_spirit: 0,
+        handling: [0; 2],
+        recovery: [0; 2],
+        flags: 0,
+        combat: [0, 0, 10, 0, 0],
+        range: 1,
+    };
+    let catalog = Catalog {
+        professions: HashMap::from([(20, "Warrior".into())]),
+        floor_paths: HashMap::from([(3_900_003, "data/MapItemIcon/3900003.dds".into())]),
+        additions: HashMap::new(),
+        items: HashMap::from([(900_003, shield)]),
+        shops: HashMap::new(),
+        paths: HashMap::from([
+            (3_900_003, "data/ItemMinIcon/3900003.dds".into()),
+            (5_900_003, "data/ItemMinIcon/5900003.dds".into()),
+        ]),
+        icons: HashMap::new(),
+    };
+    assert_eq!(catalog.icon_key(900_003, 3), 3_900_003);
+    assert_eq!(catalog.icon_key(900_003, 5), 5_900_003);
+    assert_eq!(
+        catalog.floor_path(900_003, 3),
+        "data/MapItemIcon/3900003.dds"
+    );
+
+    let mut state = sandbox_net::state::State::default();
+    let mut raw = vec![0; 75];
+    raw[50..52].copy_from_slice(&50_u16.to_le_bytes()); // STR 50 (met)
+    raw[52..54].copy_from_slice(&5_u16.to_le_bytes()); // AGI 5 (unmet < 20)
+    raw[54..56].copy_from_slice(&10_u16.to_le_bytes()); // VIT 10 (met)
+    state
+        .initialize(sandbox_net::packet::UserInfo {
+            identity: 1,
+            name: "Synthetic".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 30,      // unmet < 40
+            profession: 15, // unmet != Warrior (20)
+            hair: 0,
+            health: 100,
+            raw,
+        })
+        .unwrap();
+    let snap = state.snapshot().unwrap();
+    let lines = catalog.offer_tooltip(900_003, 0, Some(&snap));
+    let color_of = |prefix: &str| {
+        lines
+            .iter()
+            .find(|l| l.text.starts_with(prefix))
+            .map(|l| l.color)
+            .unwrap()
+    };
+    let red = [255, 48, 48];
+    let white = [240, 240, 240];
+    assert_eq!(color_of("Class:"), red);
+    assert_eq!(color_of("Level:"), red);
+    assert_eq!(color_of("Strength:"), white);
+    assert_eq!(color_of("Agility:"), red);
+    assert_eq!(color_of("Vitality:"), white);
+}
+
+#[test]
+fn job_center_promo_merchant_shop_has_cp_promotion_items_and_prices() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = Catalog::load(&mut assets).unwrap();
+    let shop = catalog.shops.get(&4999).expect("PromoMerchant shop 4999");
+    assert_eq!(shop.currency, 1);
+    assert_eq!(
+        shop.items,
+        vec![
+            1072031, 1072050, 1080001, 1088001, 721080, 1088000, 721258, 721259
+        ]
+    );
+    for id in &shop.items {
+        let item = catalog.items.get(id).expect("promotion item in catalog");
+        assert!(item.cp_price > 0, "item {id} should have nonzero CP price");
+    }
+    assert_eq!(catalog.items[&1088001].cp_price, 13);
+    assert_eq!(catalog.items[&1088000].cp_price, 220);
+    for id in [1072031, 1072050, 1080001, 721080] {
+        let cp = catalog.items[&id].cp_price;
+        assert!(
+            (215..=2916).contains(&cp),
+            "scaled item {id} CP price {cp} should be between DragonBall (215) and +6 Stone (2916)"
+        );
+    }
 }

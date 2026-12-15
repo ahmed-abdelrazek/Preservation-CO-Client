@@ -10,6 +10,13 @@ fn direction_math_matches_the_eight_way_wire_order() {
 }
 
 #[test]
+fn player_turn_uses_tile_and_skips_redundant_facing() {
+    assert_eq!(turn_to_player([10, 10], [10, 10], 0), None);
+    assert_eq!(turn_to_player([10, 10], [13, 10], 6), None);
+    assert_eq!(turn_to_player([10, 10], [13, 10], 2), Some(6));
+    assert_eq!(turn_to_player([10, 10], [9, 9], 6), Some(3));
+}
+#[test]
 fn arbitrary_clicks_quantize_in_visible_isometric_space() {
     let start = [100.0, 100.0];
     let cases = [

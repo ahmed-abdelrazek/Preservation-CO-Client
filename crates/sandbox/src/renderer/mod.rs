@@ -37,12 +37,15 @@ struct Draw {
 struct WorldObject {
     tile: [f32; 2],
     base: [f32; 2],
+    scene_part: bool,
     draws: Vec<Draw>,
+    children: Vec<WorldObject>,
 }
 #[derive(Clone, Copy)]
 pub struct Scene<'a> {
     pub map: &'a Map,
     pub character: &'a Character,
+    pub portrait_character: Option<&'a Character>,
     pub player: &'a Pose,
     pub npcs: &'a crate::npc::Scene,
 }
@@ -87,6 +90,11 @@ pub struct Renderer {
     pub autorun_effect: Option<(String, std::time::Instant, bool)>,
     pub camera_pan: [f32; 2],
     pub ko_display: Option<KoDisplay>,
+    speech: HashMap<String, (String, std::time::Instant, String, u64)>,
+    speech_last: u64,
+    hud_pigeon: Option<(std::time::Instant, [f32; 2])>,
+    pub revive_started: Option<std::time::Instant>,
+    pub weather: Option<sandbox_net::packet::Weather>,
     xp_pop: Option<(u32, std::time::Instant)>,
     stream: Option<crate::texture_stream::Stream>,
     warming: bool,
@@ -303,11 +311,39 @@ fn depth_passes(groups: impl Iterator<Item = Option<u64>>) -> Vec<std::ops::Rang
     result.push(start..length);
     result
 }
+/// Native `Conquer.exe 0x4908a3` (`InMyBase`) footprint test for `C2DMapTerrainObjPart`.
+fn in_scene_part_base(part: &WorldObject, tile: [f32; 2]) -> bool {
+    let x = tile[0].round();
+    let y = tile[1].round();
+    x > part.tile[0] - part.base[0]
+        && x <= part.tile[0]
+        && y > part.tile[1] - part.base[1]
+        && y <= part.tile[1]
+}
 fn order_world_objects(mut objects: Vec<WorldObject>) -> Vec<WorldObject> {
     objects.sort_by(|a, b| (a.tile[0] + a.tile[1]).total_cmp(&(b.tile[0] + b.tile[1])));
-    let mut ordered = Vec::with_capacity(objects.len());
+    let mut scene_parts = Vec::new();
+    let mut others = Vec::new();
     for object in objects {
-        insert_world_object(&mut ordered, object);
+        if object.scene_part {
+            scene_parts.push(object);
+        } else {
+            others.push(object);
+        }
+    }
+    let mut ordered = Vec::with_capacity(scene_parts.len() + others.len());
+    for part in scene_parts {
+        insert_world_object(&mut ordered, part);
+    }
+    for object in others {
+        if let Some(host) = ordered
+            .iter_mut()
+            .rfind(|part| part.scene_part && in_scene_part_base(part, object.tile))
+        {
+            insert_world_object(&mut host.children, object);
+        } else {
+            insert_world_object(&mut ordered, object);
+        }
     }
     ordered
 }
@@ -412,10 +448,17 @@ fn depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::Te
         .create_view(&Default::default())
 }
 
+mod actor_draws;
+mod combat_draws;
+mod counters;
 mod entities;
 mod frame;
+mod interface;
 mod overlays;
+mod presentation;
+mod resources;
 mod setup;
+mod speech;
 
 #[cfg(test)]
 #[path = "../tests/renderer_actor_depth.rs"]

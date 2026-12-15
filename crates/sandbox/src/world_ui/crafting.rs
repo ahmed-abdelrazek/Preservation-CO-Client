@@ -1,0 +1,382 @@
+use crate::enums::world_ui::{Action, Panel};
+use sandbox_net::packet::{self, ItemInfo};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, Default)]
+pub struct CraftUiState {
+    pub improve_main: Option<u32>,
+    pub improve_mat: Option<u32>,
+    pub enchant_main: Option<u32>,
+    pub enchant_gem: Option<u32>,
+    pub fuse_items: Vec<u32>,
+    pub fuse_preview: bool,
+    pub fuse_npc: u32,
+    pub compose_slots: [Option<u32>; 5],
+    pub fuse_table: HashMap<u64, u32>,
+}
+
+pub fn parse_fuse_ini(bytes: &[u8]) -> HashMap<u64, u32> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return HashMap::new();
+    };
+    let mut table = HashMap::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with(';') || trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=')
+            && let (Ok(key), Ok(val)) = (k.trim().parse::<u64>(), v.trim().parse::<u32>())
+        {
+            table.insert(key, val);
+        }
+    }
+    table
+}
+
+/// Native `Conquer.exe 0x4b2934` item sort/position category for fuse calculations.
+fn item_sort(kind: u32) -> u32 {
+    let head = kind / 100_000;
+    match head {
+        1 => match (kind / 1000) % 100 {
+            11..=19 => 1,
+            20..=21 => 2,
+            30..=39 => 3,
+            50..=59 => 6,
+            60..=69 => 8,
+            _ => 0,
+        },
+        4 => 4,
+        5 => 4,
+        6 => 4,
+        9 => 5,
+        _ => 0,
+    }
+}
+
+pub fn is_equipment(kind: u32) -> bool {
+    (100_000..1_000_000).contains(&kind) && !(700_000..800_000).contains(&kind)
+}
+
+pub fn is_gem(kind: u32) -> bool {
+    (700_001..=700_073).contains(&kind)
+}
+
+pub fn is_compose_stone(kind: u32) -> bool {
+    (730_001..=730_008).contains(&kind)
+}
+
+pub fn is_weapon(kind: u32) -> bool {
+    (400_000..600_000).contains(&kind)
+}
+
+pub const IMPROVE_REPAIR_NOTICE: &str = "The item needs to be repaired before upgrading.";
+
+pub fn is_improve_mat(kind: u32) -> bool {
+    matches!(kind, 1_088_000..=1_088_002)
+}
+
+/// Native `Conquer.exe 0x42dd4f`/`0x4b1e56` & `MsgServer.exe 0x451d66` (`CItem::IsNeedRepair`):
+/// compares `cur_dur / 100 < max_dur / 100`.
+pub fn needs_repair(item: &ItemInfo) -> bool {
+    if !is_equipment(item.kind) {
+        return false;
+    }
+    let cur = packet::word(&item.raw, 12).unwrap_or(0);
+    let max = packet::word(&item.raw, 14).unwrap_or(0);
+    (cur / 100) < (max / 100)
+}
+
+/// Native `Conquer.exe 0x4b2c03` (`FUN_004b2c03`) fuse.ini lookup key & score.
+pub fn fuse_score(kind: u32, table: &HashMap<u64, u32>) -> u32 {
+    let sort = item_sort(kind);
+    let key = if (1..=8).contains(&sort) {
+        let sub = if matches!(sort, 4 | 5) {
+            kind % 1000
+        } else {
+            kind % 100
+        };
+        (u64::from(kind / 1000) + 10_000_000) * 100
+            + u64::from((sub / 60) * 10)
+            + u64::from(kind % 10)
+    } else {
+        (u64::from(kind) + 20_000_000) * 100
+    };
+    table.get(&key).copied().unwrap_or(0)
+}
+
+pub fn fuse_eligible(item: &ItemInfo, table: &HashMap<u64, u32>) -> bool {
+    let plus = item.raw.get(28).copied().unwrap_or(0);
+    if plus > 0 {
+        return false;
+    }
+    let sort = item_sort(item.kind);
+    if (1..=8).contains(&sort) && item.kind % 10 < 5 {
+        let cur = packet::word(&item.raw, 12).unwrap_or(0);
+        let max = packet::word(&item.raw, 14).unwrap_or(0);
+        if cur < max / 2 {
+            return false;
+        }
+    }
+    fuse_score(item.kind, table) > 0
+}
+
+impl CraftUiState {
+    pub fn clear_slots(&mut self) {
+        self.improve_main = None;
+        self.improve_mat = None;
+        self.enchant_main = None;
+        self.enchant_gem = None;
+        self.fuse_items.clear();
+        self.fuse_preview = false;
+        self.compose_slots = [None; 5];
+    }
+
+    pub fn compose_main_plus(&self, owned: &[ItemInfo]) -> u8 {
+        self.compose_slots[0]
+            .and_then(|id| owned.iter().find(|i| i.identity == id))
+            .and_then(|item| item.raw.get(28).copied())
+            .unwrap_or(0)
+    }
+
+    pub fn prune(&mut self, owned: &[ItemInfo]) {
+        let has = |id: u32| owned.iter().any(|i| i.identity == id && i.slot == 0);
+        if self.improve_main.is_some_and(|id| !has(id)) {
+            self.improve_main = None;
+        }
+        if self.improve_mat.is_some_and(|id| !has(id)) {
+            self.improve_mat = None;
+        }
+        if self.enchant_main.is_some_and(|id| !has(id)) {
+            self.enchant_main = None;
+        }
+        if self.enchant_gem.is_some_and(|id| !has(id)) {
+            self.enchant_gem = None;
+        }
+        let before = self.fuse_items.len();
+        self.fuse_items.retain(|id| has(*id));
+        if self.fuse_items.len() != before && self.fuse_items.is_empty() {
+            self.fuse_preview = false;
+        }
+        for slot in &mut self.compose_slots {
+            if slot.is_some_and(|id| !has(id)) {
+                *slot = None;
+            }
+        }
+        if self.compose_main_plus(owned) <= 4 {
+            self.compose_slots[3] = None;
+            self.compose_slots[4] = None;
+        }
+    }
+
+    pub fn slot_item_id(&self, panel: Panel, action: Action) -> Option<u32> {
+        match (panel, action) {
+            (Panel::Improve, Action::CraftMainSlot) => self.improve_main,
+            (Panel::Improve, Action::CraftMatSlot) => self.improve_mat,
+            (Panel::Enchant, Action::CraftMainSlot) => self.enchant_main,
+            (Panel::Enchant, Action::CraftMatSlot) => self.enchant_gem,
+            (Panel::CraftItems, Action::CraftGridSlot(i)) => self.fuse_items.get(i).copied(),
+            (Panel::Compose, Action::CraftComposeSlot(i)) => {
+                self.compose_slots.get(i).copied().flatten()
+            }
+            _ => None,
+        }
+    }
+
+    pub fn click_slot(&mut self, panel: Panel, action: Action) -> bool {
+        match (panel, action) {
+            (Panel::Improve, Action::CraftMainSlot) if self.improve_main.is_some() => {
+                self.improve_main = None;
+                true
+            }
+            (Panel::Improve, Action::CraftMatSlot) if self.improve_mat.is_some() => {
+                self.improve_mat = None;
+                true
+            }
+            (Panel::Enchant, Action::CraftMainSlot) if self.enchant_main.is_some() => {
+                self.enchant_main = None;
+                true
+            }
+            (Panel::Enchant, Action::CraftMatSlot) if self.enchant_gem.is_some() => {
+                self.enchant_gem = None;
+                true
+            }
+            (Panel::CraftItems, Action::CraftGridSlot(i))
+                if !self.fuse_preview && i < self.fuse_items.len() =>
+            {
+                self.fuse_items.remove(i);
+                true
+            }
+            (Panel::Compose, Action::CraftComposeSlot(i))
+                if self.compose_slots.get(i).copied().flatten().is_some() =>
+            {
+                self.compose_slots[i] = None;
+                if i == 0 {
+                    self.compose_slots[3] = None;
+                    self.compose_slots[4] = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn assign_drop(
+        &mut self,
+        panel: Panel,
+        target: Action,
+        item: &ItemInfo,
+        owned: &[ItemInfo],
+    ) -> Result<bool, &'static str> {
+        if item.slot != 0 {
+            return Ok(false);
+        }
+        match (panel, target) {
+            (Panel::Improve, Action::CraftMainSlot) if is_equipment(item.kind) => {
+                if needs_repair(item) {
+                    return Err(IMPROVE_REPAIR_NOTICE);
+                }
+                self.improve_main = Some(item.identity);
+                Ok(true)
+            }
+            (Panel::Improve, Action::CraftMatSlot) if is_improve_mat(item.kind) => {
+                self.improve_mat = Some(item.identity);
+                Ok(true)
+            }
+            (Panel::Enchant, Action::CraftMainSlot) if is_equipment(item.kind) => {
+                self.enchant_main = Some(item.identity);
+                Ok(true)
+            }
+            (Panel::Enchant, Action::CraftMatSlot) if is_gem(item.kind) => {
+                self.enchant_gem = Some(item.identity);
+                Ok(true)
+            }
+            (Panel::CraftItems, Action::CraftGridSlot(_))
+                if !self.fuse_preview
+                    && self.fuse_items.len() < 20
+                    && !self.fuse_items.contains(&item.identity)
+                    && fuse_eligible(item, &self.fuse_table) =>
+            {
+                self.fuse_items.push(item.identity);
+                Ok(true)
+            }
+            (Panel::Compose, Action::CraftComposeSlot(0))
+                if is_equipment(item.kind)
+                    && !self.compose_slots.contains(&Some(item.identity)) =>
+            {
+                self.compose_slots[0] = Some(item.identity);
+                if item.raw.get(28).copied().unwrap_or(0) <= 4 {
+                    self.compose_slots[3] = None;
+                    self.compose_slots[4] = None;
+                }
+                Ok(true)
+            }
+            (Panel::Compose, Action::CraftComposeSlot(i @ 1..=2))
+                if (is_equipment(item.kind) || is_compose_stone(item.kind))
+                    && !self.compose_slots.contains(&Some(item.identity)) =>
+            {
+                self.compose_slots[i] = Some(item.identity);
+                Ok(true)
+            }
+            (Panel::Compose, Action::CraftComposeSlot(i @ 3..=4))
+                if self.compose_main_plus(owned) > 4
+                    && is_gem(item.kind)
+                    && !self.compose_slots.contains(&Some(item.identity)) =>
+            {
+                self.compose_slots[i] = Some(item.identity);
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    pub fn right_click_assign(
+        &mut self,
+        panel: Panel,
+        item: &ItemInfo,
+        owned: &[ItemInfo],
+    ) -> Result<bool, &'static str> {
+        if item.slot != 0 {
+            return Ok(false);
+        }
+        match panel {
+            Panel::Improve => {
+                if is_equipment(item.kind) {
+                    if needs_repair(item) {
+                        return Err(IMPROVE_REPAIR_NOTICE);
+                    }
+                    self.improve_main = Some(item.identity);
+                    Ok(true)
+                } else if is_improve_mat(item.kind) {
+                    self.improve_mat = Some(item.identity);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Panel::Enchant => {
+                if is_equipment(item.kind) {
+                    self.enchant_main = Some(item.identity);
+                    Ok(true)
+                } else if is_gem(item.kind) {
+                    self.enchant_gem = Some(item.identity);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Panel::CraftItems => {
+                if !self.fuse_preview
+                    && self.fuse_items.len() < 20
+                    && !self.fuse_items.contains(&item.identity)
+                    && fuse_eligible(item, &self.fuse_table)
+                {
+                    self.fuse_items.push(item.identity);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
+            Panel::Compose => {
+                if self.compose_slots.contains(&Some(item.identity)) {
+                    return Ok(false);
+                }
+                if self.compose_slots[0].is_none() && is_equipment(item.kind) {
+                    self.compose_slots[0] = Some(item.identity);
+                    if item.raw.get(28).copied().unwrap_or(0) <= 4 {
+                        self.compose_slots[3] = None;
+                        self.compose_slots[4] = None;
+                    }
+                    Ok(true)
+                } else if is_equipment(item.kind) || is_compose_stone(item.kind) {
+                    if let Some(slot) = self.compose_slots[1..=2].iter_mut().find(|s| s.is_none()) {
+                        *slot = Some(item.identity);
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                } else if self.compose_main_plus(owned) > 4 && is_gem(item.kind) {
+                    if let Some(slot) = self.compose_slots[3..=4].iter_mut().find(|s| s.is_none()) {
+                        *slot = Some(item.identity);
+                        Ok(true)
+                    } else {
+                        Ok(false)
+                    }
+                } else {
+                    Ok(false)
+                }
+            }
+            _ => Ok(false),
+        }
+    }
+
+    pub fn fuse_probability(&self, owned: &[ItemInfo]) -> f32 {
+        let sum: u32 = self
+            .fuse_items
+            .iter()
+            .filter_map(|id| owned.iter().find(|i| i.identity == *id))
+            .map(|item| fuse_score(item.kind, &self.fuse_table))
+            .sum();
+        (sum as f32 * 0.01).min(100.0)
+    }
+}

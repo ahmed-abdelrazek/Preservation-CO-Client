@@ -15,9 +15,14 @@ pub struct Model {
 pub struct Instance {
     pub position: [f32; 2],
     pub model: Arc<Model>,
+    pub rotation: f32,
+    pub scale: [f32; 3],
 }
 pub fn load(assets: &mut Assets, map: &DMap) -> Result<Vec<Instance>> {
-    if map.portals.is_empty() {
+    if map.portals.is_empty()
+        && map.effect_objects.is_empty()
+        && map.transformed_effect_objects.is_empty()
+    {
         return Ok(Vec::new());
     }
     if map.portals.len() > 1024 {
@@ -25,30 +30,106 @@ pub fn load(assets: &mut Assets, map: &DMap) -> Result<Vec<Instance>> {
     }
     let catalog = weapon_effects::Catalog::load(assets)?;
     let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini")?);
+    let mut instances = Vec::new();
+    let mut cache: std::collections::HashMap<String, Option<Arc<Model>>> =
+        std::collections::HashMap::new();
     // Conquer.exe 0x48cc76 reads each 12-byte DMap portal and creates
     // the Exit effect at its projected coordinates, with persistent looping.
     // It does not use the decorative wave/flying DMap effects as portals.
-    let (parts, particles) = catalog.named(assets, "Exit", 0, &textures)?;
-    let model = Arc::new(Model {
-        name: "Exit".into(),
-        parts,
-        particles,
-    });
-    let mut instances = Vec::new();
-    for portal in &map.portals {
-        if portal.x < 0
-            || portal.y < 0
-            || portal.x as u32 >= map.width
-            || portal.y as u32 >= map.height
-        {
-            return Err("Portal effect position outside map".into());
-        }
-        instances.push(Instance {
-            position: [portal.x as f32, portal.y as f32],
-            model: model.clone(),
+    if !map.portals.is_empty() {
+        let (parts, particles) = catalog.named(assets, "Exit", 0, &textures)?;
+        let model = Arc::new(Model {
+            name: "Exit".into(),
+            parts,
+            particles,
         });
+        cache.insert("Exit".into(), Some(model.clone()));
+        for portal in &map.portals {
+            if portal.x < 0
+                || portal.y < 0
+                || portal.x as u32 >= map.width
+                || portal.y as u32 >= map.height
+            {
+                return Err("Portal effect position outside map".into());
+            }
+            instances.push(Instance {
+                position: [portal.x as f32, portal.y as f32],
+                model: model.clone(),
+                rotation: 0.0,
+                scale: [1.0, 1.0, 1.0],
+            });
+        }
+    }
+    let mut load_decorative = |assets: &mut Assets, name: &str| -> Option<Arc<Model>> {
+        if let Some(entry) = cache.get(name) {
+            return entry.clone();
+        }
+        let loaded = match catalog.named(assets, name, 0, &textures) {
+            Ok((parts, particles)) => Some(Arc::new(Model {
+                name: name.to_owned(),
+                parts,
+                particles,
+            })),
+            Err(error) => {
+                eprintln!("Decorative DMap effect {name:?} unavailable: {error}");
+                None
+            }
+        };
+        cache.insert(name.to_owned(), loaded.clone());
+        loaded
+    };
+    for object in map.effect_objects.iter().take(1024) {
+        if let Some(model) = load_decorative(assets, &object.effect) {
+            instances.push(Instance {
+                position: object.map_position(map.width),
+                model,
+                rotation: 0.0,
+                scale: [1.0, 1.0, 1.0],
+            });
+        }
+    }
+    for object in map.transformed_effect_objects.iter().take(1024) {
+        if let Some(model) = load_decorative(assets, &object.effect) {
+            let transform = object.transform();
+            instances.push(Instance {
+                position: object.map_position(map.width),
+                model,
+                rotation: transform.horizontal_radians,
+                scale: transform
+                    .scale
+                    .map(|s| if s.is_finite() && s != 0.0 { s } else { 1.0 }),
+            });
+        }
     }
     Ok(instances)
+}
+#[test]
+fn pigeon_authored_flight() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    let e = crate::character::CoolEffect::load(&mut assets, &catalog, &textures, "Pigeon".into())
+        .unwrap();
+    assert_eq!((e.parts.len(), e.particles.len()), (2, 2));
+    assert!((e.duration - 2.925).abs() < 0.001);
+    assert_eq!(e.offset, [0., 37.]);
+    for (fraction, range) in [(0.2, 30.0..140.), (0.5, 750.0..850.), (0.6, 910.0..1010.)] {
+        let batches = Model::sample_parts(&e.parts, &e.particles, fraction * e.duration, false);
+        assert!(!batches[0].vertices.is_empty());
+        assert!(
+            batches[0]
+                .vertices
+                .iter()
+                .all(|(p, _, _)| range.contains(&p[0]))
+        );
+        if fraction == 0.5 {
+            assert!(batches.iter().skip(2).any(|b| !b.vertices.is_empty()))
+        }
+    }
 }
 fn project(p: Vector3, rotation: f32) -> [f32; 3] {
     let (rs, rc) = rotation.sin_cos();
@@ -73,6 +154,9 @@ impl Model {
     }
     pub fn sample(&self, seconds: f32) -> Vec<Batch> {
         Self::sample_parts(&self.parts, &self.particles, seconds, true)
+    }
+    pub fn sample_with_rotation(&self, seconds: f32, rotation: f32) -> Vec<Batch> {
+        Self::sample_oriented(&self.parts, &self.particles, seconds, true, rotation)
     }
     /// Standalone effect geometry has no actor skeleton, size or facing.
     pub fn sample_parts(

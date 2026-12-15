@@ -26,6 +26,9 @@ if ($Action -in @('BuildWindows','BuildLinux','BuildTools')) {
     $destination = Resolve-ProjectPath $relative
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
     Invoke-Container ($run + @('--mount',"type=bind,source=$destination,target=/artifacts",$script:RustImage,'cp',"/build/target/$target/$profile/$binary","/artifacts/$binary"))
+    if ($package -eq 'conquer-sandbox') {
+        Copy-Item -LiteralPath (Join-Path $script:Repository 'crates/sandbox/fonts/vazirmatn/OFL.txt') -Destination (Join-Path $destination 'Vazirmatn-OFL.txt')
+    }
     Write-Output (Join-Path $destination $binary)
     return
 }

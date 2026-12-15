@@ -1,10 +1,11 @@
 # Experimental Unicode text
 
-The client can opt into Arabic shaping, bidirectional layout, font fallback and
-color emoji with `--experimental-unicode`. This is a deliberate extension to the
+Arabic text triggers shaping and bidirectional layout by default, including
+chat input, recipients, history and speech bubbles. Other non-ASCII text and
+color emoji retain the `--experimental-unicode` option. This is an extension to the
 5065 presentation, preparing the UI for a future UTF-8 server. Online remains the
 default; the text flag does not select offline mode or change network encoding.
-No text engine or font download runs automatically in the default legacy mode.
+The default mode loads the shaping engine on demand and never downloads fonts.
 
 ## Run and prepare fonts
 
@@ -28,9 +29,29 @@ files are preserved and rejected. The runtime also verifies the font hash before
 loading it. Startup makes no network requests. Without the local font, the text
 engine uses installed emoji fonts, whose sequence/flag coverage varies; Windows'
 system font rendered the Egyptian flag as letters in the first comparison.
-The prepared Noto font renders it as a flag. Arabic letters use installed
-Arabic-capable fonts through fallback. Font coverage is finite, not a guarantee
+The prepared Noto font renders it as a flag. Chat and Help use the bundled
+Arabic-capable font described below. Font coverage is finite, not a guarantee
 for every Unicode character or every future emoji release.
+
+## Chat and Help typeface
+
+Both platforms embed the same [Vazirmatn Medium v33.003](https://github.com/rastikerdar/vazirmatn/tree/v33.003)
+file from `fonts/ttf/Vazirmatn-Medium.ttf` with its SIL Open Font License
+in `crates/sandbox/fonts/vazirmatn/`. The file SHA-256 is
+`b986623e4ddef10755e04be39f8ea7bcb1dc08bfe8dd0aa6af395736f256ad4a`.
+The full font includes Latin glyphs. The separate Non-Latin edition
+would omit them. The checked Open Sans SemiBold file had no Arabic
+block mappings. The bundled face passed all 52 basic Latin letter and
+36 basic Arabic letter checks (U+0621–063A and U+0641–064A).
+
+English chat, speech, and Help text use the embedded face through fontdue.
+Other screens retain their system font preferences and fall back to
+Vazirmatn if the platform has no matching family. Both platform build
+scripts copy Vazirmatn-OFL.txt alongside the client binary.
+Mixed and Arabic runs select the same face at weight 500 in cosmic-text,
+including caret measurement and wrapping. The existing experimental
+emoji path selects Noto Color Emoji for emoji clusters. Unicode presentation
+remains separate from the legacy server's GBK encoder.
 
 ## Presentation and editing
 

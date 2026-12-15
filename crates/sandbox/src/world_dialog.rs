@@ -20,13 +20,137 @@ pub fn panel(viewport: [f32; 2]) -> [f32; 4] {
 fn buttons(f: &Frontend) -> Vec<(Action, [f32; 4])> {
     if f.confirmation == Some(Confirmation::Exit) {
         vec![
-            (Action::OfflineTraining, [35.0, 72.0, 78.0, 25.0]),
-            (Action::DialogAccept, [150.0, 72.0, 40.0, 23.0]),
-            (Action::DialogCancel, [220.0, 72.0, 40.0, 23.0]),
+            (Action::OfflineTraining, [16.0, 72.0, 78.0, 25.0]),
+            (Action::Logout, [108.0, 73.0, 58.0, 23.0]),
+            (Action::DialogAccept, [180.0, 73.0, 40.0, 23.0]),
+            (Action::DialogCancel, [234.0, 73.0, 40.0, 23.0]),
         ]
     } else {
         vec![(Action::Dismiss, [125.0, 72.0, 40.0, 23.0])]
     }
+}
+
+/// Renders 2 `58x23` Logout button frames (normal, clicked) by 3-slicing the
+/// native `Button0` (`OkBtn.dds` / `OkBtnClick.dds`) borders and gradient,
+/// then drawing `"Logout"` directly with the serif font to match `OK`/`Cancel`.
+fn build_logout_frames(ok_frames: &[RgbaImage], font: &fontdue::Font) -> Vec<RgbaImage> {
+    const W: u32 = 58;
+    const SIZE: f32 = 13.0;
+    let glyphs: Vec<(fontdue::Metrics, Vec<u8>)> =
+        "Logout".chars().map(|c| font.rasterize(c, SIZE)).collect();
+    let mut advance = 0.0_f32;
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    for (m, _) in &glyphs {
+        if m.width > 0 && m.height > 0 {
+            let x0 = advance + m.xmin as f32;
+            let x1 = x0 + m.width as f32;
+            let y1 = -(m.ymin as f32);
+            let y0 = y1 - m.height as f32;
+            min_x = min_x.min(x0);
+            max_x = max_x.max(x1);
+            min_y = min_y.min(y0);
+            max_y = max_y.max(y1);
+        }
+        advance += m.advance_width;
+    }
+    let text_w = if max_x > min_x {
+        max_x - min_x
+    } else {
+        advance
+    };
+    let text_h = if max_y > min_y { max_y - min_y } else { SIZE };
+    ok_frames
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(idx, src)| {
+            let pressed = idx == 1;
+            let mut max_x = 0_u32;
+            let mut max_y = 0_u32;
+            for y in 0..src.height() {
+                for x in 0..src.width() {
+                    if src.get_pixel(x, y)[3] > 0 {
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            let src_w = (max_x + 1).max(2);
+            let h = (max_y + 1).max(1);
+            let left = 8_u32.min(src_w / 2);
+            let right = 9_u32.min(src_w.saturating_sub(left));
+            let span = W.saturating_sub(left + right);
+            let mut img = RgbaImage::new(W, h);
+            for y in 0..h {
+                for x in 0..left {
+                    img.put_pixel(x, y, *src.get_pixel(x, y));
+                }
+                for x in 0..right {
+                    img.put_pixel(W - right + x, y, *src.get_pixel(src_w - right + x, y));
+                }
+                let p_left = src.get_pixel(left.saturating_sub(1), y).0;
+                let p_right = src.get_pixel(src_w - right, y).0;
+                for i in 0..span {
+                    let t = if span <= 1 {
+                        0.0
+                    } else {
+                        i as f32 / (span - 1) as f32
+                    };
+                    let px = Rgba([
+                        (p_left[0] as f32 + (p_right[0] as f32 - p_left[0] as f32) * t).round()
+                            as u8,
+                        (p_left[1] as f32 + (p_right[1] as f32 - p_left[1] as f32) * t).round()
+                            as u8,
+                        (p_left[2] as f32 + (p_right[2] as f32 - p_left[2] as f32) * t).round()
+                            as u8,
+                        (p_left[3] as f32 + (p_right[3] as f32 - p_left[3] as f32) * t).round()
+                            as u8,
+                    ]);
+                    img.put_pixel(left + i, y, px);
+                }
+            }
+            let shift = i32::from(pressed);
+            let origin_x = ((W as f32 - text_w) * 0.5 - min_x).round() as i32 + shift;
+            let baseline_y = ((h as f32 - text_h) * 0.5 - min_y).round() as i32 + 1 + shift;
+            let fg = if pressed {
+                [216_u8, 188, 136]
+            } else {
+                [238_u8, 214, 164]
+            };
+            for (pass_offset, color) in [(1_i32, [0_u8, 0, 0]), (0_i32, fg)] {
+                let mut cursor = origin_x as f32;
+                for (m, mask) in &glyphs {
+                    for gy in 0..m.height {
+                        for gx in 0..m.width {
+                            let px = cursor.round() as i32 + m.xmin + gx as i32 + pass_offset;
+                            let py =
+                                baseline_y - m.ymin - m.height as i32 + gy as i32 + pass_offset;
+                            if (left..W - right).contains(&(px as u32))
+                                && (0..h as i32).contains(&py)
+                            {
+                                let alpha = mask[gy * m.width + gx];
+                                if alpha > 0 {
+                                    let pixel = img.get_pixel_mut(px as u32, py as u32);
+                                    let base_alpha = pixel[3];
+                                    pixel.blend(&Rgba([color[0], color[1], color[2], alpha]));
+                                    // Source-over cannot reduce opacity, even with rounding.
+                                    pixel[3] = pixel[3].max(base_alpha);
+                                }
+                            }
+                        }
+                    }
+                    cursor += m.advance_width;
+                }
+            }
+            img
+        })
+        .collect()
+}
+fn button_frame_index(f: &Frontend, action: Action) -> usize {
+    usize::from(f.pressed == Some(action))
 }
 pub fn hit(f: &Frontend, cursor: [f32; 2], viewport: [f32; 2]) -> Option<Action> {
     if f.page != Page::World || !f.has_modal() || viewport[0] <= 0.0 || viewport[1] <= 0.0 {
@@ -79,10 +203,12 @@ impl View {
                 .collect()
         };
         let background = load("Dialog15")?.remove(0);
-        let buttons = ["Exercise", "Button0", "Button7"]
+        let mut buttons: Vec<Vec<RgbaImage>> = ["Exercise", "Button0", "Button7"]
             .into_iter()
             .map(&mut load)
             .collect::<Result<_>>()?;
+        let button_font = crate::labels::serif_font().or_else(|_| crate::labels::font())?;
+        buttons.push(build_logout_frames(&buttons[1], &button_font));
         Ok(Self {
             background,
             buttons,
@@ -167,15 +293,10 @@ impl View {
                 let i = match action {
                     Action::OfflineTraining => 0,
                     Action::DialogCancel => 2,
+                    Action::Logout => 3,
                     _ => 1,
                 };
-                let state = if f.pressed == Some(action) {
-                    1
-                } else if f.hover == Some(action) && self.buttons[i].len() > 2 {
-                    2
-                } else {
-                    0
-                };
+                let state = button_frame_index(f, action);
                 let frame = &self.buttons[i][state];
                 image::imageops::overlay(&mut image, frame, rect[0] as i64, rect[1] as i64);
             }

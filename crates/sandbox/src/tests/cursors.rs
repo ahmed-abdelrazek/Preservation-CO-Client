@@ -30,3 +30,23 @@ fn dib_mask_and_hotspot_are_preserved() {
     b[10] = 2;
     assert!(cur(&b).is_err());
 }
+
+#[test]
+fn native_combat_and_social_cursors_decode_when_assets_present() {
+    let Ok(mut assets) = crate::assets::Assets::open(std::path::Path::new("../../assets/5065"))
+    else {
+        return;
+    };
+    for ani_path in [
+        "data/Cursor/pk.ani",
+        "data/Cursor/Invite.ani",
+        "data/Cursor/Trade.ani",
+    ] {
+        let decoded = ani(&assets.read(ani_path).unwrap()).unwrap();
+        assert!(!decoded.frames.is_empty(), "{ani_path} has no frames");
+    }
+    for cur_path in ["data/Cursor/Friend.cur", "data/Cursor/Descyr.cur"] {
+        let decoded = cur(&assets.read(cur_path).unwrap()).unwrap();
+        assert!(decoded.width > 0 && decoded.height > 0, "{cur_path} empty");
+    }
+}

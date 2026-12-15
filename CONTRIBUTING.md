@@ -15,6 +15,21 @@ The skeleton scope below describes contributions to the original upstream
 project. The owner's rewrite scope in this workspace also includes the full
 client roadmap; keep upstream submissions focused on the features accepted there.
 
+## Organizing Rust code
+
+Aim to keep Rust source files under 500 lines. A type can have several
+inherent `impl` blocks. Keep its fields in one place and group related methods
+in modules named for the work they do. Use private helpers inside a module and
+`pub(super)` when a sibling needs to call one through the parent.
+
+For example, [the window event handler](crates/sandbox/src/app/events.rs)
+routes input to [mouse](crates/sandbox/src/app/mouse.rs) and
+[keyboard](crates/sandbox/src/app/keyboard.rs) methods on the same `App`.
+[HUD composition](crates/sandbox/src/world_ui/render_compose.rs) keeps the
+draw order visible while separate methods paint panels, controls and tooltips.
+When a function grows, extract a named operation with explicit inputs and
+outputs. Keep tests for each operation alongside the related test group.
+
 ## Send a change
 
 1. Fork the repository and create a branch for your change.

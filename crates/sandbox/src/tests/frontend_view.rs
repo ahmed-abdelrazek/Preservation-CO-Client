@@ -26,19 +26,33 @@ fn native_loading_dots_keep_cycling_while_online_progress_is_stationary() {
     let mut f = front();
     f.online = true;
     f.online_progress = Some((0.75, "Internal preparation status".into()));
-    for (ms, frame) in [
-        (0, 48),
-        (333, 48),
-        (334, 64),
-        (667, 80),
-        (1000, 97),
-        (1334, 48),
-        (1667, 64),
-        (5000, 97),
+    for (ms, width) in [
+        (0, 68),
+        (333, 68),
+        (334, 72),
+        (667, 76),
+        (1000, 80),
+        (1334, 68),
+        (1667, 72),
+        (5000, 80),
     ] {
         let now = Duration::from_millis(ms);
         assert_eq!(f.progress(now), 0.75);
-        assert_eq!(loading_label_frame(now), frame);
+        assert_eq!(loading_label_width(now), width);
+    }
+}
+#[test]
+fn loading_glow_pulses_independently_of_progress() {
+    for (tick, alpha) in [256, 213, 171, 128, 171, 213, 256, 256]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            loading_glow(Duration::from_nanos(
+                (tick as u64 * 1_000_000_000).div_ceil(30)
+            )),
+            alpha
+        );
     }
 }
 #[test]

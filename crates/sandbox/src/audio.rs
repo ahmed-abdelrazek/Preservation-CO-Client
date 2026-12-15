@@ -9,7 +9,28 @@ use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source, buffer::Samples
 use sandbox_data::audio::{ActionSoundCatalog, ActionSoundKey};
 use std::{collections::HashMap, io::Cursor};
 
+const OPEN: &str = "sound/DlgOpen.wav";
+const CLOSE: &str = "sound/DlgClose.wav";
+const CLICK: &str = "sound/BtnClick.wav";
+
+#[derive(Clone, Copy, Default)]
+pub struct Windows {
+    pub panel: Option<crate::world_ui::Panel>,
+    pub overlays: u32,
+}
+impl Windows {
+    fn changes(self, next: Self) -> [bool; 2] {
+        let switched = self.panel != next.panel;
+        [
+            switched && self.panel.is_some() || self.overlays & !next.overlays != 0,
+            switched && next.panel.is_some() || next.overlays & !self.overlays != 0,
+        ]
+    }
+}
+
 pub struct MovementAudio {
+    windows: Windows,
+    interface: HashMap<&'static str, SamplesBuffer>,
     pending_deaths: std::collections::VecDeque<(std::time::Instant, u32)>,
     pending_sounds: std::collections::VecDeque<(std::time::Instant, String)>,
     last_combat: Option<(std::time::Instant, u64)>,
@@ -18,6 +39,8 @@ pub struct MovementAudio {
     device: Option<MixerDeviceSink>,
     paths: [Option<String>; Action::ALL.len()],
     clips: HashMap<String, SamplesBuffer>,
+    item_sounds: HashMap<u32, String>,
+    item_clips: HashMap<String, SamplesBuffer>,
     voices: HashMap<String, rodio::Player>,
     last_action: Option<(Action, u64)>,
 }
@@ -25,6 +48,8 @@ pub struct MovementAudio {
 pub struct Prepared {
     paths: [Option<String>; Action::ALL.len()],
     clips: HashMap<String, SamplesBuffer>,
+    item_sounds: HashMap<u32, String>,
+    item_clips: HashMap<String, SamplesBuffer>,
 }
 
 impl MovementAudio {
@@ -46,11 +71,26 @@ impl MovementAudio {
         self.voices.clear();
         self.paths = prepared.paths;
         self.clips = prepared.clips;
+        self.item_sounds = prepared.item_sounds;
+        self.item_clips = prepared.item_clips;
         self.last_action = None;
     }
     pub fn load(assets: &mut Assets, character: &Character) -> Result<Self> {
         let prepared = Prepared::load(assets, character)?;
+        let interface = [OPEN, CLOSE, CLICK]
+            .into_iter()
+            .filter_map(|path| {
+                assets
+                    .read(path)
+                    .and_then(decode_audio_bytes)
+                    .map_err(|e| eprintln!("Audio: {path}: {e}"))
+                    .ok()
+                    .map(|clip| (path, clip))
+            })
+            .collect();
         Ok(Self {
+            windows: Windows::default(),
+            interface,
             pending_deaths: Default::default(),
             pending_sounds: Default::default(),
             last_combat: None,
@@ -59,6 +99,8 @@ impl MovementAudio {
             device: None,
             paths: prepared.paths,
             clips: prepared.clips,
+            item_sounds: prepared.item_sounds,
+            item_clips: prepared.item_clips,
             voices: HashMap::new(),
             last_action: None,
         })
@@ -90,7 +132,28 @@ impl Prepared {
                 Err(error) => eprintln!("Audio: {path}: {error}"),
             }
         }
-        Ok(Self { paths, clips })
+        let item_sounds = assets
+            .read("ini/MediaEffect.ini")
+            .map(|bytes| parse_media_effect_sounds(&bytes))
+            .unwrap_or_default();
+        let mut item_clips = HashMap::new();
+        for path in item_sounds.values() {
+            if item_clips.contains_key(path) {
+                continue;
+            }
+            match assets.read(path).and_then(decode_audio_bytes) {
+                Ok(clip) => {
+                    item_clips.insert(path.clone(), clip);
+                }
+                Err(error) => eprintln!("Audio: {path}: {error}"),
+            }
+        }
+        Ok(Self {
+            paths,
+            clips,
+            item_sounds,
+            item_clips,
+        })
     }
 }
 impl MovementAudio {
@@ -114,13 +177,21 @@ impl MovementAudio {
         self.last_action = Some(action);
         self.play_action(player.action);
     }
+    pub(crate) fn remote_gain(listener: [f32; 2], actor: [f32; 2], master: f32) -> f32 {
+        let dx = listener[0] - actor[0];
+        let dy = listener[1] - actor[1];
+        let dist = (dx * dx + dy * dy).sqrt();
+        ((1.0 - dist / 19.0).clamp(0.0, 1.0)) * 0.8 * master.clamp(0.0, 1.0)
+    }
     pub fn combat(
         &mut self,
         events: &[(u64, std::time::Instant, sandbox_net::combat::Event)],
         identity: u32,
+        listener_tile: [f32; 2],
         actors: &crate::actors::Scene,
     ) {
         self.voices.retain(|_, voice| !voice.empty());
+        let mut remote_played = 0usize;
         for (sequence, received, event) in events {
             let key = (*received, *sequence);
             if self.last_combat.is_some_and(|last| key <= last) {
@@ -160,10 +231,29 @@ impl MovementAudio {
             let sandbox_net::combat::Event::AttackStarted(p) = event else {
                 continue;
             };
-            if p.actor != identity
-                || ![2, 14, 25].contains(&p.kind)
+            if ![2, 14, 25].contains(&p.kind)
                 || received.elapsed() > std::time::Duration::from_secs(1)
             {
+                continue;
+            }
+            if p.actor != identity {
+                if remote_played < 4
+                    && let Some(actor) = actors.records.get(&p.actor)
+                    && let Some(sound) = actors.sound(p.actor)
+                {
+                    let gain = Self::remote_gain(
+                        listener_tile,
+                        [
+                            f32::from(actor.spawn.position[0]),
+                            f32::from(actor.spawn.position[1]),
+                        ],
+                        self.volume,
+                    );
+                    if gain > 0.01 {
+                        self.play_prepared_gain(sound, Action::Attack, gain);
+                        remote_played += 1;
+                    }
+                }
                 continue;
             }
             let paired_kill = p.kind == 14
@@ -212,7 +302,22 @@ impl MovementAudio {
             if target == identity {
                 self.play_action(Action::Dead);
             } else if let Some(sound) = actors.sound(target) {
-                self.play_prepared(sound, Action::Dead);
+                let gain = actors
+                    .records
+                    .get(&target)
+                    .map_or(0.8 * self.volume, |actor| {
+                        Self::remote_gain(
+                            listener_tile,
+                            [
+                                f32::from(actor.spawn.position[0]),
+                                f32::from(actor.spawn.position[1]),
+                            ],
+                            self.volume,
+                        )
+                    });
+                if gain > 0.01 {
+                    self.play_prepared_gain(sound, Action::Dead, gain);
+                }
             } else {
                 deaths.push_back((due, target));
             }
@@ -235,7 +340,7 @@ impl MovementAudio {
         voice.append(clip.clone());
         self.voices.insert(path.clone(), voice);
     }
-    fn play_prepared(&mut self, prepared: &Prepared, action: Action) {
+    fn play_prepared_gain(&mut self, prepared: &Prepared, action: Action, gain: f32) {
         let Some(path) = &prepared.paths[action.index()] else {
             return;
         };
@@ -244,11 +349,48 @@ impl MovementAudio {
         };
         let Some(device) = &self.device else { return };
         let voice = rodio::Player::connect_new(device.mixer());
-        voice.set_volume(0.8 * self.volume);
+        voice.set_volume(gain.clamp(0.0, 1.0));
         voice.append(clip.clone());
-        self.voices.insert(format!("death/{path}"), voice);
+        self.voices.insert(format!("{:?}/{path}", action), voice);
     }
 
+    pub fn update_windows(&mut self, next: Windows) {
+        let [closed, opened] = self.windows.changes(next);
+        self.windows = next;
+        if closed {
+            self.interface_sound(CLOSE);
+        }
+        if opened {
+            self.interface_sound(OPEN);
+        }
+    }
+    pub fn button_click(&mut self) {
+        self.interface_sound(CLICK);
+    }
+    fn interface_sound(&mut self, path: &'static str) {
+        if let (Some(device), Some(clip)) = (&self.device, self.interface.get(path)) {
+            let voice = rodio::Player::connect_new(device.mixer());
+            voice.set_volume(self.volume);
+            voice.append(clip.clone());
+            self.voices.insert(path.into(), voice);
+        }
+    }
+    pub fn play_item_use(&mut self, item_kind: u32) {
+        let Some(device) = &self.device else { return };
+        let Some(path) = self.item_sounds.get(&item_kind).cloned() else {
+            return;
+        };
+        let Some(clip) = self.item_clips.get(&path) else {
+            return;
+        };
+        if let Some(previous) = self.voices.remove(&path) {
+            previous.stop();
+        }
+        let voice = rodio::Player::connect_new(device.mixer());
+        voice.set_volume(0.8 * self.volume);
+        voice.append(clip.clone());
+        self.voices.insert(path, voice);
+    }
     pub fn check(&self) -> Result<()> {
         for path in self.paths.iter().flatten() {
             if !self.clips.contains_key(path) {
@@ -259,9 +401,17 @@ impl MovementAudio {
         Ok(())
     }
     pub fn set_volume(&mut self, volume: f32) {
-        self.volume = volume.clamp(0.0, 1.0);
-        for voice in self.voices.values() {
-            voice.set_volume(0.8 * self.volume);
+        let volume = volume.clamp(0.0, 1.0);
+        if self.volume == volume {
+            return;
+        }
+        self.volume = volume;
+        for (key, voice) in &self.voices {
+            voice.set_volume(if self.interface.contains_key(key.as_str()) {
+                volume
+            } else {
+                0.8 * volume
+            });
         }
     }
 }
@@ -272,20 +422,43 @@ fn action_sound(
     weapon_id: u32,
     action: Action,
 ) -> Option<&str> {
-    let action_id = action.catalog_id();
-    catalog
-        .get(ActionSoundKey {
-            body_id,
-            weapon_id,
-            action_id,
-        })
-        .or_else(|| {
-            catalog.get(ActionSoundKey {
+    let lookup = |action_id| {
+        catalog
+            .get(ActionSoundKey {
                 body_id,
-                weapon_id: 999,
+                weapon_id,
                 action_id,
             })
-        })
+            .or_else(|| {
+                catalog.get(ActionSoundKey {
+                    body_id,
+                    weapon_id: 999,
+                    action_id,
+                })
+            })
+    };
+    lookup(action.catalog_id()).or_else(|| match action {
+        Action::WalkRight => lookup(110),
+        _ => None,
+    })
+}
+
+pub(crate) fn parse_media_effect_sounds(bytes: &[u8]) -> HashMap<u32, String> {
+    let catalog = sandbox_data::ini::SectionCatalog::parse(bytes);
+    let mut sounds = HashMap::new();
+    for section in catalog.sections() {
+        let Ok(item_kind) = section.name.trim().parse::<u32>() else {
+            continue;
+        };
+        if let Some(sound) = section
+            .first("Sound")
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+        {
+            sounds.insert(item_kind, sound.replace('\\', "/"));
+        }
+    }
+    sounds
 }
 
 pub(crate) fn decode_audio_bytes(bytes: Vec<u8>) -> Result<SamplesBuffer> {

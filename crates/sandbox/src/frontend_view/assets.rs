@@ -65,9 +65,10 @@ impl View {
         let loading_art = std::thread::Builder::new()
             .name("loading-art".into())
             .spawn(move || {
-                (0..98)
+                [130, 132, 134, 137, 138, 140, 144]
+                    .into_iter()
                     .map(|index| {
-                        let key = format!("loading/{index}.png");
+                        let key = format!("role/{index}.png");
                         let path = loading_root.join(&key);
                         let image = (|| {
                             if fs::metadata(&path).ok()?.len() > 8 * 1024 * 1024 {

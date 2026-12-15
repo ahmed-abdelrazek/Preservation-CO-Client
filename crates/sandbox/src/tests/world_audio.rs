@@ -25,3 +25,26 @@ fn region_bounds_are_map_specific_and_do_not_overflow() {
     assert_eq!(selected(&r, 1000, [400, 300]), None);
     assert_eq!(selected(&r, 1002, [u32::MAX, 0]), None);
 }
+
+#[test]
+fn ambient_and_remote_audio_attenuation_bound_distance_and_volume() {
+    assert!((ambient_gain([100.0, 100.0], [100.0, 100.0], 500, 80, 1.0) - 0.8).abs() < 1e-4);
+    assert!((ambient_gain([350.0, 100.0], [100.0, 100.0], 500, 100, 0.5) - 0.25).abs() < 1e-4);
+    assert_eq!(
+        ambient_gain([600.0, 100.0], [100.0, 100.0], 500, 100, 1.0),
+        0.0
+    );
+    assert_eq!(
+        ambient_gain([100.0, 100.0], [100.0, 100.0], 0, 100, 1.0),
+        0.0
+    );
+
+    assert!(
+        (crate::audio::MovementAudio::remote_gain([10.0, 10.0], [10.0, 10.0], 1.0) - 0.8).abs()
+            < 1e-4
+    );
+    assert_eq!(
+        crate::audio::MovementAudio::remote_gain([10.0, 10.0], [29.0, 10.0], 1.0),
+        0.0
+    );
+}

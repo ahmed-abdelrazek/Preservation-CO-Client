@@ -13,12 +13,25 @@ pub struct Sprite {
     pub tile: [f32; 2],
     pub base: [f32; 2],
     pub interval: u32,
+    pub scene_part: bool,
+}
+pub struct ParallaxLayer {
+    pub move_rate_x: i32,
+    pub move_rate_y: i32,
+    pub sprites: Vec<Sprite>,
 }
 pub struct Map {
     pub id: u32,
     pub data: DMap,
     pub sprites: Vec<Sprite>,
+    pub parallax_layers: Vec<ParallaxLayer>,
     pub extent: [f32; 2],
+}
+pub fn parallax_origin(camera: [f32; 2], move_rate_x: i32, move_rate_y: i32) -> [f32; 2] {
+    [
+        camera[0] * move_rate_x as f32 / 100.0,
+        camera[1] * move_rate_y as f32 / 100.0,
+    ]
 }
 pub fn camera_origin(player: [f32; 2], extent: [f32; 2], viewport: [f32; 2]) -> [f32; 2] {
     // Native map draw 0x481933 clamps its scroll rectangle before projection.
@@ -37,36 +50,25 @@ impl Map {
         let record = catalog.get(id).ok_or("Map is not in GameMap.dat")?;
         let mut data = DMap::parse(&assets.read(record.dmap_path.as_str())?)?;
         let puzzle = PuzzleLayout::parse(&assets.read(data.puzzle_path.as_str())?)?;
-        if !puzzle.cell_layers.is_empty() || !data.additional_puzzle_layers.is_empty() {
-            return Err(
-                "This minimal renderer supports flat PUL maps, not layered PUX maps".into(),
-            );
-        }
         let tile = record.tile_size as f32;
         if tile <= 0.0 {
             return Err("invalid map tile size".into());
         }
         let extent = [puzzle.columns as f32 * tile, puzzle.rows as f32 * tile];
-        let mut sprites = Vec::new();
         let mut animations = HashMap::new();
         let mut scenes = HashMap::new();
-        let ani = SectionCatalog::parse(&assets.read(puzzle.ani_path.as_str())?);
-        for (i, id) in puzzle.tiles.iter().enumerate() {
-            if *id < 0 {
-                continue;
+        let mut sprites = puzzle_sprites(assets, &puzzle, tile, &mut animations)?;
+        let mut parallax_layers = Vec::new();
+        for layer in &data.additional_puzzle_layers {
+            for path in &layer.puzzle_paths {
+                let extra = PuzzleLayout::parse(&assets.read(path.as_str())?)?;
+                let layer_sprites = puzzle_sprites(assets, &extra, tile, &mut animations)?;
+                parallax_layers.push(ParallaxLayer {
+                    move_rate_x: layer.move_rate_x,
+                    move_rate_y: layer.move_rate_y,
+                    sprites: layer_sprites,
+                });
             }
-            let frames = frames(&ani, &format!("Puzzle{id}"))?;
-            sprites.push(Sprite {
-                frames,
-                origin: [
-                    (i as u32 % puzzle.columns) as f32 * tile,
-                    (i as u32 / puzzle.columns) as f32 * tile,
-                ],
-                depth: f32::NEG_INFINITY,
-                tile: [0.0, 0.0],
-                base: [1.0, 1.0],
-                interval: 100,
-            });
         }
         let project = |x: f32, y: f32| {
             [
@@ -87,6 +89,7 @@ impl Map {
                 tile: [object.x as f32, object.y as f32],
                 base: [object.width.max(1) as f32, object.height.max(1) as f32],
                 interval: object.frame_interval_ms.max(1),
+                scene_part: false,
             });
         }
         let scene_objects = data.scene_objects.clone();
@@ -115,6 +118,7 @@ impl Map {
                     tile: [x as f32, y as f32],
                     base: [part.width.max(1) as f32, part.height.max(1) as f32],
                     interval: part.frame_interval_ms.max(1),
+                    scene_part: true,
                 });
             }
             apply_fixed_scene_layers(&mut data, object.x, object.y, scene);
@@ -125,6 +129,7 @@ impl Map {
             id,
             data,
             sprites,
+            parallax_layers,
             extent,
         })
     }
@@ -148,6 +153,70 @@ impl Map {
                 .is_some_and(|c| c.access == 0)
     }
 }
+fn puzzle_sprites(
+    assets: &mut Assets,
+    puzzle: &PuzzleLayout,
+    tile: f32,
+    animations: &mut HashMap<String, SectionCatalog>,
+) -> Result<Vec<Sprite>> {
+    let mut sprites = Vec::new();
+    if !puzzle.cell_layers.is_empty() {
+        let groups: HashMap<i16, (&str, &str)> = puzzle
+            .texture_groups
+            .iter()
+            .map(|g| (g.tile_id, (g.ani_path.as_str(), g.section.as_str())))
+            .collect();
+        for (i, layers) in puzzle.cell_layers.iter().enumerate() {
+            let origin = [
+                (i as u32 % puzzle.columns) as f32 * tile,
+                (i as u32 / puzzle.columns) as f32 * tile,
+            ];
+            for layer in layers {
+                if layer.coverage_mask == 0 {
+                    continue;
+                }
+                let Some(&(ani_path, section)) = groups.get(&layer.tile_id) else {
+                    continue;
+                };
+                let ani = animation(assets, animations, ani_path)?;
+                let Ok(frames) = frames(ani, section) else {
+                    continue;
+                };
+                sprites.push(Sprite {
+                    frames,
+                    origin,
+                    depth: f32::NEG_INFINITY,
+                    tile: [0.0, 0.0],
+                    base: [1.0, 1.0],
+                    interval: 100,
+                    scene_part: false,
+                });
+            }
+        }
+        return Ok(sprites);
+    }
+    let ani = animation(assets, animations, puzzle.ani_path.as_str())?;
+    for (i, id) in puzzle.tiles.iter().enumerate() {
+        if *id < 0 {
+            continue;
+        }
+        let frames = frames(ani, &format!("Puzzle{id}"))?;
+        sprites.push(Sprite {
+            frames,
+            origin: [
+                (i as u32 % puzzle.columns) as f32 * tile,
+                (i as u32 / puzzle.columns) as f32 * tile,
+            ],
+            depth: f32::NEG_INFINITY,
+            tile: [0.0, 0.0],
+            base: [1.0, 1.0],
+            interval: 100,
+            scene_part: false,
+        });
+    }
+    Ok(sprites)
+}
+
 // A map can reference the same large ANI thousands of times. Parse each
 // catalog/scene once per load instead of repeating file IO and INI parsing.
 // This cache is discarded with preparation; frozen/reference assets are unchanged.

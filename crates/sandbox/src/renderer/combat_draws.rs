@@ -1,0 +1,244 @@
+use super::*;
+impl Renderer {
+    pub(super) fn draw_combat(
+        &mut self,
+        assets: &mut Assets,
+        scene: Scene<'_>,
+        objects: &mut Vec<WorldObject>,
+        overlays: &mut Vec<Draw>,
+    ) -> Result<()> {
+        let viewport = self.logical();
+        let camera = self.camera(scene.map, scene.player.position);
+        let mut labels = HashSet::new();
+        let mut numbers = Vec::new();
+        for (_, received, event) in scene.npcs.actors.events.iter().rev() {
+            let elapsed = received.elapsed().as_secs_f32();
+            match event {
+                sandbox_net::combat::Event::Interaction(p)
+                    if elapsed < 1. && [2, 25].contains(&p.kind) =>
+                {
+                    numbers.push((p.target, p.value, elapsed))
+                }
+                sandbox_net::combat::Event::Spell(p) if elapsed < 3. => {
+                    for (id, value, delay) in scene.npcs.actors.spell_numbers(p) {
+                        let shown = elapsed - delay;
+                        if (0. ..1.).contains(&shown) {
+                            numbers.push((id, value, shown));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let visuals: Vec<_> = scene
+            .npcs
+            .actors
+            .visuals()
+            .into_iter()
+            .chain(
+                scene
+                    .npcs
+                    .actors
+                    .soul_visuals(scene.player.position, std::time::Instant::now()),
+            )
+            .collect();
+        for (visual_index, visual) in visuals.into_iter().enumerate() {
+            if visual.xp_fire.is_some() {
+                continue;
+            }
+            let actor_id = visual.actor;
+            let elapsed = visual.started.elapsed().as_secs_f32() - visual.delay;
+            let (position, height) = if let Some(position) = visual.fixed_position {
+                (position, 0.)
+            } else if actor_id == scene.npcs.local_identity {
+                (scene.player.position, scene.player.height)
+            } else {
+                let Some(actor) = scene.npcs.actors.records.get(&actor_id) else {
+                    continue;
+                };
+                let Some(model) = scene.npcs.actors.model(actor) else {
+                    continue;
+                };
+                let pose = scene
+                    .npcs
+                    .actors
+                    .pose(actor, model, std::time::Instant::now());
+                (pose.position, pose.height)
+            };
+            let point = scene.map.project(position);
+            let ground = [
+                point[0] - camera[0] + visual.offset[0],
+                point[1] - camera[1] - height + visual.offset[1],
+            ];
+            if !visual.visible {
+                continue;
+            }
+            let Some(effect) = scene.npcs.actors.effects.get(&visual.name) else {
+                continue;
+            };
+            let seconds = elapsed - effect.delay;
+            if seconds < 0. || !visual.looping && seconds >= effect.duration {
+                continue;
+            }
+            let depth_group = if visual.fixed_position.is_some() {
+                (1u64 << 48) | visual_index as u64
+            } else if actor_id == scene.npcs.local_identity {
+                0
+            } else {
+                u64::from(actor_id)
+            };
+            let batches = crate::world_effects::Model::sample_oriented(
+                &effect.parts,
+                &effect.particles,
+                seconds,
+                visual.looping,
+                visual.rotation,
+            );
+            let mut visual_draws = Vec::with_capacity(batches.len() + 1);
+            if visual.trail.len() >= 2
+                && let Some(trail_texture) = &visual.trail_texture
+            {
+                let base_origin = [point[0] - camera[0], point[1] - camera[1] - height];
+                let vertices = trail_ribbon_vertices(&visual.trail, base_origin, viewport, 5.2);
+                if !vertices.is_empty() {
+                    self.texture(assets, trail_texture);
+                    visual_draws.push(Draw {
+                        texture: trail_texture.clone(),
+                        vertices,
+                        depth_test: true,
+                        depth_write: false,
+                        depth_group,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                    });
+                }
+            }
+            for batch in batches {
+                self.texture(assets, &batch.texture);
+                visual_draws.push(Draw {
+                    texture: batch.texture,
+                    vertices: batch
+                        .vertices
+                        .into_iter()
+                        .map(|(p, uv, opacity)| Vertex {
+                            position: clip(
+                                [ground[0] + p[0], ground[1] + p[1]],
+                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                                viewport,
+                            ),
+                            uv,
+                            opacity,
+                        })
+                        .collect(),
+                    depth_test: true,
+                    depth_write: false,
+                    depth_group,
+                    scissor: None,
+                    blend: batch.blend,
+                });
+            }
+            if !visual_draws.is_empty() {
+                objects.push(WorldObject {
+                    tile: position,
+                    base: [1.0, 1.0],
+                    scene_part: false,
+                    draws: visual_draws,
+                    children: Vec::new(),
+                });
+            }
+        }
+        for (target, value, elapsed) in numbers.into_iter().take(64) {
+            let position = if target == scene.npcs.local_identity {
+                scene.player.position
+            } else {
+                let Some(actor) = scene.npcs.actors.records.get(&target) else {
+                    continue;
+                };
+                actor.position.map(f32::from)
+            };
+            let point = scene.map.project(position);
+            let tint = (target == scene.npcs.local_identity).then_some((2_u8, [255, 255, 0]));
+            let pop = if elapsed < 0.15 {
+                1.18 - 0.18 * (elapsed / 0.15)
+            } else {
+                1.0
+            };
+            let fade = if elapsed > 0.75 {
+                ((1.0 - elapsed) / 0.25).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let text = value.to_string();
+            let glyphs: Vec<char> = text.chars().collect();
+            let spacing = -1.5 * pop;
+            if let Some(CounterRun { items, total_w }) = self.draw_counter_run(
+                assets,
+                &glyphs,
+                CounterRunStyle {
+                    red: false,
+                    tint,
+                    digit_h: 28.0 * pop,
+                    z_h: 28.0 * pop,
+                    spacing,
+                },
+            ) {
+                let mut x = point[0] - camera[0] - total_w * 0.5;
+                let y = point[1] - camera[1] - 88.0 - elapsed * 42.0;
+                for (key, size) in items {
+                    let mut vertices = quad([x, y], size, viewport);
+                    for v in &mut vertices {
+                        v.opacity = fade;
+                    }
+                    overlays.push(Draw {
+                        texture: key,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                    });
+                    x += size[0] + spacing;
+                }
+                continue;
+            }
+            let name = format!("@damage/{value}");
+            if labels.insert(name.clone()) && !self.combat_labels.contains(&name) {
+                let mut label = image::RgbaImage::new(
+                    (128. * self.scale).round() as u32,
+                    (32. * self.scale).round() as u32,
+                );
+                crate::labels::write_sized(
+                    &mut label,
+                    crate::labels::font()?.as_ref(),
+                    &text,
+                    [2. * self.scale, 2. * self.scale],
+                    20. * self.scale,
+                    [255, 255, 255],
+                );
+                self.upload(&name, label);
+            }
+            overlays.push(Draw {
+                texture: name,
+                vertices: quad(
+                    [
+                        point[0] - camera[0] - 16.,
+                        point[1] - camera[1] - 80. - elapsed * 35.,
+                    ],
+                    [128., 32.],
+                    viewport,
+                ),
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+        }
+        for name in self.combat_labels.difference(&labels) {
+            self.textures.remove(name);
+        }
+        self.combat_labels = labels;
+        Ok(())
+    }
+}

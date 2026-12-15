@@ -53,8 +53,21 @@ fn server_maxima_override_catalog_and_unknown_gear_does_not_invent_capacity() {
         xp_ko_count: 0,
         xp_ko_bonus: None,
         normal_ko_count: 0,
+        revive_started: None,
         broadcasts: Vec::new(),
         inspected_equipment: None,
+        weather: None,
+        social: Default::default(),
+        team: Default::default(),
+        trade: Default::default(),
+        booth: Default::default(),
+        pk_mode: 3,
+        board: Default::default(),
+        queue: Vec::new(),
+        whispers: Vec::new(),
+        broadcast_rank: None,
+        blacklist: Vec::new(),
+        pending_prompt: None,
     };
     assert_eq!(catalog.maxima(&status), [Some(3946), Some(0)]);
     let mut bytes = [0; 44];

@@ -49,6 +49,7 @@ pub enum Action {
     DialogAccept,
     DialogCancel,
     OfflineTraining,
+    Logout,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

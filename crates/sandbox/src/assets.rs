@@ -110,12 +110,35 @@ impl Assets {
         Err(format!("Missing installed asset: {name}").into())
     }
     pub fn image(&mut self, name: &str) -> Result<image::RgbaImage> {
-        let bytes = self.read(name)?;
+        // MapScene.ani references `.msk` hit-mask paths whose RGBA art is
+        // stored in the sibling `.dds` / `.tga` / `.jpg` / `.bmp` texture.
+        let (resolved_name, bytes) = if let Some(stem) = name
+            .strip_suffix(".msk")
+            .or_else(|| name.strip_suffix(".MSK"))
+            .or_else(|| {
+                (name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".msk"))
+                    .then(|| &name[..name.len() - 4])
+            }) {
+            let mut found = None;
+            for ext in [".dds", ".tga", ".jpg", ".bmp"] {
+                let candidate = format!("{stem}{ext}");
+                if let Ok(bytes) = self.read(&candidate) {
+                    found = Some((candidate, bytes));
+                    break;
+                }
+            }
+            match found {
+                Some(pair) => pair,
+                None => (name.to_owned(), self.read(name)?),
+            }
+        } else {
+            (name.to_owned(), self.read(name)?)
+        };
 
         let mut reader =
             image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
         if reader.format().is_none() {
-            reader.set_format(image::ImageFormat::from_path(name)?);
+            reader.set_format(image::ImageFormat::from_path(&resolved_name)?);
         }
         Ok(reader.decode()?.into_rgba8())
     }

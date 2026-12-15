@@ -698,7 +698,7 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 
 | Feature | Native evidence | Implementation & status |
 | --- | --- | --- |
-| Top-left `[System]` messages | `Conquer.exe` `0x47d43b`/`0x47c9cd`/`0x47c29f`/`0x47ac60`: `CGameMsg` holds up to 3 top-left `2005` (`0x7d5`) slots with 15,000 ms TTL, green `[System]` (`0xff00`) + red text (`0xff0000`). Repeating an active message refreshes TTL and sets flash bit `0x02` oscillating red/black for `3000` ms. | Implemented in `sandbox-net::state::State` (`push_system_notice`, 3 slots, 15s TTL, 3s `flash_until`) and `world_ui::draw_viewport_controls` (`y = 22, 38, 54` above status icons). |
+| Top-left `[System]` messages | `Conquer.exe` `0x47d43b`/`0x47c9cd`/`0x47c29f`/`0x47ac60` keeps three 15-second notices. A personal notice uses magenta for the tag. Flash bit 2 pulses the body between dark red and bright red for three seconds. | Newest at y=50, earlier lines 14 px higher. See [PK notice evidence](pk-chat.md#notice-colors). |
 | Status icons (`32`, `36..=43`) & tooltips | `Conquer.exe` `0x4e7f2c case 0x20` (attr `32`: `0` insert/reset, `3` adds 10 training points, `5` remove), `0x4ab2dd`/`0x4ab4e4` (`36..=43` Knight/Nobility icons when `level >= 70` or active peerage; `effect.ani` `KnightIcon_*`), and `0x4cd4ab`/`0x4d7760` (`UserAttribMgr` draw/alignment). `StatusTips.ini [Place]` `Bare=5`. | Handled `attr 32` before duplicate-value skip and `sync_nobility_icon` in `sandbox-net::state`; updated `status_panel.rs` (`place.bare`, 2D `icon` cells, all-white wrapped tooltip text), `world_ui` (`Action::StatusIcon` keeps normal cursor in `keeps_normal_cursor`, `crop_opaque` + vertical centering for 2D `KnightIcon_*`, `[18,18,12,185]` tooltip box, 1px `[205,205,205]` border anchored below hovered icon), and `renderer` (`status_fit` prefers `Blend::Alpha` base bounds so 3D and 2D icons share the same midline). |
 | Footer skill slot (`130-1022`) & above-footer hit bounds | `GUI.ini [130-1022]` (`47x46` at `x=753, y=96` relative to bottom panel) and `Conquer.exe` `0x465658`; above-footer orb/entry buttons (`Help`/`Mall`/`Mentor`/`ItemLock` at `y = 627..695`) leave open ground beside `ItemLock` clickable. | Kept native `47x46` size on the selected skill in `draw_skill_controls` (`y -= 2.0`), enabled `skill_text` tooltips on `Action::SkillTray` when `selected_skill` is `Some` (`tooltip_skill_id`), and tightened `View::contains` (`above_footer_hit`) to `[0..96, 627..768]` + `Entry::ALL` while keeping `footer_band` (`height - 73..height`) opaque. |
 | Orb controls (`130-1012/1015/1016/1023`) | `Conquer.exe` `0x435590`/`0x437cdc`/`0x4393da`/`0x46ba10` (`Check40` walk/run, `Check43` minimap toggle, `Button411` inspect equipment -> `1010/117` + mode-4 `1008`, `Check46` screen movement). `MsgServer.exe 0x45d64a case 0x75` reads target ID at wire bytes `8..12`. | Replaced `Unavailable` actions with `WalkRunToggle`, `MinimapToggle`, `InspectEquipment`, `ScreenMoveToggle` in `world_ui.rs`, `Session::inspect_equipment` / `InspectedEquipment` in `sandbox-net`, and `renderer.camera_pan` / `minimap_visible` in `main.rs` & `renderer.rs`. |
@@ -713,3 +713,72 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 | Warehouse bottom `Help` & `Close` (`Dialog18` / `[0-161]`) | `Conquer.exe` `0x423221` (`CDlgDepot::OnInitDialog`, dialog `0xa1` / `Dialog18`) and `GUI.ini`: `[161-1667]` (`Help`, `x=44, y=348, w=46, h=24` -> HUD `[44, 413, 46, 24]`, `Button4`) and `[161-1624]` (`Close`, `x=156, y=348, w=62, h=20` -> HUD `[156, 413, 62, 20]`, `Button3`). | Added `Action::Help` (`Button4`) and `Action::Close` (`Button3`) to `Panel::Warehouse` in `world_ui.rs`, cleared `bank_focus` on close, and returned a warehouse help notice (`warehouse_includes_native_bottom_help_and_close_buttons`). |
 
 Remaining verification boundary: automated unit tests and Windows GNU build cover parsing, packet handling, tooltip/slot/status/badge/Progress47 alignment logic, UI painter order, chat formatting and slider/broadcast layout invariants, notice deduplication/flash/expiry, and mode-4 isolation; interactive visual checks against the live server remain pending.
+
+## Social & Multiplayer Windows (December 13)
+
+Implemented native social/multiplayer panels in `crates/sandbox/src/world_ui/social_panels.rs` & `social_input.rs` (replacing `Action::Unavailable` for footer `Friends`, `Guild`, `Trade`, `Team`, `Messages`, and footer chat controls `SendChat`, `ChatChannel`, `ChatRecipients`, `ChatLog`):
+
+- **Friend List (`GUI.ini` 160) & Friend Info Card (209)**: `Friend`, `Mentor`, `Enemy`, and `Partner` tabs, online/offline styling, `Add` (target-pick), `Info` (`1010/140` -> `2033` card), `Whisper`, and `Delete`.
+- **Team (`GUI.ini` 141) & Teammate Strip**: `Create`, `Join` (target-pick), `Invite` (target-pick), `Leave`, `Dismiss`, `Kick`, `Options` dropdown (`Forbid Join`, `Close Money`, `Close Item`), and right-edge teammate portrait/HP strip.
+- **Guild (`GUI.ini` 133) & Guild Member Popup (257)**: Guild overview (`1106`/`1107`), silver `Donate`, `Bulletin` edit (`1004/2105`), `Members` popup, `Join`/`Leave`, and live overhead `character.guild` / `character.guild_rank` synchronization in `app/network.rs`.
+- **Trade (`GUI.ini` 139)**: Dual 20-slot grids (`mode == 2` `1008` partner items), silver/CP inputs, `Accept`/`Close`, and bag right-click to add items while open.
+- **Whisper / Messages (`GUI.ini` 232/238), Minimized Head, Black List (239) & Footer Chat**: Footer composer, Whisper popup with `Minimize` (renders a clickable minimized head with unread badge), and local `Black List` filtering. See [PK and chat](pk-chat.md) for the December 14 controls.
+- **Player Booth (`GUI.ini` 233/234) & Price Modal**: `Vend` action (`1010/111`), buyer view (`1009/21`, `1009/24`), owner view with bag right-click Silver/CP price modal (`1009/22`, `1009/29`), item removal (`1009/23`), `Hawk` (`1004/2104`), and `Close` (`1010/114`).
+- **Target-Pick Mode & Incoming Request Prompt**: Clicking `Add Friend`, `Add Partner`, `Invite`, `Join`, or `Trade` enters target-pick mode (left-click human player sends packet; right-click/Esc cancels). Incoming requests show a nonmodal top-center `Accept`/`Decline` banner.
+
+Unit tests (`footer_social_buttons_map_to_real_panels_and_channel_cycle`, `social_ui_state_and_channel_labels_work_headlessly`) verify button wiring and channel cycling; live multi-client visual/gameplay checks against the running server remain pending.
+
+## Equipment Portrait, Double-Click Unequip, Red Tooltip Requirements & Shield Icons (December 13 Follow-Up)
+
+- **Human Equipment Portrait While Ghost (`character.rs`, `online_world.rs`, `renderer/frame.rs`)**: `Character::load_online_human` strips ghost transform `98`/`99` and `0x400` flags into `portrait_character` so `Renderer::draw_portrait` continues rendering the hero's human body and equipped gear while dead/ghost.
+- **Equipment Double-Click Unequip (`world_ui/input.rs`)**: `View::release_at` preserves `last_item_click` across click-latch on equipped items (`item.slot != 0`) so a second click within `400 ms` cancels the latched drag and runs `item_command(id, None)` (`1009` action `6`).
+- **Red Unmet Item Tooltip Requirements (`item_catalog.rs`, `world_ui/render_compose.rs`)**: `Catalog::tooltip` and `Catalog::offer_tooltip` accept `Option<&sandbox_net::state::Snapshot>` and color unmet `Class` (`profession_meets`), `Weapon Skill`, `Level`, `Sex`, `Strength`, `Agility`, `Vitality`, and `Spirit` requirements red (`[255, 48, 48]`) in both inventory and shops.
+- **Shield Icons (`item_catalog.rs`)**: `floor_path` and `icon_key` include `900` in dyed-prefix resolution and fall back to `3_000_000 + kind` so `SteelShield` (`900xxx`) and other dyed-only icons resolve their `ItemMinIcon.Ani` art instead of `Default.dds`.
+
+## December 14 UI Layering, Revive Cursor & Hotbar `Ctrl+F1..F10`
+
+- **Inventory Occludes Path Finding (`world_ui/render.rs`, `layout.rs`, `input.rs`)**: The top-right `Path Finding` button (`path_auto`) is hidden and excluded from `buttons()`/`contains()` while `self.inventory` is open, and opening Inventory closes any open pathfinding menu (`path_open = false`).
+- **KO Counter & Autorun Overlay Under UI Windows (`renderer/frame.rs`)**: `draw_kill_counter` and hero-overhead `autorun_effect` render before `@hud` so Options, Inventory, Status, Shops, and Social panels draw over them.
+- **Revive Hover Cursor (`world_ui/mod.rs`)**: `Action::Revive` and `Action::ReviveHere` are included in `keeps_normal_cursor` (`revive_buttons_keep_normal_cursor`).
+- **Hotkeys (`app/events.rs`)**: Removed the `Ctrl+F2` logout shortcut and added `hotbar_key_index` so `Ctrl+F1..F10` still activates occupied hotbar slots (`ctrl_f1_to_f10_triggers_only_occupied_hotbar_slots`), while `Ctrl+F6` retains the FPS cycle when slot `F6` is empty.
+- **Sitting Stamina Recovery (`MsgServer.exe 0x41d7a2`, SHA-256 `38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`)**: Verified in `MsgServer.exe` `autoheallife_timer`: when alive and below max energy, sitting (`pose == 0xfa` / `250`) recovers `+10` stamina every `1 s`, whereas standing recovers `+3` stamina every `2 s` (`+1.5/sec`). Fast stamina recovery while sitting is authentic original 5065 server behavior.
+
+## December 14 Crafting Windows, Repair Cursor, Minimap Label & Logout Button
+
+- **Crafting Windows (`world_ui/crafting.rs`, `layout.rs`, `render_compose.rs`, `input.rs`)**: Added `Panel::Improve` (`Dialog26` / `GUI.ini [0-211]`, opened by `npc.kind == 6` `ArtisanWind`), `Panel::Enchant` (`Dialog55` / `[0-105]`, opened by `1010/116 data=1091`), `Panel::CraftItems` (`Dialog54` / `[0-278]`, opened by `1010/126 data=2` with `ini/fuse.ini` `Conquer.exe 0x4b2c03` `Preview` calculation), and `Panel::Compose` (`Dialog51` / `[0-275]`, opened by `1010/126 data=1`, drawing `Image510` minor/stone slots at `(136, 65+50)`/`(136, 65+96)` and `Image511` `+5..+8` slots at `(44, 65+134)`/`(92, 65+134)` per `Conquer.exe 0x41ae5c`/`0x41b1a2`). Supports inventory drag-and-drop, right-click slot assignment, slot removal on click, tooltips, automatic pruning on inventory changes, and native durability checks (`Conquer.exe 0x42dd4f`/`0x4b1e56`/`0x4b1f48`, `MsgServer.exe 0x451d66`: `(cur / 100) < (max / 100)` posts StrRes `10373` `"The item needs to be repaired before upgrading."` as a top-left `[System]` notice above status icons and blocks placement/submission).
+- **Shop Repair Hammer Cursor (`world_ui/input.rs`, `app/events.rs`)**: `repair_cursor()` remains active everywhere in the game window while shop repair mode is toggled on (until clicking Repair again, right-clicking, or closing the shop).
+- **Minimap Region Label (`renderer/frame.rs`)**: Removed the duplicate dark `labels::write_sized` pass that triggered `labels.rs`'s `< 32` bright-grey shadow offset; a single yellow `write_sized` pass renders the label with its crisp 1px black shadow.
+- **Native-Matched Logout Button (`world_dialog.rs`, `labels.rs`)**: Positioned at `[108.0, 73.0, 58.0, 23.0]` aligned with `OK`/`Cancel` and built by cropping transparent DDS padding on `Button0` (`OkBtn.dds` / `OkBtnClick.dds`), 3-slicing its opaque bounds to `58x23`, and drawing direct serif `"Logout"` text (`logout_button_frames_match_native_ok_button_frame_at_58x23`).
+
+### Inspect equipment cursor (December 15)
+
+Rechecked the frozen hashes in docs/pk-chat.md and the cached REA 7.1.0
+decompilations. Conquer.exe 0x4393da posts message 0x464 with selector
+0x5e and the checked state of Button411. At 0x46ba10 case 0x5e the client
+sets the cursor mode at +0x90140 to 0x14, or clears it if still in that mode.
+MsgServer.exe 0x45d64a case 0x75 looks up the type 1010 target at wire
+offset 8. The client continues to handle mode 4 equipment separately.
+
+The owner specified the input priority. Right-click consumes the active
+cursor before skill or item handling. Ground presses proceed through ordinary
+movement and jump handling. An unmodified remote player click takes the
+existing single inspection path before attack handling. Shift-click still
+addresses chat. Cursor dismissal is local and sends no packet. Exact native
+mouse dispatch and live two-player interaction remain unverified.
+
+### Clearing the selected footer skill (December 15)
+
+For the same Conquer.exe hash, REA 7.1.0 shows 0x46ba10 assigning the
+selected ID at +0x9007c and loading MagicSkillType%d into +0x6eb40.
+At 0x473444, with +0x90050 active and release outside the +0x6bf20
+window, the client checks the original point (+0x90054/+0x90058) inside
+the +0x6eb60 window and the release outside it. It calls 0x465653 on
++0x6eb40 and zeros +0x90088, +0x9007c and +0x90084. This clears local
+selection. No server action is needed to clear it. Received skill ownership,
+XP availability, inventory and shortcuts are unchanged.
+
+The rewrite uses the existing six-pixel HUD drag threshold on GUI 130-1022.
+An ordinary click toggles the tray. Per the owner's clarification, any
+in-world release clears the slot, even over actors, NPCs or items. HUD
+elements including dialogs and the minimap protect the selection. The test covers
+click, drag capture, cancellation and floor release using the HUD fixture.

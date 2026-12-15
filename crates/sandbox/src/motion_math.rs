@@ -52,6 +52,15 @@ pub fn clamp_jump_target(start: [f32; 2], target: [f32; 2]) -> [f32; 2] {
     ]
 }
 
+/// Aim at the peer's tile, independent of where their sprite was clicked.
+pub fn turn_to_player(from: [u16; 2], to: [u16; 2], current: u16) -> Option<u16> {
+    if from == to {
+        return None;
+    }
+    let facing = u16::from(direction_towards(from.map(f32::from), to.map(f32::from)));
+    (facing != current).then_some(facing)
+}
+
 #[must_use]
 pub fn direction_towards(start: [f32; 2], target: [f32; 2]) -> u8 {
     let delta_x = target[0] - start[0];

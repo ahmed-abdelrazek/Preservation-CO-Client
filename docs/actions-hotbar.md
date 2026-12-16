@@ -4,18 +4,29 @@ The Action footer button opens the original GUI 140 / Dialog22 panel. Click an
 action to perform it, or drag it onto an F1–F10 cell. Drag a usable inventory item
 onto a cell to bind its item type. Press that function key or right-click the cell
 to activate it. Left-clicking a shortcut does not activate it. Drag existing
-shortcuts between cells to swap them; drag one outside the bar to clear it.
+shortcuts between cells to swap them. Drag an existing shortcut onto the game
+floor to clear only that cell. Other UI, the minimap, NPC dialogs and releases
+outside the viewport preserve the binding.
 Binding an item never consumes, equips, sells, stores or drops it. The shortcut cells keep the normal cursor; action-panel buttons use the pointing hand.
 
 Shortcuts resolve a currently owned inventory item each time they are used. They
 never retain a removed item's identity. An exhausted item binding remains visible
 but sends nothing. Item use still passes through the existing native transaction
 validation and the bounded command queue. A shop or warehouse being open does not turn a shortcut
-into a sale or storage operation. Magic/XP-skill shortcuts are not implemented.
+into a sale or storage operation. Drag a selectable skill from the tray,
+Status or the footer to bind it. A function key or right-click selects it in the
+footer without sending a cast request. Ineligible, passive and instant self-XP
+shortcuts leave the footer alone. Clearing a skill shortcut preserves the footer
+selection and the learned skill.
+
+The supplied client uses 0x4641a3 and 0x4732ed for icon and drag presentation.
+0x4751c5 tracks MagicSkillType and the footer selection. The selection-only
+shortcut policy and UI drop boundary follow the owner's instructions. No
+server operation applies until an actual item, action or cast request.
 
 Bindings are stored in the ignored UI cache, separately by server display name
 and character identity. Offline previews use identity zero. The bounded schema-1
-JSON contains only action IDs and item types, never credentials. Ctrl+F2 returns
+JSON contains action IDs, skill IDs and item types, never credentials. Ctrl+F2 returns
 to login; Ctrl+F6 cycles the rendering cap. Plain F2 and F6 activate their slots.
 Focused NPC input, confirmation panels and unfocused windows retain input priority.
 
@@ -108,8 +119,8 @@ The four above-chat entry icons are now rendered at the bounds listed above,
 with native art and shared hit testing. This implements the owner's explicit
 request to show them. Their initial visibility is no longer left implicit in the
 rewrite. Help provides usage guidance; Mall opens global CP catalog 2888 using
-the native gold Dialog58. Mentor Reward and Item Lock display unavailability
-notices. Pending-help notifications and complete visibility eligibility remain
+the native gold Dialog58. Mentor Reward now opens the [contribution panel](mentor.md).
+Pending-help notifications and complete visibility eligibility remain
 pending. See world-ui.md for Mall purchase wiring and verification limits.
 
 ## Shortcut rendering and use feedback follow-up

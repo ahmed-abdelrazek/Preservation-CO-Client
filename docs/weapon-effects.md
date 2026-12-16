@@ -156,6 +156,14 @@ Taoist branches taoist/taoist-s. The native local finishing stage 231 and comple
 remote-player FSM remain research boundaries; the rewrite sends native 230 and
 does not invent a 231 request to this server.
 
+Nearby players now use the same grant in 1010/81. The actor retains
+the full data dword, while body selection masks the low word. The remote
+effect uses the profession byte and high-byte variant from 0x45d64a,
+following Conquer 0x4c06dd and 0x4b775b. It starts at the actor's
+action timestamp and uses the shared one-shot effect renderer and
+authored delay. A bare 230, including a spawn pose, has no grant.
+Live cross-client playback and first-use asset latency remain unverified.
+
 The headless world snapshot check exercises both packed variant selections,
 absence, expiry and action cancellation. The world-UI export additionally writes
 `cool-full-set/` beside the armor-only sequence, explicitly as a software fixture.

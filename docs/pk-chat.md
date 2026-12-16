@@ -125,10 +125,21 @@ two hashes above.
   and a 32-bit argument at 8. At 0x4e4b8d the 2051 receiver clears on
   zero at 8, reads count at 10 and steps 112 bytes from 12. Sender starts
   at row+12 and text at row+32. It passes the value at 4 to the window.
-  Matching that value to the active tab and paging by ten are provisional.
-  The released tabs filter received 2500 history. GUI.ini 294 and
-  Control.Ani ad_MainBG, Pic_* and ad_* supply the layout. Queue promotion
-  and paid actions 4 and 5 are outside this implementation.
+  Conquer 0x4490b8 divides by ten. The argument and response +4 identify
+  a zero-based page. Pigeon.dll 0x10002e00 and 0x10003341 build personal
+  and public lists. 0x10007760 writes page, fragment offset and count.
+  0x100077b0 writes the message ID, position and owner ID at row+0/4/8
+  and points at +28. The released tabs filter received 2500 history.
+- December 16 recheck with Pigeon.dll SHA256
+  `F4D35ADA92C7020B0D7269371DCCBB92CB3DC9F8817C32566798C23A49867017`.
+  GUI.ini 294 controls 1906–1908, Control.Ani ad_* and StrRes
+  250205–250210 supply the priority controls and prompts. Conquer 0x46d81c
+  and 0x46d862 send 2050/5 and /4 with the message ID at +8. Pigeon
+  0x10007280 dispatches to 0x10002830 (up five places, 5 CP at 0x10002973)
+  and 0x10002be0 (first, 15 CP). Conquer 0x4c8d38 handles acknowledgements.
+  Confirmations retain ID and position and recheck ownership and funds.
+  Delivery still waits for 2500. The flight ends after 65 × 45 ms.
+  Flight placement remains approximate. No paid live requests were made.
 - GUI.ini 240 and Dialog37 drive the board. Client 0x4e5d30 builds type
   1111 with index at 4, category at 6, action at 8 and packed count at 9.
   0x4efdb0 counts the length-prefixed strings and count byte. Calls at
@@ -138,8 +149,8 @@ two hashes above.
   0x4c5920 for groups of author, preview and date. MsgServer 0x48414c
   binds the string area and 0x484208 checks guild membership on 2204
   before forwarding. MsgServer 0x45877c checks level and guild context
-  for 1004 channels 2201 through 2205. The category order, page stride
-  and matching body replies by channel and sender need online confirmation.
+  for 1004 channels 2201 through 2205. The [client page handlers](nobility-social.md)
+  step by eight. Category order and matching replies still need online confirmation.
   Sending a post never inserts a local board entry.
 - GUI.ini 139 uses Dialog36, Check360 through Check366 and the separate
   ChatImg and BlackImg overlays. LogBk and Log*.bmp are local artwork.

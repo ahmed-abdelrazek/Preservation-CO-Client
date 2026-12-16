@@ -1,5 +1,32 @@
 # Moving actors and combat
 
+## Target selection and projectile impact, December 16
+
+Binary hashes are recorded in [the December evidence](inventory-settings-guild.md).
+REA 7.1.0 for Conquer 0x478bb2, 0x4c4423 and 0x4c96c1 shows that
+MagicType.dat record +36 equal to zero falls through to actor selection.
+The picker includes dead roles for 1050 and 1100 and uses record +24
+to distinguish attack preference from friendly preference. In the
+supplied table Thunder, Fire and Tornado use zero. Cure uses 1 and
+allows clicking the caster. Bit 4 retains ground precedence, bit 2
+targets self and passive bit 8 remains disabled. The rewrite filters
+offensive targets through its PK rules and limits revival to fallen
+players. Exact overlap priority, team portrait targeting and support
+for other special targets still need comparison.
+
+Sort 1/6 uses target coordinates. Other targeted spells retain the
+cursor tile subject to the existing Hercules rule. No change to
+MsgServer 0x476bd8 action 21 validation or 1105 authority. The new
+selection paths reuse the worker's original cast submission.
+
+For playback 2, damage numbers and impact sound +1184 now use the
+same flight time as the target effect and reaction (0x492b93).
+The flight cadence remains estimated at 33 ms. The caster cue +856
+is immediate. Playback zero and record byte +75 bit 0x10 suppress
+numbers and sound as well as poses and effects (0x491e6e, 0x4e6e34).
+RapidFire keeps its split schedule. Synthetic target and timing tests
+do not establish live casting, projectile timing or visual parity.
+
 ## Lifetimes, XP countdown and Status-page corrections
 
 REA/rea-agents 7.0.0 checked the frozen Conquer.exe SHA-256
@@ -640,19 +667,19 @@ Implemented: `projectile.rs` (the speed law evaluated at a nominal 33 ms cadence
 interpolated between frames, independent of redraw rate; arrival time; rotation using
 the existing directional convention), `Definition::projectile()`, and
 `Scene::projectile_visuals`/`flight` in `actors.rs`. One missile flies from the caster's
-position (worker-captured, else the actor record) toward the first listed target (its
-record, else the packet coordinates), hidden on arrival while its effect stays
+position (worker-captured, else the actor record) toward the first listed target,
+hidden on arrival while its effect stays
 prepared. Target effects and the 320 hit reaction now start at the missile's arrival time
 instead of the fixed record delay. `audit-combat-assets` now reports the 39 records as
 "projectile" with their mapped missile names. Tests: four in `projectile.rs` and
 `projectile_spells_fly_from_the_caster_and_hide_after_arrival`.
 
-Not implemented or unverified: the original frame cadence (the 33 ms step is an
-assumption; arrival time scales with it), re-aiming at a moving target (positions are
-those known at cast), the missile's 3D pitch (second output of 0x491a82), the
-record+1572 mode bits (0x493175, probably camera effects), floating damage numbers at
-arrival (they still appear at receipt), the caster's cast sound, the intone effect
-(Phase 6), and any live or visual comparison against the original client.
+The [December 16 update](dec16-combat-crafting-quests.md) tracks the moving
+primary target in world space and synchronizes impact sound, reaction, numbers
+and effects. Losing the target ends the flight. The caster sound uses +856.
+The original cadence (the 33 ms step is an assumption), missile pitch (second
+output of 0x491a82), record+1572 mode bits (0x493175) and live visual timing
+remain unverified.
 
 ## Special playbacks and intone (December 12)
 

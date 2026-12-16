@@ -393,7 +393,10 @@ need native parity evidence; see [online limits](online-client.md).
 Native MsgServer constructors **0x482ce2** and **0x482d7c** write a 15-byte
 payload followed by the packed string table. The wire header adds four bytes;
 the count byte is therefore at **19**, not the offset 18 used by Redux's padded
-48-byte spawn structure. Empty-name native packets are 20 bytes. The second
+48-byte spawn structure for the ordinary NPC profile. Named shop booths
+(kind 14) use a separate +18 pack and one allocation byte at the end,
+as verified in docs/inspection-trade.md. Empty-name native packets are
+20 bytes. The second
 constructor can add a name, used by the native booth construction assertion
 at **0x4fb9c8**, which also documents `(look/10)*10 + direction`.
 
@@ -552,16 +555,18 @@ fastflash name and the separate Aegis override.
 
 ## Weather, Social, Team, Guild, Trade, Booth & Chat Packets (December 13)
 
+See [inspection and trading](inspection-trade.md) for the December 15 corrections to packet directions, currency actions, trial time and booth ownership.
+
 REA 7.1.0 on frozen `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`, master factory `0x433115`) and `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`):
 
 | Type | Native handler / layout | Rewrite module |
 | --- | --- | --- |
 | `1016` (`CMsgWeather`, 20 B) | `0x485b62`: `+4 weather_type: i32 (1..=11)`, `+8 intensity: i32 (0..=999)`, `+12 direction: i32 (0..=359)`, `+16 appearance: u32` | `sandbox_net::packet::Weather`, `State::weather` |
-| `1019` (`CMsgFriend`, 36 B) | `0x457cd5`: `+4 id: u32`, `+8 action: u8 (10..=19)`, `+9 online: u8`, `+12 lookface: u32`, `+16 extra: u32`, `+20..36 name: [u8; 16]` | `sandbox_net::friends::FriendPacket` |
+| `1019` (`CMsgFriend`, 36 B) | `0x457cd5`: `+4 id: u32`, `+8 action: u8 (10..=19)`, `+9 online: u8`, `+12, +16 role data: u32 each`, `+20..36 name: [u8; 16]` | [FriendPacket and profile requests](nobility-social.md) |
 | `2033` (`CMsgFriendInfo`, 40 B) | `0x48388b`: `+4 id: u32`, `+8 lookface: u32`, `+12 level: u8`, `+13 prof: u8`, `+14 pk: i16`, `+16 syn_and_rank: u32`, `+20..36 mate: [u8; 16]`, `+36 is_enemy: u8` | `sandbox_net::friends::FriendInfo` |
-| `2046` (`CMsgTradeBuddy`, 32 B) | `0x456ef2`: `+4 id: u32`, `+8 action: u8 (0,1,4,5)`, `+9 online: u8`, `+10 hours_left: u16`, `+12 extra: u32`, `+16..32 name: [u8; 16]` | `sandbox_net::friends::TradeBuddyPacket` |
+| `2046` (`CMsgTradeBuddy`, 32 B) | `0x456ef2`: `+4 id: u32`, `+8 action: u8 (0,1,2,3,4,5,7,8)`, `+9 online: u8`, `+10 minutes_left: u16`, `+12 extra: u32`, `+16..32 name: [u8; 16]` | `sandbox_net::friends::TradeBuddyPacket` |
 | `1023` (`CMsgTeam`, 12 B) | `0x47fbd6`: `+4 action: u32 (0..=14)`, `+8 player_id: u32` | `sandbox_net::team::TeamPacket` |
-| `1026` (`CMsgTeamMember`, `8+28*n` B) | `0x480a6b`: `+4 action: u8 (0/1)`, `+5 count: u8 (<=5)`, `+8..` rows `[name: 16, id: u32, lookface: u32, max_hp: u16, hp: u16]` | `sandbox_net::team::TeamMemberPacket` |
+| `1026` (`CMsgTeamMember`, `8+28*n` B minimum, single-row builder sets 144 B) | `0x480a6b`: `+4 action: u8 (0/1)`, `+5 count: u8 (<=5)`, `+8..` rows `[name: 16, id: u32, lookface: u32, max_hp: u16, hp: u16]` | `sandbox_net::team::TeamMemberPacket` |
 | `1056` (`CMsgTrade`, 12 B) | `0x484494`: `+4 param: u32`, `+8 action: u16 (1..=16)`; partner items arrive via `1008` `mode == 2` | `sandbox_net::trade::TradePacket`, `State::trade` |
 | `1107` (`CMsgSyndicate`, 12+ B) | `0x4813ff`: `+4 action: u32 (1..=12)`, `+8 param: u32`, optional packed string | `sandbox_net::guild::SyndicatePacket` |
 | `1108` (`CMsgItemInfoEx`, 52 B) | `0x483ced`: `+4 item_id`, `+8 owner_id`, `+12 price`, `+16 item_type`, `+20 amount`, `+22 limit`, `+24 mode (1=Silver,3=CP,4=ViewEquip)`, `+25 ident`, `+26 pos`, `+32..38 gems/plus/bless/enchant`, `+44 color` | `sandbox_net::booth::BoothItem` |

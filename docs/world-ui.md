@@ -1,5 +1,26 @@
 # Native world HUD, status and settings
 
+See [Inventory, Settings, Guild and Help](inventory-settings-guild.md) for
+the December 16 control mappings, protocol evidence and verification limits.
+
+## Character shadows, December 16
+
+The Conquer hash is recorded in [the December evidence](inventory-settings-guild.md).
+GUI.ini 138-1072 and 138-1077 correspond to the MFC entries at
+0x531ba8 and 0x531bc0. Handlers 0x455841 and 0x45584c set 0x560f48
+to 2 or 1 respectively. The render path tests for 1 at 0x4a4490
+and passes the mode to the model at 0x4a476d. This is a client-only
+preference with no server transaction.
+
+The default remains Simple using data/pic/Shadow/simpleShadow.dds.
+Full projects the currently animated opaque character meshes onto the
+ground plane using the inverse of the actor camera tilt and a fixed light
+direction. A separate depth group prevents overlapping triangles from
+stacking opacity. Actors retain ground anchoring through jumps and
+ghosts have no shadow. NPCs retain their existing simple shadows.
+Direction and opacity are approximations. The original renderer's
+lighting and performance in crowded scenes still need live comparison.
+
 ## Top-left world information
 
 The build-credit banner is replaced by the original English status line:
@@ -227,8 +248,8 @@ rule remain incomplete. Item removal and equip/unequip acknowledgements update i
 
 Options support music/effect volume, name visibility, 800x600/1024x768 windows,
 borderless fullscreen and the existing exit dialog. Settings contain no credentials
-and live only in ignored assets/ui/5065/settings.json. Full shadows, kill counter,
-extra options and deletion remain unavailable. Five editable letter shortcuts
+and live only in ignored assets/ui/5065/settings.json. See the December 16
+updates for shadows, Furniture and character deletion. Five editable letter shortcuts
 default to I (inventory), C (Status), E (equipment), O (Options), R (walk/run).
 Duplicate assignments swap bindings; Reset restores defaults. Windows are
 nonmodal; Escape closes an open panel before the exit confirmation.
@@ -503,8 +524,8 @@ F1–F10 shortcut cells still keep the normal cursor.
 Help, Shopping Mall, Mentor Reward and Item Lock entry artwork is now visible at
 the original above-chat coordinates, within the centered HUD reference column.
 The owner requested these visible entries after reporting them missing. Help
-opens usage guidance; Mentor Reward and Item Lock services remain unavailable
-and cannot grant rewards or lock equipment. Mall support is described below. No fake notification blink
+opens usage guidance. See [Mentor Reward](mentor.md) for the contribution panel
+and server claim requests. Mall support is described below. No fake notification blink
 or VIP condition is added. The native pending-help and Mall visibility conditions
 still require further compatibility work; see actions-hotbar.md.
 
@@ -704,7 +725,7 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 | Orb controls (`130-1012/1015/1016/1023`) | `Conquer.exe` `0x435590`/`0x437cdc`/`0x4393da`/`0x46ba10` (`Check40` walk/run, `Check43` minimap toggle, `Button411` inspect equipment -> `1010/117` + mode-4 `1008`, `Check46` screen movement). `MsgServer.exe 0x45d64a case 0x75` reads target ID at wire bytes `8..12`. | Replaced `Unavailable` actions with `WalkRunToggle`, `MinimapToggle`, `InspectEquipment`, `ScreenMoveToggle` in `world_ui.rs`, `Session::inspect_equipment` / `InspectedEquipment` in `sandbox-net`, and `renderer.camera_pan` / `minimap_visible` in `main.rs` & `renderer.rs`. |
 | Left-edge chat limiter & broadcast viewer | `Conquer.exe` `0x455121`/`0x46e259`/`0x455c0c`: `[Slider0]` on left edge adjusts visible chat lines (`1..=20`) without a gray track bar; `[ad_query]` opens the broadcast query view (`channel 2500`). | Implemented `Action::CheckBroadcast` directly above `Action::ChatSlider` (`broadcast_button_rect` tracks `chat_slider_knob_rect`), Broadcast panel, and chat ceiling clipping (`draw_chat` stops strictly below `Slider0`). |
 | Chat line formatting (`StrRes.ini` `100005..100018, 100166`) | `Conquer.exe` `0x47c9cd`/`0x47b74e`/`0x47ac60`: magenta `[Talk]`/`[Whisper]`/`[Friend]`/`[Team]`/`[Guild]`/`[System]` or green `[Tips]` tag with no space after `]`, `<sender> speaks to <recipient|All> : ` white/green segments, and yellow message body (`sender == "SYSTEM"` strips `SYSTEM:`). | Extracted `format_chat_segments` in `world_ui.rs` with unit tests (`chat_segments_match_native_5065_tags_and_speaks_to_format`, `broadcast_button_stays_above_slider_and_chat_stays_below_it`). |
-| Status Battle Power badge (`CountB`) | `Conquer.exe` `0x44a106`/`0x4a2fdb`: top-left Status circle renders total battle power using `CountB0..9` glowing digits instead of plain italic TTF; `Dialog6` (`DialogQuery.dds`) at `(0, 65)` has its inner blue orb at `x=[12..47], y=[16..47]` -> viewport center `(29.5, 97.0)`. | Preloaded 2D-cropped `CountB0..9.dds` (`renderer::crop_opaque`) into `WorldUi::count_b` for `draw_badge` (28 px target height, scaled proportionally if `raw_w > 34.0`, `-2 px` spacing, centered on `(29.5, 97.0)`). |
+| Status and inspection Battle Power badges (`CountB`) | Conquer 0x44a106 and 0x4a2fdb use an initial digit position of 37 minus seven times the digit count, a 12 px advance (40 times 0.3) and y=30 relative to the frame. | Use the preloaded CountB artwork with fixed 17×24 px cropped glyphs on both panels. Glyph dimensions are fitted to the supplied screenshot. |
 | Equipment preview painter order | `Conquer.exe` `0x4670d8` & native UI painter order: UI widgets compose sequentially rather than global scalar depth-reordering. | Removed global `Draw.sort_depth` sorting from `renderer::present()`, sorting only `world_objects` (`order_world_objects`) before appending `world_overlays` and `ui` (`ui_depth_passes_keep_portrait_after_hud_background`). This keeps `draw_portrait` (`depth_write: true`) strictly after `@hud` (`depth_write: false`) so the Equipment character preview is never clipped behind the HUD window. |
 | Heaven Blessing `+50` Stamina overlay (`Progress47`) | `Conquer.exe` `0x436338`, `0x435590`, `0x4670d8` (`CMyProgress::Show`), `0x4b591f`: `Progress46` (`[8, 70]` at `[42, 685]`) draws `0..100` stamina bottom-up; `Progress47` (`ProgressForce2.dds`, `32x32` yellow `(240, 252, 80)`, `[8, 35]`) overlays `101..150` bonus stamina from the top of the tube (`[42, 685]`) downward as bonus stamina increases and shrinks from the bottom upward toward `685` as spent. | `vertical_slice(..., top_down: bool)` supports both bottom-up (`Progress46`) and top-down (`Progress47` via `vertical_top_down` anchored at `[42, 685 + shift]`), scaling `32x32` -> `[8, 35]` with `FilterType::Nearest`; `stamina_text` reports `Stamina: {stamina} / 150` when Heaven Blessing bit `1 << 33` or `stamina > 100` is active (`progress47_scales_32x32_bonus_stamina_into_8x35_slot`). |
 | Status Skills tab (`Dialog9`) level marks | `Conquer.exe 0x44ee4f` (`GUI.ini [163-1166..1171]`): draws `proficiency_marks` next to each of the 6 visible skills (`x = 120`, `y = 188 + i * 38`) and omits `Elementary` / `EXP` on fixed `need_exp == 0, level == 0` skills. | Added `proficiency_marks(skill.level)` rendering in `Panel::Skills` and omitted `Elementary`/`EXP: --` in `skill_text` when `experience == 0 && skill.level == 0`. |

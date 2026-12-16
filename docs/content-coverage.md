@@ -38,10 +38,10 @@ data/pic/tutor, but a shared basename alone does not establish an intended alias
 Keep this discrepancy visible rather than modifying the frozen installation.
 The normal HUD/status/settings bitmaps used by the rewrite decode successfully.
 
-Integrity does not mean every NPC profile is rendered. 508 definitions use the
-currently supported ordinary alpha/no-effect/non-fixed-direction profile; the
-remaining 83 require native effect, blend or orientation work. Missing runtime
-appearance IDs also remain explicit failures rather than substituted players.
+508 definitions use ordinary alpha blending with no effect or fixed direction.
+The other 83 use special profiles. The [NPC renderer](online-client.md)
+now reads FixDir, Effect and ASB/ADB. Special profiles still need individual
+visual comparisons. Missing runtime appearance IDs remain explicit failures.
 The earlier nine absent Kunlun maps remain unresolved; see the map inventory in
 [the audit](5065-audit.md#measured-map-coverage). These are outstanding content
 coverage tasks, not claimed as fixed by a passing parser or interface export.

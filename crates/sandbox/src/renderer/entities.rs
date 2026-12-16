@@ -1,6 +1,9 @@
 use super::*;
 impl Renderer {
     pub fn npc_at(&self, scene: Scene<'_>, point: [f32; 2], time: f32) -> Option<u32> {
+        if let Some(id) = self.terrain_target(&scene, point, time, true) {
+            return Some(id);
+        }
         let point = self.zoom.unzoom_about(point, self.zoom_anchor);
         let camera = self.camera(scene.map, scene.player.position);
         scene
@@ -333,14 +336,32 @@ impl Renderer {
             } else {
                 owner
             };
+            let health = npc.siege_health();
+            let height = if health.is_some() { 34. } else { 18. };
+            let cache_key = if let Some((hp, max)) = health {
+                format!("{name}:{hp}/{max}")
+            } else {
+                name.to_owned()
+            };
             let label = format!("@npc-label/{}", npc.identity);
             if self
                 .npc_labels
                 .get(&npc.identity)
-                .is_none_or(|previous| previous != name)
+                .is_none_or(|previous| previous != &cache_key)
             {
-                self.upload(&label, crate::labels::npc_name_scaled(name, self.scale)?);
-                self.npc_labels.insert(npc.identity, name.to_owned());
+                let image = if let Some((hp, max)) = health {
+                    crate::labels::actor_name_scaled(
+                        name,
+                        hp.into(),
+                        max,
+                        [255, 255, 255],
+                        self.scale,
+                    )?
+                } else {
+                    crate::labels::npc_name_scaled(name, self.scale)?
+                };
+                self.upload(&label, image);
+                self.npc_labels.insert(npc.identity, cache_key);
             }
             if top.is_finite() {
                 overlays.push(Draw {
@@ -348,9 +369,9 @@ impl Renderer {
                     vertices: quad(
                         [
                             ground[0] - 128.0,
-                            ground[1] + if npc.kind == 14 { -88.0 } else { top - 18.0 },
+                            ground[1] + if npc.kind == 14 { -88.0 } else { top - height },
                         ],
-                        [256.0, 18.0],
+                        [256.0, height],
                         viewport,
                     ),
                     depth_test: false,

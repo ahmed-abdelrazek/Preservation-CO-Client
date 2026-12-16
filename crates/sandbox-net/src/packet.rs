@@ -217,6 +217,18 @@ pub struct NpcInfo {
     pub raw: Vec<u8>,
 }
 impl NpcInfo {
+    /// Guild pole or gate. The same words in a booth are listing data.
+    pub fn siege_health(&self) -> Option<(u32, u32)> {
+        if !matches!((self.kind, self.sort), (10, 17) | (26, 21))
+            || word(&self.raw, 2).ok()? != 1109
+        {
+            return None;
+        }
+        let maximum = dword(&self.raw, 8).ok()?;
+        let current = dword(&self.raw, 12).ok()?;
+        (maximum > 0 && current <= maximum).then_some((current, maximum))
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         // The in-view 2030 and the entry 1109 use the same booth fields,
         // but the latter has two additional u32s after identity (0x484083).
@@ -224,7 +236,7 @@ impl NpcInfo {
         let shift = if kind == 1109 { 8 } else { 0 };
         sized(bytes, if shift == 0 { 2030 } else { 1109 }, 20 + shift)?;
         let npc_kind = word(bytes, 14 + shift)?;
-        if shift != 0 && !matches!(npc_kind, 14 | 16 | 25 | 26) {
+        if shift != 0 && !matches!(npc_kind, 10 | 14 | 16 | 25 | 26) {
             return Err("Unsupported extended NPC profile".into());
         }
         // Packed 1109 names and booth names have one allocation byte after

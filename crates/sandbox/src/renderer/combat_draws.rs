@@ -19,15 +19,13 @@ impl Renderer {
                 {
                     numbers.push((p.target, p.value, elapsed))
                 }
-                sandbox_net::combat::Event::Spell(p) if elapsed < 3. => {
-                    for (id, value, delay) in
-                        scene.npcs.actors.spell_numbers((*sequence, *received), p)
-                    {
-                        let shown = elapsed - delay;
-                        if (0. ..1.).contains(&shown) {
-                            numbers.push((id, value, shown));
-                        }
-                    }
+                sandbox_net::combat::Event::Spell(p) => {
+                    scene.npcs.actors.visible_numbers(
+                        (*sequence, *received),
+                        p,
+                        elapsed,
+                        &mut numbers,
+                    );
                 }
                 _ => {}
             }
@@ -54,6 +52,13 @@ impl Renderer {
                 (position, 0.)
             } else if actor_id == scene.npcs.local_identity {
                 (scene.player.position, scene.player.height)
+            } else if let Some(n) = scene
+                .npcs
+                .records
+                .get(&actor_id)
+                .filter(|n| n.siege_health().is_some())
+            {
+                ([n.x as f32, n.y as f32], 0.)
             } else {
                 let Some(actor) = scene.npcs.actors.records.get(&actor_id) else {
                     continue;
@@ -160,6 +165,13 @@ impl Renderer {
             }
             let position = if target == scene.npcs.local_identity {
                 scene.player.position
+            } else if let Some(n) = scene
+                .npcs
+                .records
+                .get(&target)
+                .filter(|n| n.siege_health().is_some())
+            {
+                [n.x as f32, n.y as f32]
             } else {
                 let Some(actor) = scene.npcs.actors.records.get(&target) else {
                     continue;

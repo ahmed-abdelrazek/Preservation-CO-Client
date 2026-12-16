@@ -21,13 +21,28 @@ impl Renderer {
         )
     }
     pub fn furniture_at(&self, scene: Scene<'_>, point: [f32; 2], time: f32) -> Option<u32> {
+        self.terrain_target(&scene, point, time, false)
+    }
+    pub(super) fn terrain_target(
+        &self,
+        scene: &Scene<'_>,
+        point: [f32; 2],
+        time: f32,
+        siege: bool,
+    ) -> Option<u32> {
         let point = self.unzoom_cursor(point);
         let camera = self.camera(scene.map, scene.player.position);
         scene
             .npcs
             .records
             .values()
-            .filter(|p| matches!(p.kind, 25 | 26) && p.sort & 32 != 0)
+            .filter(|p| {
+                if siege {
+                    p.kind == 26 && p.siege_health().is_some()
+                } else {
+                    matches!(p.kind, 25 | 26) && p.sort & 32 != 0
+                }
+            })
             .filter_map(|p| {
                 let parts = scene.npcs.furniture.parts.get(&p.lookface)?;
                 parts

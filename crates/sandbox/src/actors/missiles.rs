@@ -190,6 +190,12 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     scene.steer([200., 200.], start + Duration::from_secs(2));
     assert!(!scene.visuals()[0].visible);
     assert_eq!(scene.missile_delay(key), Some(delay));
+    scene.missiles.get_mut(&key).unwrap().landed = Some(3.5);
+    let mut shown = Vec::new();
+    for elapsed in [3.25, 3.75, 4.5] {
+        scene.visible_numbers(key, &p, elapsed, &mut shown);
+    }
+    assert_eq!(shown, [(7, 100, 0.25), (8, 40, 0.25)]);
     scene.events.clear();
     scene.steer([10., 10.], start + Duration::from_secs(3));
     assert!(scene.missiles.is_empty());

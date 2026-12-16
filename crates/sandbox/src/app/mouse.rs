@@ -455,7 +455,21 @@ impl App {
             self.online_goal = None;
             self.pending_pickup = None;
             self.queued_jump = None;
-            self.interact_npc(id);
+            if self
+                .npcs
+                .records
+                .get(&id)
+                .is_some_and(|n| n.siege_health().is_some())
+                && let Some(s) = &self.session
+                && s.movement().is_some_and(|m| m.location.map == 1038)
+            {
+                s.stop();
+                if let Err(error) = s.attack(id) {
+                    let _ = s.push_system_notice(error.to_string());
+                }
+            } else {
+                self.interact_npc(id);
+            }
             return;
         }
         self.held = state == ElementState::Pressed;

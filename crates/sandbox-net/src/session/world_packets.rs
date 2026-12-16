@@ -248,7 +248,7 @@ impl Worker {
             self.prune_out_of_range()?;
         } else if packet::word(packet, 2)? == 2030
             || (packet::word(packet, 2)? == 1109
-                && matches!(packet::word(packet, 22).ok(), Some(14 | 16 | 25 | 26)))
+                && matches!(packet::word(packet, 22).ok(), Some(10 | 14 | 16 | 25 | 26)))
         {
             self.entities
                 .lock()

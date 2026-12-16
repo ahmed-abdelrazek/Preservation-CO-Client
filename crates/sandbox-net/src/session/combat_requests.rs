@@ -4,12 +4,11 @@ impl Session {
         self.require_alive()?;
         self.require_mobile()?;
         let movement = self.movement().ok_or("World is not ready")?;
-        if self
+        if !self
             .entities
             .lock()
             .map_err(|_| "Entity state lock failed")?
-            .actor(target)
-            .is_none()
+            .attack_target(movement.location.map, target)
         {
             return Err("Target is no longer visible".into());
         }

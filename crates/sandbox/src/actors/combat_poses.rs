@@ -264,22 +264,47 @@ impl Scene {
         (action, progress, attack_facing)
     }
     /// Floating damage numbers a spell shows: `(target, value, delay seconds)`.
+    #[cfg(test)]
     pub fn spell_numbers(
         &self,
         key: (u64, Instant),
         p: &sandbox_net::combat::SpellEffect,
     ) -> Vec<(u32, u32, f32)> {
+        let mut numbers = Vec::new();
+        self.visit_numbers(key, p, |id, value, delay| numbers.push((id, value, delay)));
+        numbers
+    }
+    pub fn visible_numbers(
+        &self,
+        key: (u64, Instant),
+        p: &sandbox_net::combat::SpellEffect,
+        elapsed: f32,
+        out: &mut Vec<(u32, u32, f32)>,
+    ) {
+        self.visit_numbers(key, p, |id, value, delay| {
+            let shown = elapsed - delay;
+            if (0. ..1.).contains(&shown) {
+                out.push((id, value, shown));
+            }
+        });
+    }
+    fn visit_numbers(
+        &self,
+        key: (u64, Instant),
+        p: &sandbox_net::combat::SpellEffect,
+        mut emit: impl FnMut(u32, u32, f32),
+    ) {
         let record = self
             .magic
             .as_ref()
             .and_then(|c| c.records.get(&(u32::from(p.skill), u32::from(p.level))));
         if record.is_some_and(|d| !shows_presentation(d)) {
-            return Vec::new();
+            return;
         }
         let delay = match record {
             Some(d) if matches!(d.number(140), 1 | 2) => {
                 let Some(delay) = self.impact_delay(key, p, d) else {
-                    return Vec::new();
+                    return;
                 };
                 delay
             }
@@ -288,15 +313,17 @@ impl Scene {
         if let (Some(d), Some(first)) = (record, p.targets.first())
             && d.number(144) == 800
         {
-            return volley(first.1, d.level)
-                .into_iter()
-                .map(|(offset, value)| (first.0, value, delay + offset))
-                .collect();
+            for (offset, value) in volley(first.1, d.level) {
+                emit(first.0, value, delay + offset);
+            }
+        } else {
+            for &(id, value, _) in p
+                .targets
+                .iter()
+                .take(sandbox_net::combat::SpellEffect::MAX_TARGETS)
+            {
+                emit(id, value, delay);
+            }
         }
-        p.targets
-            .iter()
-            .take(sandbox_net::combat::SpellEffect::MAX_TARGETS)
-            .map(|(id, value, _)| (*id, *value, delay))
-            .collect()
     }
 }

@@ -1,5 +1,8 @@
 # Combat, guilds, progression and transactions
 
+See [the December 17 lab results](dec17-multiplayer.md) for subsequent
+combat, siege, promotion, rebirth, housing and relationship checks.
+
 The supplied executables were rechecked against the SHA-256 values in
 [the December interaction notes](dec16-interactions.md). The project
 REA 7.1.0 image supplied fresh decompilations of MsgServer 0x467b25,

@@ -338,10 +338,12 @@ pub struct SpellEffect {
     pub raw: Vec<u8>,
 }
 impl SpellEffect {
+    /// 1105 has a 32-byte fixed portion and 12 bytes per target.
+    pub const MAX_TARGETS: usize = 82;
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         packet::sized(bytes, 1105, 32)?;
         let count = usize::from(bytes[16]);
-        if count > 82 || bytes.len() != 32 + 12 * count {
+        if count > Self::MAX_TARGETS || bytes.len() != 32 + 12 * count {
             return Err("Invalid native spell target count/tail".into());
         }
         let mut targets = Vec::with_capacity(count);

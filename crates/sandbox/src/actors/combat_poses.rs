@@ -295,7 +295,7 @@ impl Scene {
         }
         p.targets
             .iter()
-            .take(16)
+            .take(sandbox_net::combat::SpellEffect::MAX_TARGETS)
             .map(|(id, value, _)| (*id, *value, delay))
             .collect()
     }

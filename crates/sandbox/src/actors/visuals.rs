@@ -199,9 +199,12 @@ impl Scene {
                                 }
                             } else {
                                 result.extend(
-                                    p.targets.iter().take(16).map(|t| {
-                                        Visual::role(t.0, *time, name.clone(), delay, false)
-                                    }),
+                                    p.targets
+                                        .iter()
+                                        .take(sandbox_net::combat::SpellEffect::MAX_TARGETS)
+                                        .map(|t| {
+                                            Visual::role(t.0, *time, name.clone(), delay, false)
+                                        }),
                                 );
                             }
                             if self

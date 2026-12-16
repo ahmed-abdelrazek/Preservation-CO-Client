@@ -195,6 +195,40 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     assert!(scene.missiles.is_empty());
 }
 #[test]
+fn area_hit_reaches_the_last_native_target() {
+    let mut raw = vec![0; 1584];
+    raw[140] = 1;
+    raw[1120..1123].copy_from_slice(b"hit");
+    let record = sandbox_data::magic::Definition {
+        identity: 1000,
+        level: 0,
+        name: "Area".into(),
+        raw,
+    };
+    let mut scene = Scene {
+        magic: Some(std::sync::Arc::new(sandbox_data::magic::Catalog {
+            records: [((1000, 0), record)].into(),
+        })),
+        ..Default::default()
+    };
+    let p = sandbox_net::combat::SpellEffect {
+        actor: 100,
+        position: [10, 10],
+        source_position: None,
+        skill: 1000,
+        level: 0,
+        targets: (1..=82).map(|id| (id, 10, 0)).collect(),
+        raw: vec![],
+    };
+    let start = Instant::now();
+    let numbers = scene.spell_numbers((1, start), &p);
+    assert_eq!(numbers.last(), Some(&(82, 10, 0.)));
+    scene
+        .events
+        .push((1, start, sandbox_net::combat::Event::Spell(p)));
+    assert!(scene.visuals().iter().any(|v| v.actor == 82));
+}
+#[test]
 fn despawned_target_cannot_restart_a_flight() {
     let mut track = Track::new([10., 10.], [20., 20.]);
     track.advance(std::time::Duration::from_millis(33), None);

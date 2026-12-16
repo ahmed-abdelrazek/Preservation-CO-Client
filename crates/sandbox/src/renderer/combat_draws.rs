@@ -153,7 +153,11 @@ impl Renderer {
                 });
             }
         }
-        for (target, value, elapsed) in numbers.into_iter().take(64) {
+        let mut remaining = sandbox_net::combat::SpellEffect::MAX_TARGETS;
+        for (target, value, elapsed) in numbers {
+            if remaining == 0 {
+                break;
+            }
             let position = if target == scene.npcs.local_identity {
                 scene.player.position
             } else {
@@ -162,6 +166,7 @@ impl Renderer {
                 };
                 actor.position.map(f32::from)
             };
+            remaining -= 1;
             let point = scene.map.project(position);
             let tint = (target == scene.npcs.local_identity).then_some((2_u8, [255, 255, 0]));
             let pop = if elapsed < 0.15 {

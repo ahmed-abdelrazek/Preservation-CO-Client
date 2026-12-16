@@ -1,5 +1,47 @@
 use super::*;
 #[test]
+fn promotion_and_rebirth_use_only_the_current_characters_server_updates() {
+    let mut state = State::default();
+    let hero = packet::UserInfo {
+        identity: 42,
+        name: "Hero".into(),
+        mate: String::new(),
+        lookface: 2001,
+        level: 70,
+        profession: 10,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    };
+    state.initialize(hero.clone()).unwrap();
+    let initial = state.snapshot().unwrap();
+    state
+        .receive(&update(43, &[(7, 15), (23, 2), (13, 100)]))
+        .unwrap();
+    assert_eq!(state.snapshot().unwrap().character.profession, 10);
+    state.receive(&update(42, &[(7, 11), (13, 71)])).unwrap();
+    let promoted = state.snapshot().unwrap();
+    assert_eq!(promoted.character.profession, 11);
+    assert!(promoted.appearance_revision > initial.appearance_revision);
+    assert!(state.take_level_up());
+    state
+        .receive(&update(42, &[(7, 40), (23, 1), (13, 15)]))
+        .unwrap();
+    let reborn = state.snapshot().unwrap();
+    assert_eq!(
+        (
+            reborn.character.level,
+            reborn.character.profession,
+            reborn.attributes[&23]
+        ),
+        (15, 40, 1)
+    );
+    assert!(!state.take_level_up());
+    state.receive(&update(42, &[(13, 16)])).unwrap();
+    state.initialize(hero).unwrap();
+    assert!(!state.take_level_up());
+}
+#[test]
 fn online_training_nobility_ko_counter_and_inspected_equipment_behave_natively() {
     let mut s = State::default();
     s.initialize(packet::UserInfo {

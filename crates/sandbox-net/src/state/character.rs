@@ -1,6 +1,7 @@
 use super::*;
 impl State {
     pub fn initialize(&mut self, character: packet::UserInfo) -> Result<()> {
+        self.level_up = false;
         self.xp_started = None;
         self.xp_active_started = None;
         self.xp_active_since = None;

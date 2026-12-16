@@ -155,9 +155,25 @@ impl Conversation {
             return Err("NPC dialog exceeds packet bound".into());
         }
         let mut text = message.strings.join("");
+        if self.view.npc == 10022
+            && message.kind == 2
+            && text.replace('~', " ").trim() == "I want to take up office."
+        {
+            text = "Apply for promotion".to_owned();
+        }
         if self.view.npc == 10003 && matches!(message.kind, 2 | 3) {
             // Keep the server-issued link and input limit on translated choices.
             text = match text.replace('~', " ").trim() {
+                "Creation of gangs" => "Create a guild",
+                "The gang wants to call..." => "New guild name",
+                "Other functions" => "More guild options",
+                "Dismiss the gang." => "Disband the guild",
+                "Gang contributions" => "Donate silver",
+                "Master Zen Jean." => "Transfer leadership",
+                "I'll pass you..." => "New guild leader's name",
+                "I appoint..." => "New deputy's name",
+                "I'll donate..." => "Silver to donate",
+                "The name of the gang..." => "Guild name",
                 "Appoint the deputy." => "Appoint a deputy",
                 "Removal from office" => "Dismiss a deputy",
                 "Gang foe." => "Declare an enemy guild",

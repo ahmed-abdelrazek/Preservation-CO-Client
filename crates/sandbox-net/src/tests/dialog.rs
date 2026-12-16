@@ -5,6 +5,25 @@ fn message(kind: u8, link: u8, text: &str) -> Message {
     Message::decode(&bytes).unwrap()
 }
 #[test]
+fn director_transfer_preserves_server_input_contract() {
+    let mut c = Conversation::default();
+    c.begin(10003, 3);
+    c.receive(message(2, 19, "Master~Zen~Jean.")).unwrap();
+    c.receive(message(100, 255, "")).unwrap();
+    assert_eq!(c.view.options, [(19, "Transfer leadership".to_string())]);
+    c.reply(c.view.revision, 19, "").unwrap();
+    let mut input = message(3, 21, "I'll~pass~you...");
+    input.id = 15;
+    c.receive(input).unwrap();
+    c.receive(message(100, 255, "")).unwrap();
+    assert_eq!(
+        c.view.input,
+        Some((21, 15, "New guild leader's name".to_string()))
+    );
+    assert!(c.reply(c.view.revision, 21, "1234567890123456").is_err());
+    c.reply(c.view.revision, 21, "NextLeader").unwrap();
+}
+#[test]
 fn reward_only_reply_does_not_require_another_visible_page() {
     let mut state = Conversation::default();
     state.begin(30160, 3);

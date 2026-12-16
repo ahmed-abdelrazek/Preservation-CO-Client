@@ -69,6 +69,42 @@ fn count(items: &[ItemInfo], stage: Exchange) -> usize {
         .count()
 }
 
+// StarOfWu task 10260, acceptance task 10261. Never include pending allocations.
+fn promotion_progress(level: u8, stat: impl Fn(u32) -> Option<u64>) -> String {
+    let mut missing = Vec::new();
+    if level < 15 {
+        missing.push(format!("Level {level}/15"));
+    }
+    for (key, name, required) in [
+        (16, "Strength", 28),
+        (17, "Agility", 10),
+        (15, "Vitality", 10),
+    ] {
+        match stat(key) {
+            Some(value) if value >= required => {}
+            Some(value) => missing.push(format!("{name} {value}/{required}")),
+            None => missing.push(format!("{name} ?/{required}")),
+        }
+    }
+    if missing.is_empty() {
+        String::new()
+    } else {
+        format!("\nPromotion requirements: {}", missing.join(", "))
+    }
+}
+#[test]
+fn first_trojan_promotion_only_lists_unmet_requirements() {
+    assert_eq!(promotion_progress(15, |_| Some(28)), "");
+    assert_eq!(
+        promotion_progress(14, |k| match k {
+            16 => Some(27),
+            17 => Some(10),
+            _ => None,
+        }),
+        "\nPromotion requirements: Level 14/15, Strength 27/28, Vitality ?/10"
+    );
+}
+
 impl View {
     pub(super) fn display_page(&self) -> Cow<'_, Snapshot> {
         if self.progress.is_empty() {
@@ -79,10 +115,25 @@ impl View {
         Cow::Owned(page)
     }
     pub(crate) fn update_progress(&mut self, ui: &crate::world_ui::View) {
-        if self.page.awaiting || !self.page.visible || offers(self.page.npc).is_empty() {
+        if self.page.awaiting || !self.page.visible {
             return;
         }
-        if let Some(status) = &ui.status {
+        if self.page.npc == 10022 {
+            let text = ui
+                .status
+                .as_ref()
+                .filter(|s| s.character.profession == 10)
+                .map(|s| {
+                    promotion_progress(s.character.level, |key| s.attributes.get(&key).copied())
+                })
+                .unwrap_or_default();
+            if text != self.progress {
+                self.progress = text;
+                self.rebuild();
+            }
+        } else if !offers(self.page.npc).is_empty()
+            && let Some(status) = &ui.status
+        {
             self.materials(&status.items, |id| ui.catalog.name(id));
         }
     }

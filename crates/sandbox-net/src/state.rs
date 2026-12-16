@@ -38,6 +38,7 @@ pub struct InspectedEquipment {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenDialog {
+    Propose,
     Enchant,
     Fuse,
     Compose,
@@ -46,6 +47,7 @@ pub enum OpenDialog {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingPrompt {
     Guild { id: u32, name: String, invite: bool },
+    Proposal { id: u32, name: String },
     Mentor { id: u32, name: String, action: u8 },
     FriendRequest { id: u32, name: String },
     PartnerRequest { id: u32, name: String },

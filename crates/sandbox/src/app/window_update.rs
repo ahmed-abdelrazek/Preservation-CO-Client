@@ -175,7 +175,8 @@ impl App {
                 ui && self.front.hover.is_some() && !text || !ui && self.world_ui.hand_cursor();
             let target_pick_cursor = self.world_ui.social_ui.target_pick.map(|pick| match pick {
                 crate::enums::world_ui::TargetPick::Trade => cursors::Kind::Trade,
-                crate::enums::world_ui::TargetPick::GuildJoin
+                crate::enums::world_ui::TargetPick::Propose
+                | crate::enums::world_ui::TargetPick::GuildJoin
                 | crate::enums::world_ui::TargetPick::GuildInvite
                 | crate::enums::world_ui::TargetPick::Mentor
                 | crate::enums::world_ui::TargetPick::Apprentice

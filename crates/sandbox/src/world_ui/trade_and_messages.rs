@@ -250,6 +250,9 @@ impl View {
                     return Command::None;
                 };
                 match prompt {
+                    sandbox_net::state::PendingPrompt::Proposal { id, .. } => {
+                        Command::AcceptProposal(id)
+                    }
                     sandbox_net::state::PendingPrompt::Guild { id, invite, .. } => {
                         Command::GuildAction {
                             action: if invite { 1 } else { 2 },

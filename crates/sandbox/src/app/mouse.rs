@@ -337,6 +337,9 @@ impl App {
                         crate::enums::world_ui::TargetPick::GuildInvite => {
                             session.guild_action(2, target, None)
                         }
+                        crate::enums::world_ui::TargetPick::Propose => {
+                            session.marriage(target, false)
+                        }
                         crate::enums::world_ui::TargetPick::Mentor => {
                             session.guide(sandbox_net::state::mentor::Request::Ask(target))
                         }

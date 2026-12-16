@@ -30,6 +30,7 @@ pub enum Panel {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TargetPick {
+    Propose,
     Mentor,
     Apprentice,
     GuildJoin,
@@ -257,6 +258,7 @@ pub enum Entry {
 }
 
 pub enum Command {
+    AcceptProposal(u32),
     DropSilver(u64, u32),
     CreditPage,
     RemoveFurniture(u32),

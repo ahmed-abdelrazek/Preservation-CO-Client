@@ -31,6 +31,38 @@ impl Session {
             [movement.location.x, movement.location.y],
         )?)
     }
+    pub fn marriage(&self, target: u32, accept: bool) -> Result<()> {
+        self.require_alive()?;
+        self.require_mobile()?;
+        let movement = self.movement().ok_or("World is not ready")?;
+        if movement.location.map != 1036
+            || !self
+                .entities
+                .lock()
+                .map_err(|_| "Entity state lock failed")?
+                .actor(target)
+                .is_some_and(|a| a.spawn.human())
+        {
+            return Err("Select a nearby player in Market.".into());
+        }
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Character state lock failed")?;
+        let status = state.snapshot().ok_or("Character is not ready")?;
+        if accept
+            && !matches!(status.pending_prompt,Some(crate::state::PendingPrompt::Proposal{id,..}) if id==target)
+        {
+            return Err("That proposal is no longer available.".into());
+        }
+        let mut bytes = crate::combat::attack(movement.identity, target, [0, 0])?;
+        bytes[20] = if accept { 9 } else { 8 };
+        self.transaction(bytes)?;
+        if accept {
+            state.clear_proposal();
+        }
+        Ok(())
+    }
     pub fn inspect_equipment(&self, target: u32, name: String) -> Result<()> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("Connection is closed".into());

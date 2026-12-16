@@ -196,6 +196,12 @@ impl App {
             self.npc_dialog
                 .replace(&mut self.assets, sandbox_net::dialog::Snapshot::default());
             match dialog {
+                sandbox_net::state::OpenDialog::Propose => {
+                    self.world_ui.social_ui.target_pick =
+                        Some(crate::enums::world_ui::TargetPick::Propose);
+                    let _ =
+                        session.push_system_notice("Click a player to propose marriage.".into());
+                }
                 sandbox_net::state::OpenDialog::Enchant => self.world_ui.open_enchant(),
                 sandbox_net::state::OpenDialog::Fuse => {
                     self.world_ui

@@ -60,6 +60,7 @@ impl View {
         if let Some(prompt) = self.status.as_ref().and_then(|s| s.pending_prompt.as_ref()) {
             use sandbox_net::state::PendingPrompt::*;
             let text = match prompt {
+                Proposal { name, .. } => format!("Marry {name}?"),
                 Mentor { name, action, .. } => format!(
                     "{name} wants to be your {}. OK?",
                     if *action == 9 { "apprentice" } else { "mentor" }

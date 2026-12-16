@@ -391,6 +391,49 @@ fn system_notices_deduplicate_with_three_second_flash_and_expire_at_fifteen_seco
     assert_eq!(s.system_notices.len(), 1);
     assert_eq!(s.system_notices[0].text, "Fresh");
 }
+#[test]
+fn proposals_require_a_named_peer_and_local_recipient() {
+    let mut s = State::default();
+    s.initialize(packet::UserInfo {
+        identity: 42,
+        name: "Fixture".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 130,
+        profession: 15,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    })
+    .unwrap();
+    s.proposal(13, 99, "Other");
+    s.proposal(13, 42, "");
+    s.proposal(42, 42, "Fixture");
+    assert!(s.pending_prompt.is_none());
+    s.proposal(13, 42, "Other");
+    assert!(matches!(
+        s.pending_prompt,
+        Some(PendingPrompt::Proposal { id: 13, .. })
+    ));
+    s.dismiss_proposer(15);
+    assert!(s.pending_prompt.is_some());
+    s.dismiss_proposer(13);
+    assert!(s.pending_prompt.is_none());
+    s.proposal(13, 42, "Other");
+    s.spouse(13, "Fixture");
+    assert!(s.pending_prompt.is_some());
+    s.spouse(42, "Other");
+    assert_eq!(s.snapshot().unwrap().character.mate, "Other");
+    assert!(s.pending_prompt.is_none());
+    s.spouse(42, "无");
+    assert_eq!(s.snapshot().unwrap().character.mate, "无");
+    s.pending_prompt = Some(PendingPrompt::FriendRequest {
+        id: 13,
+        name: "Other".into(),
+    });
+    s.clear_proposal();
+    assert!(s.pending_prompt.is_some());
+}
 #[path = "state/attributes.rs"]
 mod attributes;
 #[path = "state/progression.rs"]

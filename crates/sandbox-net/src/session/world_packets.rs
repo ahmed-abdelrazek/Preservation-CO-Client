@@ -16,10 +16,20 @@ impl Worker {
                 .map_err(|_| "Character state lock failed")?
                 .guild_page(cursor, rows);
         } else if packet::word(packet, 2)? == 1015
-            && matches!(packet.get(8), Some(3 | 10 | 21 | 22 | 26))
+            && matches!(packet.get(8), Some(3 | 6 | 10 | 21 | 22 | 26))
         {
             let msg = crate::combat::RoleEffect::decode(packet)?;
-            if msg.command == 26 {
+            if msg.command == 6 {
+                if let [mate] = msg.names.as_slice()
+                    && let Some(hero) = character_info.as_mut().filter(|h| h.identity == msg.actor)
+                {
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .spouse(msg.actor, mate);
+                    hero.mate.clone_from(mate);
+                }
+            } else if msg.command == 26 {
                 self.state
                     .lock()
                     .map_err(|_| "Character state lock failed")?
@@ -41,6 +51,22 @@ impl Worker {
             }
         } else if packet::word(packet, 2)? == 1022 {
             let interaction = crate::combat::Interaction::decode(packet)?;
+            if interaction.kind == 8 {
+                let name = self
+                    .entities
+                    .lock()
+                    .map_err(|_| "Entity state lock failed")?
+                    .actor(interaction.actor)
+                    .filter(|a| a.spawn.human())
+                    .map(|a| a.spawn.name().to_owned());
+                if let Some(name) = name {
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .proposal(interaction.actor, interaction.target, &name);
+                }
+                return Ok(());
+            }
             if interaction.kind == 14 {
                 crate::trace::line(format_args!(
                     "1022 die actor={} target={}",

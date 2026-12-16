@@ -395,6 +395,13 @@ impl App {
                     session.blacklist_remove(&name);
                 }
             }
+            world_ui::Command::AcceptProposal(id) => {
+                if let Some(s) = &self.session
+                    && let Err(err) = s.marriage(id, true)
+                {
+                    let _ = s.push_system_notice(err.to_string());
+                }
+            }
             world_ui::Command::Guide(request) => {
                 if let Some(session) = &self.session
                     && let Err(e) = session.guide(request)

@@ -369,6 +369,7 @@ impl Worker {
                             .lock()
                             .map_err(|_| "Character state lock failed")?;
                         state.clear_team_locations();
+                        state.clear_proposal();
                         state.storage_clear();
                         state.training = Default::default();
                     }
@@ -417,6 +418,10 @@ impl Worker {
                 }
                 if action.subtype == 132 {
                     crate::trace::line(format_args!("1010/132 despawn id={}", action.identity));
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .dismiss_proposer(action.identity);
                     self.entities
                         .lock()
                         .map_err(|_| "Entity state lock failed")?
@@ -426,6 +431,7 @@ impl Worker {
                     self.training_preview()?;
                 }
                 let open_dialog = match (action.subtype, action.data) {
+                    (116, 1067) => Some(crate::state::OpenDialog::Propose),
                     (116, 1091) => Some(crate::state::OpenDialog::Enchant),
                     (126, 2) => Some(crate::state::OpenDialog::Fuse),
                     (126, 1) => Some(crate::state::OpenDialog::Compose),

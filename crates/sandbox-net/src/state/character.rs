@@ -41,6 +41,7 @@ impl State {
         self.queue.clear();
         self.broadcast_rank = None;
         self.pending_prompt = None;
+        self.open_dialog = None;
         let raw = &character.raw;
         if raw.len() < 71 {
             return Err("Truncated initial character fields".into());

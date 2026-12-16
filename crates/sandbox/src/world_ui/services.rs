@@ -280,7 +280,9 @@ impl View {
                 else {
                     return Command::Notice("Material is no longer in inventory.".into());
                 };
-                let uplevel = matches!(mat.kind, 1_088_001 | 1_088_002);
+                let Some(uplevel) = sandbox_net::items::improvement_level(mat.kind) else {
+                    return Command::Notice("Select a DragonBall or Meteor again.".into());
+                };
                 self.craft_ui.improve_mat = None;
                 Command::Improve {
                     equip,

@@ -29,6 +29,20 @@ pub struct BoothItem {
 }
 
 impl BoothItem {
+    pub(crate) fn check_price(&self, silver: Option<u64>, cp: Option<u64>) -> Result<()> {
+        if !(1..=i32::MAX as u32).contains(&self.price) {
+            return Err("This listing has an invalid price.".into());
+        }
+        let (available, error) = if self.is_emoney() {
+            (cp, "Not enough CPs.")
+        } else {
+            (silver, "Not enough silver.")
+        };
+        if available.ok_or("Wait for your balance.")? < u64::from(self.price) {
+            return Err(error.into());
+        }
+        Ok(())
+    }
     pub fn is_emoney(&self) -> bool {
         self.mode == 3
     }
@@ -133,4 +147,20 @@ pub fn encode_booth_action(action: u8, identity: u32, parameter: u32) -> Vec<u8>
         timestamp: 0,
     }
     .encode()
+}
+#[test]
+fn buyer_checks_only_the_requested_currency() {
+    let mut raw = [0; 52];
+    raw[..2].copy_from_slice(&52u16.to_le_bytes());
+    raw[2..4].copy_from_slice(&1108u16.to_le_bytes());
+    raw[12..16].copy_from_slice(&500u32.to_le_bytes());
+    raw[24] = 1;
+    let mut item = BoothItem::decode(&raw).unwrap();
+    assert!(item.check_price(Some(500), None).is_ok());
+    assert!(item.check_price(Some(499), Some(1000)).is_err());
+    item.mode = 3;
+    assert!(item.check_price(Some(1000), Some(499)).is_err());
+    assert!(item.check_price(None, Some(500)).is_ok());
+    item.price = 0;
+    assert!(item.check_price(Some(500), Some(500)).is_err());
 }

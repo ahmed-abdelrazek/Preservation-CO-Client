@@ -239,6 +239,14 @@ impl Session {
         if !b.open || b.own_booth || b.booth_id != item.owner_id || !b.items.contains(item) {
             return Err("This listing changed. Review it again.".into());
         }
+        let snapshot = state.snapshot().ok_or("Character is not ready")?;
+        if snapshot.trade.open || snapshot.items.iter().filter(|i| i.slot == 0).count() >= 40 {
+            return Err("Finish trading and make room in your inventory.".into());
+        }
+        item.check_price(
+            snapshot.attributes.get(&4).copied(),
+            snapshot.attributes.get(&30).copied(),
+        )?;
         self.transaction(booth::encode_booth_action(24, item.item_id, item.owner_id))
     }
     pub fn booth_item_action(&self, action: u8, identity: u32, parameter: u32) -> Result<()> {

@@ -32,6 +32,15 @@ pub(crate) fn sash_request(uid: u32, action: u8, item: u32) -> Result<Vec<u8>> {
     bytes[9] = 30;
     Ok(bytes)
 }
+pub(crate) fn balance_request(npc: u32) -> Vec<u8> {
+    crate::items::Action {
+        identity: npc,
+        parameter: 0,
+        kind: 9,
+        timestamp: 0,
+    }
+    .encode()
+}
 pub fn request(npc: u32, action: u8, item: u32) -> Result<Vec<u8>> {
     if npc == 0 || action > 2 || (action == 0 && item != 0) || (action != 0 && item == 0) {
         return Err("Invalid warehouse request".into());

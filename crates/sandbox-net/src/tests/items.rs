@@ -1,5 +1,15 @@
 use super::*;
 #[test]
+fn improve_material_determines_native_action() {
+    assert_eq!(improvement_level(1_088_000), Some(false));
+    for kind in [1_088_001, 1_088_002] {
+        assert_eq!(improvement_level(kind), Some(true));
+    }
+    for kind in [700013, 1_088_003, 420239] {
+        assert_eq!(improvement_level(kind), None);
+    }
+}
+#[test]
 fn bulk_buy_uses_one_native_packet_with_a_bounded_quantity() {
     let b = buy(MALL_ID, 181345, 14).unwrap();
     assert_eq!(b.len(), 24);

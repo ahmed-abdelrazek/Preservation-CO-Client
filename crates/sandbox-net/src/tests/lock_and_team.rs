@@ -28,6 +28,77 @@ fn lock_requests_use_confirmed_item_and_wait_for_reply() {
     }
 }
 #[test]
+fn improve_checks_material_service_and_range_before_spending() {
+    let s = fixture_session([300, 400]);
+    for (identity, kind) in [(101, 410003), (102, 1088001), (103, 1088000)] {
+        s.state
+            .lock()
+            .unwrap()
+            .item(packet::ItemInfo {
+                identity,
+                kind,
+                slot: 0,
+                mode: 1,
+                color: 0,
+                raw: [0; 44],
+            })
+            .unwrap();
+    }
+    let mut npc = packet::NpcInfo {
+        identity: 10019,
+        x: 320,
+        y: 380,
+        lookface: 150,
+        kind: 7,
+        sort: 0,
+        name: None,
+        raw: vec![],
+    };
+    for (kind, x) in [(7, 320), (6, 321), (6, 320)] {
+        npc.kind = kind;
+        npc.x = x;
+        s.entities.lock().unwrap().upsert(npc.clone()).unwrap();
+        if kind == 7 || x == 321 {
+            assert!(s.improve_item(101, 102, true).is_err());
+        }
+    }
+    assert!(s.improve_item(101, 102, false).is_err());
+    assert!(s.improve_item(101, 103, true).is_err());
+    assert!(s.commands.lock().unwrap().is_empty());
+    s.improve_item(101, 102, true).unwrap();
+    s.improve_item(101, 103, false).unwrap();
+    let q = s.commands.lock().unwrap();
+    assert_eq!(crate::items::Action::decode(&q[0]).unwrap().kind, 20);
+    assert_eq!(crate::items::Action::decode(&q[1]).unwrap().kind, 19);
+}
+#[test]
+fn warehouse_open_reserves_the_balance_query_before_setting_pending_state() {
+    let s = fixture_session([300, 400]);
+    let npc = packet::NpcInfo {
+        identity: 44,
+        x: 300,
+        y: 400,
+        lookface: 350,
+        kind: 3,
+        sort: 0,
+        name: None,
+        raw: vec![],
+    };
+    s.entities.lock().unwrap().upsert(npc).unwrap();
+    s.commands
+        .lock()
+        .unwrap()
+        .extend((0..15).map(|_| vec![0; 12]));
+    assert!(s.warehouse_request(44, 0, 0, None).is_err());
+    assert!(s.status(None).unwrap().warehouse.is_none());
+    assert_eq!(s.commands.lock().unwrap().len(), 15);
+    s.commands.lock().unwrap().clear();
+    s.warehouse_request(44, 0, 0, None).unwrap();
+    let q = s.commands.lock().unwrap();
+    assert_eq!(q.len(), 2);
+    assert_eq!(crate::items::Action::decode(&q[1]).unwrap().kind, 9);
+}
+#[test]
 fn extended_shop_flag_uses_the_packed_name_and_checks_occupancy() {
     let s = fixture_session([300, 400]);
     let mut b = [0u8; 37];

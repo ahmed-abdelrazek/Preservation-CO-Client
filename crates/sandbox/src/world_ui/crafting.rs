@@ -73,7 +73,7 @@ pub fn is_weapon(kind: u32) -> bool {
 pub const IMPROVE_REPAIR_NOTICE: &str = "The item needs to be repaired before upgrading.";
 
 pub fn is_improve_mat(kind: u32) -> bool {
-    matches!(kind, 1_088_000..=1_088_002)
+    sandbox_net::items::improvement_level(kind).is_some()
 }
 
 /// Native `Conquer.exe 0x42dd4f`/`0x4b1e56` & `MsgServer.exe 0x451d66` (`CItem::IsNeedRepair`):

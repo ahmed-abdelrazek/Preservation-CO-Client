@@ -165,7 +165,24 @@ impl Session {
         self.transactions(packets)
     }
     pub fn improve_item(&self, equip: u32, material: u32, uplevel: bool) -> Result<()> {
-        self.crafting_inputs(&[equip, material], true)?;
+        let bag = self.crafting_inputs(&[equip, material], true)?;
+        let kind = |id| bag.iter().find(|i| i.identity == id).map(|i| i.kind);
+        if kind(material).and_then(crate::items::improvement_level) != Some(uplevel) {
+            return Err("Select the correct DragonBall or Meteor again.".into());
+        }
+        if uplevel && !kind(equip).is_some_and(crate::items::composition::enchantable) {
+            return Err("Choose equipment eligible for a level upgrade.".into());
+        }
+        // Both Improve actions require a type-6 NPC (MsgServer 0x42cbe2).
+        let pos = self.movement().ok_or("World is not ready")?.location;
+        if !self.npcs(None).is_some_and(|world| {
+            world
+                .npcs
+                .iter()
+                .any(|n| n.kind == 6 && n.x.abs_diff(pos.x).max(n.y.abs_diff(pos.y)) <= 20)
+        }) {
+            return Err("Move closer to the equipment upgrade NPC.".into());
+        }
         let bytes = if uplevel {
             crate::items::upgrade_level(equip, material)
         } else {
@@ -246,7 +263,7 @@ impl Session {
         {
             return Err("Silver balance would exceed its native limit".into());
         }
-        self.transaction(
+        self.transactions(vec![
             crate::items::Action {
                 identity: npc,
                 parameter: amount,
@@ -254,16 +271,8 @@ impl Session {
                 timestamp: 0,
             }
             .encode(),
-        )?;
-        self.queue(
-            crate::items::Action {
-                identity: npc,
-                parameter: 0,
-                kind: 9,
-                timestamp: 0,
-            }
-            .encode(),
-        )
+            crate::warehouse::balance_request(npc),
+        ])
     }
     pub fn warehouse_request(
         &self,
@@ -353,18 +362,12 @@ impl Session {
             }
             return Ok(());
         }
-        self.transaction(crate::warehouse::request(npc, action, item)?)?;
+        let request = crate::warehouse::request(npc, action, item)?;
         if action == 0 {
+            self.transactions(vec![request, crate::warehouse::balance_request(npc)])?;
             state.storage_begin(npc, None);
-            self.queue(
-                crate::items::Action {
-                    identity: npc,
-                    parameter: 0,
-                    kind: 9,
-                    timestamp: 0,
-                }
-                .encode(),
-            )?;
+        } else {
+            self.transaction(request)?;
         }
         Ok(())
     }

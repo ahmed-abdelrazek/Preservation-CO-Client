@@ -143,6 +143,14 @@ pub(crate) fn silver_drop(
     }
     .encode())
 }
+/// The two Improve actions consume different materials (MsgServer 0x467b25, 0x468c22).
+pub fn improvement_level(kind: u32) -> Option<bool> {
+    match kind {
+        1_088_000 => Some(false),
+        1_088_001 | 1_088_002 => Some(true),
+        _ => None,
+    }
+}
 pub fn has_repair_meteors(items: &[packet::ItemInfo]) -> bool {
     items
         .iter()

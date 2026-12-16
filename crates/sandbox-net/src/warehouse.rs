@@ -15,10 +15,22 @@ impl Item {
 #[derive(Clone, Debug, Default)]
 pub struct Warehouse {
     pub npc: u32,
+    pub sash_slots: Option<usize>,
     pub items: Vec<Item>,
     pub balance: Option<u32>,
     pub ready: bool,
     pub raw: Vec<u8>,
+}
+pub fn sash_capacity(kind: u32) -> Option<usize> {
+    match kind {
+        1100003 | 1100006 | 1100009 => Some((kind % 10) as usize),
+        _ => None,
+    }
+}
+pub(crate) fn sash_request(uid: u32, action: u8, item: u32) -> Result<Vec<u8>> {
+    let mut bytes = request(uid, action, item)?;
+    bytes[9] = 30;
+    Ok(bytes)
 }
 pub fn request(npc: u32, action: u8, item: u32) -> Result<Vec<u8>> {
     if npc == 0 || action > 2 || (action == 0 && item != 0) || (action != 0 && item == 0) {
@@ -37,7 +49,10 @@ pub fn request(npc: u32, action: u8, item: u32) -> Result<Vec<u8>> {
 impl Warehouse {
     pub fn receive(&mut self, bytes: &[u8]) -> Result<bool> {
         packet::sized(bytes, 1102, 16)?;
-        if packet::dword(bytes, 4)? != self.npc {
+        if packet::dword(bytes, 4)? != self.npc
+            || (self.sash_slots.is_some() && bytes[9] != 30)
+            || (self.sash_slots.is_none() && bytes[9] == 30)
+        {
             return Ok(false);
         }
         let action = bytes[8];
@@ -77,7 +92,7 @@ impl Warehouse {
                     raw: row.to_vec(),
                 });
             }
-            if next.items.len() > 80 {
+            if next.items.len() > self.sash_slots.unwrap_or(80) {
                 return Err("Warehouse item limit exceeded".into());
             }
             next.ready = true;

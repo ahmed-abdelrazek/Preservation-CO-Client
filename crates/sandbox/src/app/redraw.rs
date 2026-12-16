@@ -126,9 +126,13 @@ impl App {
         );
         let viewport = self.viewport();
         let overlay = if self.front.has_modal() {
-            self.world_dialog
-                .render(&self.front)
-                .map(|(i, r)| (i, r.wrapping_mul(2), world_dialog::panel(viewport)))
+            self.world_dialog.render(&self.front).map(|(i, r)| {
+                (
+                    i,
+                    r.wrapping_mul(2),
+                    world_dialog::bounds(&self.front, viewport),
+                )
+            })
         } else {
             self.npc_dialog.overlay(viewport)
         };
@@ -153,7 +157,7 @@ impl App {
                 .as_ref()
                 .map_or(1, |s| s.character.level);
             renderer.revive_started = self.world_ui.status.as_ref().and_then(|s| s.revive_started);
-            renderer.sync_speech(&self.world_ui);
+            renderer.sync_speech(&self.world_ui, &self.npcs.actors.records);
             renderer.weather = self.world_ui.status.as_ref().and_then(|s| s.weather);
             renderer.ko_display = self.world_ui.status.as_ref().and_then(|s| {
                 let flags = s.attributes.get(&26).copied().unwrap_or(0);

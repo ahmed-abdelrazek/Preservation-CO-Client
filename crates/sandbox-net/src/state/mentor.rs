@@ -1,0 +1,236 @@
+//! 5065 Guide.dll packets. Relationships and rewards are server-owned.
+use super::{PendingPrompt, State};
+use crate::{Result, friends::MentorEntry, packet};
+
+#[derive(Clone, Debug, Default)]
+pub struct Guide {
+    pub rewards: Option<[u64; 3]>,
+    pub today: Vec<(String, [u64; 3])>,
+    pub students: Vec<(u32, MentorEntry)>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    List,
+    Rewards(bool),
+    Students(u32),
+    Claim(u8),
+    Recruit(u32),
+    Ask(u32),
+    Leave(u32),
+    Expel(u32),
+    Reply(u32, u8, bool),
+}
+fn message(kind: u16, action: u8, size: u16) -> Vec<u8> {
+    let mut b = vec![0; size as usize];
+    b[..2].copy_from_slice(&size.to_le_bytes());
+    b[2..4].copy_from_slice(&kind.to_le_bytes());
+    b[4] = action;
+    b
+}
+fn relation(action: u8, from: u32, to: u32, yes: bool) -> Result<Vec<u8>> {
+    if from == 0 || to == 0 || from == to {
+        return Err("Choose another player.".into());
+    }
+    let mut b = message(2065, action, 24);
+    b[8..12].copy_from_slice(&from.to_le_bytes());
+    b[12..16].copy_from_slice(&to.to_le_bytes());
+    b[16] = u8::from(yes);
+    Ok(b)
+}
+fn list(action: u8, id: u32) -> Vec<u8> {
+    let mut b = message(2066, action, 72);
+    b[8..12].copy_from_slice(&id.to_le_bytes());
+    b
+}
+pub(crate) fn reward_query(today: bool) -> Vec<u8> {
+    message(2067, if today { 5 } else { 4 }, 40)
+}
+impl Request {
+    pub(crate) fn packets(self, s: &super::Snapshot) -> Result<Vec<Vec<u8>>> {
+        use Request::*;
+        let hero = s.character.identity;
+        let known = |id, master| {
+            s.social
+                .mentors
+                .iter()
+                .any(|p| p.identity == id && p.is_mentor == master)
+        };
+        let packet = match self {
+            List => return Ok(vec![list(1, 0), list(2, 0)]),
+            Rewards(today) => {
+                return Ok(vec![list(2, 0), reward_query(today)]);
+            }
+            Students(id) if known(id, false) => list(4, id),
+            Claim(i @ 0..=2)
+                if s.social
+                    .guide
+                    .rewards
+                    .is_some_and(|r| r[i as usize] >= if i == 2 { 100 } else { 1 }) =>
+            {
+                message(2067, i + 1, 40)
+            }
+            Recruit(id) => relation(1, hero, id, true)?,
+            Ask(id) if !s.social.mentors.iter().any(|m| m.is_mentor) => {
+                relation(2, hero, id, true)?
+            }
+            Leave(id) if known(id, true) => relation(3, hero, id, true)?,
+            Expel(id) if known(id, false) => relation(4, hero, id, true)?,
+            Reply(id, action @ (6 | 8 | 9), yes) if matches!(s.pending_prompt,Some(PendingPrompt::Mentor{id:peer,action:a,..}) if id==peer && a==action) => {
+                relation(action, id, hero, yes)?
+            }
+            _ => return Err("The mentor information changed. Please check it again.".into()),
+        };
+        Ok(vec![packet])
+    }
+}
+
+fn names(b: &[u8], at: usize) -> Result<Vec<String>> {
+    let mut pos = at + 1;
+    let n = b[at];
+    if n > 3 {
+        return Err("Too many mentor names".into());
+    }
+    let mut names = Vec::new();
+    for _ in 0..n {
+        let len = usize::from(*b.get(pos).ok_or("Missing mentor name")?);
+        pos += 1;
+        if len > 16 {
+            return Err("Invalid mentor name".into());
+        }
+        names.push(packet::text(
+            b.get(pos..pos + len).ok_or("Short mentor name")?,
+        )?);
+        pos += len;
+    }
+    Ok(names)
+}
+fn amounts(b: &[u8], at: usize) -> [u64; 3] {
+    [
+        u64::from_le_bytes(b[at..at + 8].try_into().unwrap()),
+        u16::from_le_bytes([b[at + 8], b[at + 9]]) as u64,
+        u16::from_le_bytes([b[at + 10], b[at + 11]]) as u64,
+    ]
+}
+impl State {
+    pub(crate) fn invalidate_rewards(&mut self) {
+        self.social.guide.rewards = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn guide_packet(&mut self, b: &[u8]) -> Result<()> {
+        let Some(hero) = self.character.as_ref().map(|c| c.identity) else {
+            return Ok(());
+        };
+        let kind = packet::word(b, 2)?;
+        packet::sized(
+            b,
+            kind,
+            match kind {
+                2065 => 24,
+                2066 => 72,
+                2067 => 40,
+                _ => return Ok(()),
+            },
+        )?;
+        let a = b[4];
+        let master = packet::dword(b, 8)?;
+        let pupil = packet::dword(b, 12)?;
+        match (kind, a) {
+            (2065, 6 | 8 | 9) if pupil == hero && master != hero && master != 0 => {
+                if let Some(name) = names(b, 20)?.into_iter().next().filter(|s| !s.is_empty()) {
+                    self.pending_prompt = Some(PendingPrompt::Mentor {
+                        id: master,
+                        name,
+                        action: a,
+                    });
+                }
+            }
+            (2065, 16) if hero == master || hero == pupil => {
+                self.social
+                    .mentors
+                    .retain(|m| m.identity != master && m.identity != pupil);
+                self.social.guide.students.retain(|(id, _)| *id != pupil);
+                if hero == pupil {
+                    self.social.mentor_power = None;
+                    self.status_icons.remove(&44);
+                }
+            }
+            (2066, 6) => return self.mentor_share(b),
+            (2066, 1 | 2 | 4) => {
+                let labels = names(b, 68)?;
+                let mentor = a == 1;
+                let id = if mentor { master } else { pupil };
+                if id == 0 || id == hero || (mentor && pupil != hero) || (a == 2 && master != hero)
+                {
+                    return Ok(());
+                }
+                let Some(name) = labels.get(usize::from(!mentor)).filter(|s| !s.is_empty()) else {
+                    return Ok(());
+                };
+                let row = MentorEntry {
+                    identity: id,
+                    name: name.clone(),
+                    online: b[48] != 0,
+                    is_mentor: mentor,
+                    lookface: packet::dword(b, 16)?,
+                    shared: packet::dword(b, 20)?,
+                    date: packet::dword(b, 28)?,
+                    level: b[32],
+                    profession: b[33],
+                    pk: packet::word(b, 34)? as i16,
+                    spouse: labels.get(2).cloned().unwrap_or_default(),
+                    contribution: amounts(b, 56),
+                };
+                if a == 4 {
+                    let rows = &mut self.social.guide.students;
+                    rows.retain(|(owner, r)| *owner != master || r.identity != id);
+                    if rows.len() < 128 {
+                        rows.push((master, row));
+                    }
+                } else {
+                    let rows = &mut self.social.mentors;
+                    if let Some(old) = rows
+                        .iter_mut()
+                        .find(|p| p.identity == id || mentor && p.is_mentor)
+                    {
+                        *old = row
+                    } else if rows.len() < 64 {
+                        rows.push(row);
+                    }
+                }
+            }
+            (2067, 4) => self.social.guide.rewards = Some(amounts(b, 24)),
+            (2067, 6) => self.social.guide.today.clear(),
+            (2067, 5) => {
+                if let Some(name) = names(b, 36)?.get(1).filter(|n| !n.is_empty()) {
+                    let rows = &mut self.social.guide.today;
+                    if rows.len() < 128 {
+                        rows.push((name.clone(), amounts(b, 24)));
+                    }
+                }
+            }
+            _ => return Ok(()),
+        }
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mentor_packet_shapes_and_bounds() {
+        let mut invite = relation(1, 100, 200, true).unwrap();
+        assert_eq!(&invite[..8], &[24, 0, 17, 8, 1, 0, 0, 0]);
+        assert_eq!(&invite[8..20], &[100, 0, 0, 0, 200, 0, 0, 0, 1, 0, 0, 0]);
+        assert!(relation(2, 100, 100, true).is_err());
+        assert_eq!(list(2, 0).len(), 72);
+        assert_eq!(message(2067, 4, 40).len(), 40);
+        invite[20] = 1;
+        invite[21] = 16;
+        assert!(names(&invite, 20).is_err());
+        assert_eq!(
+            amounts(&[1, 0, 0, 0, 1, 0, 0, 0, 5, 0, 100, 0], 0),
+            [4294967297, 5, 100]
+        );
+    }
+}

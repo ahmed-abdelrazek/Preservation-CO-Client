@@ -3,6 +3,17 @@ impl App {
     pub(super) fn update_window(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_network();
         self.update_status();
+        self.npcs.furniture.preview = None;
+        self.npcs.furniture.requested = None;
+        if let Some(p) = self.session.as_ref().and_then(|s| s.placement()) {
+            self.npcs.furniture.requested = Some(p.lookface);
+            self.held = false;
+            if self.pointer_in_world()
+                && let Some(tile) = self.furniture_tile(p.lookface)
+            {
+                self.npcs.furniture.preview = Some((p.lookface, tile));
+            }
+        }
         if self.front.page == frontend::Page::World
             && (!self.front.online || self.world_ui.status.is_some())
         {
@@ -44,10 +55,13 @@ impl App {
         );
         let show_names = self.world_ui.preferences.show_names;
         let portrait = self.world_ui.portrait_rect(viewport);
+        let inspected = self.world_ui.remote_portrait(viewport);
         let layers = self.world_ui.gpu_layers(&self.character);
         if let Some(renderer) = &mut self.renderer {
+            renderer.inspected_portrait = inspected;
             renderer.set_hud(layers, world_ui::viewport_rect(viewport), portrait);
             renderer.show_names = show_names;
+            renderer.full_shadow = self.world_ui.preferences.full_shadow;
             renderer.hud_above_dialog = !self.front.has_modal();
         }
         let preferences = &self.world_ui.preferences;
@@ -126,13 +140,9 @@ impl App {
         } else {
             (None, None)
         };
-        let hover_actor = if self.world_ui.preferences.show_names {
-            None
-        } else {
-            world_actor_hover
-        };
+        let world_cursor = self.pointer_in_world().then_some(self.cursor);
         if let Some(renderer) = &mut self.renderer {
-            renderer.set_name_hover(hover_npc, hover_actor);
+            renderer.set_name_hover(hover_npc, world_actor_hover, world_cursor);
         }
         if self.player.moving() || !self.world_ready {
             self.npc_hover = false;
@@ -161,7 +171,11 @@ impl App {
                 ui && self.front.hover.is_some() && !text || !ui && self.world_ui.hand_cursor();
             let target_pick_cursor = self.world_ui.social_ui.target_pick.map(|pick| match pick {
                 crate::enums::world_ui::TargetPick::Trade => cursors::Kind::Trade,
-                crate::enums::world_ui::TargetPick::TeamInvite
+                crate::enums::world_ui::TargetPick::GuildJoin
+                | crate::enums::world_ui::TargetPick::GuildInvite
+                | crate::enums::world_ui::TargetPick::Mentor
+                | crate::enums::world_ui::TargetPick::Apprentice
+                | crate::enums::world_ui::TargetPick::TeamInvite
                 | crate::enums::world_ui::TargetPick::TeamJoin => cursors::Kind::Invite,
                 crate::enums::world_ui::TargetPick::AddFriend
                 | crate::enums::world_ui::TargetPick::AddPartner => cursors::Kind::Friend,

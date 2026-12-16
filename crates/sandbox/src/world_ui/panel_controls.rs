@@ -101,17 +101,9 @@ impl View {
                     (Action::Window1024, "138-1079", "Button100"),
                     (Action::Fullscreen, "138-1078", "Button101"),
                     (Action::FullscreenAlt, "138-1080", "Button101"),
-                    (
-                        Action::Unavailable("Character deletion"),
-                        "138-1532",
-                        "Button102",
-                    ),
+                    (Action::DeleteCharacter, "138-1532", "Button102"),
                     (Action::Shortcuts, "138-1081", "Button107"),
-                    (
-                        Action::Unavailable("Additional settings"),
-                        "138-1082",
-                        "Button108",
-                    ),
+                    (Action::Furniture, "138-1082", "Button108"),
                     (Action::Name, "138-1083", "Check100"),
                     (Action::Counter, "138-1087", "Check101"),
                 ] {
@@ -127,6 +119,7 @@ impl View {
             Some(Panel::Shortcuts) => {
                 let y = (self.height - 768) as f32 * 0.5;
                 b.push((Action::CloseTop, [683.0, 262.0 + y, 15.0, 13.0], "Button5"));
+                b.push((Action::Help, [369.0, 494.0 + y, 62.0, 20.0], "Button4"));
                 b.push((Action::Close, [601.0, 494.0 + y, 62.0, 20.0], "Button3"));
                 b.push((
                     Action::ResetBindings,
@@ -142,7 +135,12 @@ impl View {
                 }
             }
             Some(Panel::Warehouse(id)) => {
-                b.extend(warehouse_base_buttons());
+                let sash = self.sash_rows(id);
+                if sash.is_some() {
+                    b.push((Action::CloseTop, [135., 87., 14., 13.], "Button5"));
+                } else {
+                    b.extend(warehouse_base_buttons());
+                }
                 if let Some(w) = self
                     .status
                     .as_ref()
@@ -153,17 +151,26 @@ impl View {
                         .items
                         .iter()
                         .skip(self.shop_page * 20)
-                        .take(20)
+                        .take(sash.map_or(20, |rows| rows * 3))
                         .enumerate()
                     {
                         b.push((
                             Action::Stored(item.identity),
-                            [
-                                20.0 + (i % 5) as f32 * 43.0,
-                                233.0 + (i / 5) as f32 * 43.0,
-                                40.0,
-                                40.0,
-                            ],
+                            if sash.is_some() {
+                                [
+                                    16. + (i % 3) as f32 * 42.,
+                                    103. + (i / 3) as f32 * 42.,
+                                    40.,
+                                    40.,
+                                ]
+                            } else {
+                                [
+                                    20.0 + (i % 5) as f32 * 43.0,
+                                    233.0 + (i / 5) as f32 * 43.0,
+                                    40.0,
+                                    40.0,
+                                ]
+                            },
                             "",
                         ));
                     }
@@ -207,6 +214,16 @@ impl View {
                     }
                 }
             }
+            Some(Panel::Embed(_)) => b.extend([
+                (Action::CraftMainSlot, [30., 123., 65., 65.], ""),
+                (Action::CraftGridSlot(0), [112., 117., 38., 38.], ""),
+                (Action::CraftGridSlot(1), [112., 171., 38., 38.], ""),
+                (Action::CraftPreview, [20., 231., 64., 21.], "Button291"),
+                (Action::CraftSubmit, [95., 231., 64., 21.], "Button290"),
+                (Action::Help, [28., 252., 62., 17.], "Button4"),
+                (Action::Close, [98., 252., 62., 17.], "Button3"),
+                (Action::Close, [149., 87., 14., 13.], "Button5"),
+            ]),
             Some(Panel::Improve) => {
                 b.push((Action::CraftMainSlot, [32.0, 65.0 + 56.0, 64.0, 64.0], ""));
                 b.push((Action::CraftMatSlot, [112.0, 65.0 + 66.0, 42.0, 42.0], ""));
@@ -321,10 +338,14 @@ impl View {
             }
             Some(
                 Panel::Friends
+                | Panel::Furniture
+                | Panel::MentorRewards
                 | Panel::Guild
                 | Panel::Team
                 | Panel::Trade
+                | Panel::Contribution
                 | Panel::Messages
+                | Panel::ItemLock
                 | Panel::Booth,
             ) => {}
             None => {}

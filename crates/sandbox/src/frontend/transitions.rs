@@ -115,10 +115,35 @@ impl Frontend {
             return Event::None;
         }
         if self.page == Page::World
+            && self.modal_action() == Action::DialogAccept
+            && let Some(Confirmation::Training(offer, ..)) = &self.confirmation
+        {
+            let event = match action {
+                Action::TrainingHelp => Some(Event::TrainingHelp(*offer)),
+                Action::TrainingContinue
+                    if matches!(offer, sandbox_net::session::training::Offer::Settle { .. }) =>
+                {
+                    self.return_login();
+                    return Event::Disconnect;
+                }
+                Action::TrainingClose => Some(Event::TrainingClose),
+                _ => None,
+            };
+            if let Some(event) = event {
+                self.confirmation = None;
+                self.edited();
+                return event;
+            }
+        }
+        if self.page == Page::World
             && self.confirmation == Some(Confirmation::Exit)
             && action == Action::OfflineTraining
         {
             self.confirmation = None;
+            if self.online {
+                self.edited();
+                return Event::Training(None);
+            }
             self.notice = Some("Offline training is unavailable in this local preview.".into());
             self.revision = self.revision.wrapping_add(1);
             return Event::None;
@@ -158,6 +183,7 @@ impl Frontend {
                         self.focus = Field::Account;
                         return Event::SaveHistory;
                     }
+                    Some(Confirmation::Training(offer, ..)) => return Event::Training(Some(offer)),
                     Some(Confirmation::Exit) => return Event::Exit,
                     None => {}
                 }

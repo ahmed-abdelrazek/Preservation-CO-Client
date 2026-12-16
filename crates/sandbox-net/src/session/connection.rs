@@ -134,7 +134,13 @@ impl Worker {
                 .lock()
                 .map_err(|_| "Creation state lock failed")?
                 .pending;
-            let deadline = if pending_creation {
+            let first_admission = entry.is_none()
+                && !pending_creation
+                && creation_started.is_none()
+                && login.retry_allowed();
+            let deadline = if first_admission {
+                started + Duration::from_secs(8)
+            } else if pending_creation {
                 *creation_request_started.get_or_insert_with(Instant::now) + Duration::from_secs(15)
             } else if let Some(started) = creation_started {
                 started + Duration::from_secs(900)
@@ -143,7 +149,42 @@ impl Worker {
             } else {
                 initialization_deadline
             };
-            let packet = self.game_packet(&mut game, &mut rx, deadline)?;
+            let packet = match self.game_packet(&mut game, &mut rx, deadline) {
+                Ok(packet) => packet,
+                Err(error)
+                    if first_admission
+                        && error.downcast_ref::<std::io::Error>().is_some_and(|e| {
+                            matches!(
+                                e.kind(),
+                                std::io::ErrorKind::TimedOut
+                                    | std::io::ErrorKind::UnexpectedEof
+                                    | std::io::ErrorKind::ConnectionReset
+                            )
+                        }) =>
+                {
+                    self.active()?;
+                    self.output.borrow_mut().take();
+                    let _ = game.shutdown(Shutdown::Both);
+                    let next = {
+                        let mut credentials = self
+                            .creation
+                            .lock()
+                            .map_err(|_| "Creation state lock failed")?;
+                        let next = login.fresh_admission(&credentials, false);
+                        credentials.clear();
+                        next
+                    };
+                    crate::trace::line(format_args!(
+                        "Game admission interrupted before character, retrying once"
+                    ));
+                    for _ in 0..10 {
+                        self.active()?;
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    return self.run(reference, next);
+                }
+                Err(error) => return Err(error),
+            };
             if packet::word(&packet, 2)? == 1004 && entry.is_none() {
                 let talk = crate::creation::Talk::decode(&packet)?;
                 if talk.system() && [2100, 2101].contains(&talk.channel) {
@@ -168,7 +209,7 @@ impl Worker {
                         creation.pending = false;
                         creation_request_started = None;
                         if talk.message == "ANSWER_OK" {
-                            let next = login.after_registration(&creation);
+                            let next = login.fresh_admission(&creation, true);
                             creation.clear();
                             drop(creation);
                             self.sender
@@ -215,10 +256,24 @@ impl Worker {
             } else if packet::word(&packet, 2)? == 1004 {
                 let mut talk = crate::creation::Talk::decode(&packet)?;
                 talk.message = talk.message.replace('~', " ");
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .received_chat(talk, packet::word(&packet, 10)?)?;
+                if talk.channel == 2104 {
+                    let mut state = self
+                        .state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?;
+                    if !state.local_hawk(&talk) && !state.blocked_hawk(&talk.sender) {
+                        drop(state);
+                        self.entities
+                            .lock()
+                            .map_err(|_| "Entity lock failed")?
+                            .hawk(&talk.sender, talk.message);
+                    }
+                } else {
+                    self.state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .received_chat(talk, packet::word(&packet, 10)?)?;
+                }
             } else if packet::word(&packet, 2)? == 1006 {
                 self.creation
                     .lock()
@@ -249,6 +304,18 @@ impl Worker {
                 self.phase(Phase::WaitingForWorld)?;
             } else if packet::word(&packet, 2)? == 1010 {
                 let action = packet::Action::decode(&packet)?;
+                if matches!(action.subtype, 101 | 106) {
+                    if let Some(loc) = entry.as_ref().and_then(|e| e.location) {
+                        self.state
+                            .lock()
+                            .map_err(|_| "Character state lock failed")?
+                            .team_location(loc.map, action);
+                    }
+                    continue;
+                }
+                if matches!(action.subtype, 111 | 113 | 132) {
+                    self.booth_update(action)?;
+                }
                 if matches!(action.subtype, 109 | 110) {
                     self.state
                         .lock()
@@ -296,10 +363,15 @@ impl Worker {
                         .lock()
                         .map_err(|_| "Dialog state lock failed")?
                         .clear();
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
-                        .storage_clear();
+                    {
+                        let mut state = self
+                            .state
+                            .lock()
+                            .map_err(|_| "Character state lock failed")?;
+                        state.clear_team_locations();
+                        state.storage_clear();
+                        state.training = Default::default();
+                    }
                     self.entities
                         .lock()
                         .map_err(|_| "Entity state lock failed")?
@@ -349,6 +421,9 @@ impl Worker {
                         .lock()
                         .map_err(|_| "Entity state lock failed")?
                         .remove(action.identity);
+                }
+                if action.subtype == 126 && action.data == 44 {
+                    self.training_preview()?;
                 }
                 let open_dialog = match (action.subtype, action.data) {
                     (116, 1091) => Some(crate::state::OpenDialog::Enchant),

@@ -26,16 +26,11 @@ impl View {
         ]
     }
     pub(super) fn hotbar_target(&self) -> Option<usize> {
-        (0..10).find(|index| {
-            let rect = placed_rect(
-                self.panel,
-                self.inventory,
-                self.width,
-                Action::Hotbar(*index as u8),
-                self.hotbar_rect(*index),
-            );
-            inside(self.cursor, rect)
-        })
+        // Use the same topmost control that handled pointer movement.
+        match self.hover {
+            Some(Action::Hotbar(index)) => Some(usize::from(index)),
+            _ => None,
+        }
     }
     pub(super) fn bound_item(&self, index: usize) -> Option<&sandbox_net::packet::ItemInfo> {
         let crate::hotbar::Binding::Consumable(kind) =
@@ -53,6 +48,15 @@ impl View {
     }
     pub fn activate_hotbar(&mut self, index: usize) -> Command {
         let command = match self.hotbar.slots.get(index).copied().flatten() {
+            Some(crate::hotbar::Binding::Skill(id)) => {
+                // Never route shortcuts through the immediate self-cast path.
+                if self.footer_eligible(id) {
+                    self.selected_skill = Some(id);
+                    self.skills_open = false;
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                Command::None
+            }
             Some(crate::hotbar::Binding::Social(action)) => Command::Social(action),
             Some(crate::hotbar::Binding::Consumable(_)) => self
                 .bound_item(index)
@@ -112,6 +116,16 @@ impl View {
             origin,
             std::time::Instant::now(),
         );
+        if let Some([width, top, bottom]) = match self.panel {
+            Some(Panel::Friends) => Some([205., 65., 439.]),
+            Some(Panel::Trade) => Some([335., 65., 361.]),
+            Some(Panel::Booth) => Some([449., 70., 332.]),
+            _ => None,
+        } {
+            cells.retain(|c| {
+                c.rect[0] >= width || c.rect[1] >= bottom || c.rect[1] + c.rect[3] <= top
+            });
+        }
         // Windows open at the left edge sit above the icons; a covered icon can
         // be neither seen nor hovered.
         if matches!(
@@ -124,6 +138,7 @@ impl View {
                     | Panel::Shop(_)
                     | Panel::Warehouse(_)
                     | Panel::Improve
+                    | Panel::Embed(_)
                     | Panel::Enchant
                     | Panel::CraftItems
                     | Panel::Compose
@@ -181,6 +196,10 @@ impl View {
     }
     pub fn set_inspect_mode(&mut self, active: bool) {
         if self.inspect_mode != active {
+            if active {
+                self.social_ui.target_pick = None;
+                self.repair = false;
+            }
             self.inspect_mode = active;
             self.revision = self.revision.wrapping_add(1);
         }
@@ -319,6 +338,7 @@ impl View {
             crate::status_panel::Extra {
                 expiry,
                 training_points: status.online_training_points,
+                mentor_power: status.social.mentor_power,
                 nobility: status.nobility.as_ref(),
             },
         )

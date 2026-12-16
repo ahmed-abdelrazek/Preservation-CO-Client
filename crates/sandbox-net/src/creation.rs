@@ -55,7 +55,7 @@ pub struct Talk {
     pub message: String,
     pub trailer: Vec<u8>,
 }
-fn chat_bytes(text: &str) -> Result<Vec<u8>> {
+pub(crate) fn chat_bytes(text: &str) -> Result<Vec<u8>> {
     let (bytes, _, failed) = encoding_rs::GBK.encode(text);
     if failed || bytes.iter().any(|b| *b < 32) {
         return Err("Chat must use printable characters supported by the server.".into());

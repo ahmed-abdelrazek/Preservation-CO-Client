@@ -25,6 +25,7 @@ impl View {
                 bindings: serde_json::from_value(value["bindings"].clone()).unwrap_or(*b"ICEOR"),
                 music: value["music"].as_f64().unwrap_or(1.0) as f32,
                 sound: value["sound"].as_f64().unwrap_or(1.0) as f32,
+                full_shadow: value["full_shadow"].as_bool().unwrap_or(false),
                 show_names: value["show_names"].as_bool().unwrap_or(true),
                 counter: value["counter"].as_bool().unwrap_or(true),
             }
@@ -52,6 +53,25 @@ impl View {
                 .unwrap_or_default(),
         );
         let icons = SectionCatalog::parse(&assets.read("ani/Magic.Ani")?);
+        if let Some(path) = icons
+            .section("XpSkillType2")
+            .and_then(|s| s.first("Frame0"))
+        {
+            let img = assets.image(path)?;
+            art.insert(
+                "XpSkillType2".into(),
+                vec![
+                    image::imageops::crop_imm(
+                        &img,
+                        0,
+                        0,
+                        50.min(img.width()),
+                        50.min(img.height()),
+                    )
+                    .to_image(),
+                ],
+            );
+        }
         if let Some(path) = icons.section("Magic0").and_then(|s| s.first("Frame0")) {
             let image = assets.image(path)?;
             art.insert(
@@ -183,6 +203,7 @@ impl View {
             selected_proficiency: None,
             viewed_skill: None,
             magic,
+            no_jump_forms: no_jump_forms(&assets.read("ini/TransForm.ini")?),
             action_delay,
             hotbar: crate::hotbar::Bar::default(),
             activation: None,
@@ -271,4 +292,33 @@ impl View {
             cache: None,
         })
     }
+}
+fn no_jump_forms(bytes: &[u8]) -> std::collections::HashSet<u32> {
+    let catalog = SectionCatalog::parse(bytes);
+    catalog
+        .sections()
+        .iter()
+        .filter_map(|s| {
+            let id = s.name.parse::<u32>().ok()?;
+            (id != 0 && s.first("Jump")?.trim() == "0").then_some(id)
+        })
+        .collect()
+}
+impl View {
+    pub(crate) fn form_allows_jump(&self) -> bool {
+        self.status.as_ref().is_none_or(|s| {
+            !self
+                .no_jump_forms
+                .contains(&sandbox_net::actors::transform_id(s.character.lookface))
+        })
+    }
+}
+
+#[test]
+fn jump_permission_comes_from_the_transform_and_not_the_body() {
+    let forms = no_jump_forms(b"[207]\nJump=1\nLook=207\n[213]\nJump=0\nLook=207\n[98]\nJump=0\n");
+    assert!(forms.contains(&sandbox_net::actors::transform_id(2_130_001_003)));
+    assert!(forms.contains(&98));
+    assert!(!forms.contains(&207));
+    assert!(!forms.contains(&0));
 }

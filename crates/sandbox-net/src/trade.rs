@@ -1,6 +1,10 @@
 //! Native Trade (`1056` `CMsgTrade` and `1008` mode `2` partner items).
 use crate::{Result, packet};
 
+#[cfg(test)]
+#[path = "tests/multiplayer.rs"]
+mod multiplayer;
+
 pub const MAX_TRADE_ITEMS: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +37,9 @@ pub struct TradeState {
     pub open: bool,
     pub partner_id: u32,
     pub partner_name: String,
+    pub level: u16,
+    pub partner_rank: u32,
+    pub partner_look: u32,
     pub own_items: Vec<u32>,
     pub partner_items: Vec<packet::ItemInfo>,
     pub own_silver: u32,
@@ -60,25 +67,27 @@ impl TradeState {
                 // Close / CloseConfirm / Complete / Timeout
                 self.clear();
             }
+            _ if !self.open => (),
             8 => {
                 self.partner_silver = pkt.param;
             }
+            9 => self.own_silver = pkt.param,
             14 => {
-                self.partner_emoney = pkt.param;
+                self.own_emoney = pkt.param;
             }
-            12 => {
+            12 => self.partner_emoney = pkt.param,
+            10 => {
                 self.partner_accepted = true;
             }
             11 => {
-                // AddItemFail: remove last optimistic own item if any.
-                self.own_items.pop();
+                self.own_items.retain(|id| *id != pkt.param);
             }
             _ => {}
         }
     }
 
     pub fn add_partner_item(&mut self, item: packet::ItemInfo) {
-        if !self.open {
+        if !self.open || item.mode != 2 || item.identity == 0 || item.kind == 0 {
             return;
         }
         if let Some(existing) = self

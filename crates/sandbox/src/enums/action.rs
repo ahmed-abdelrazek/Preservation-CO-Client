@@ -25,6 +25,7 @@ pub enum Action {
     Pickup,
     Hit,
     Magic,
+    RapidFire,
     Spin,
     /// Native death falls by direction: 336/337 (direction 2, the attacker behind the victim) and
     /// 332/333, 334/335 (from either side); 330/331 is direction 1, the attacker in front.

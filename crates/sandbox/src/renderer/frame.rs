@@ -187,7 +187,10 @@ impl Renderer {
         let mut hero_draws = Vec::new();
         let local_ghost = scene.npcs.actors.local_flags & 0x400 != 0
             || matches!(scene.character.body_id, 98 | 99);
-        if !local_ghost && let Some(shadow) = self.textures.get("@shadow") {
+        if !self.full_shadow
+            && !local_ghost
+            && let Some(shadow) = self.textures.get("@shadow")
+        {
             let size = [shadow.size[0] * 1.4, shadow.size[1] * 1.4];
             hero_draws.push(Draw {
                 texture: "@shadow".into(),
@@ -222,6 +225,12 @@ impl Renderer {
             std::time::Instant::now(),
         );
         let cool = character.cool_sample(player.action, player.action_elapsed, player.cool_echo);
+        let mut hero_meshes_bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
         let mut hero_meshes = Vec::new();
         for (part, part_time) in character.parts.iter().map(|part| (part, time)).chain(
             cool.into_iter()
@@ -233,6 +242,14 @@ impl Renderer {
             self.texture(assets, &part.texture);
             let vertices =
                 character.vertices(part, part_time, action, attack_facing, action_progress);
+            if part.effect.is_none() {
+                for (p, _) in &vertices {
+                    for i in 0..2 {
+                        hero_meshes_bounds[i] = hero_meshes_bounds[i].min(origin[i] + p[i]);
+                        hero_meshes_bounds[i + 2] = hero_meshes_bounds[i + 2].max(origin[i] + p[i]);
+                    }
+                }
+            }
             let triangles = part
                 .mesh
                 .opaque_indices
@@ -306,6 +323,9 @@ impl Renderer {
             });
         }
         hero_meshes.sort_by_key(|a| std::cmp::Reverse(a.depth_write));
+        if self.full_shadow && !local_ghost {
+            self.project_shadow(&hero_meshes, origin, ground, 1., &mut hero_draws);
+        }
         hero_draws.extend(hero_meshes);
         if !hero_draws.is_empty() {
             world_objects.push(WorldObject {
@@ -316,17 +336,41 @@ impl Renderer {
                 children: Vec::new(),
             });
         }
-        if !self.textures.contains_key("@label") {
+        self.hero_bounds = hero_meshes_bounds;
+        let hero_hover = self.hover_actor.is_none()
+            && self.world_cursor.is_some_and(|p| {
+                let p = self.zoom.unzoom_about(p, ground);
+                hero_meshes_bounds[0] <= p[0]
+                    && p[0] <= hero_meshes_bounds[2]
+                    && hero_meshes_bounds[1] <= p[1]
+                    && p[1] <= hero_meshes_bounds[3]
+            });
+        let hero_label = if hero_hover { "@label-hover" } else { "@label" };
+        let lift = 16.;
+        if !self.textures.contains_key(hero_label) {
             self.upload(
-                "@label",
-                crate::labels::image_scaled(character, self.scale)?,
+                hero_label,
+                crate::labels::hero_label(character, self.scale, hero_hover)?,
             );
         }
+        if hero_hover {
+            self.draw_player_title(
+                assets,
+                scene,
+                scene.npcs.local_identity,
+                &character.name,
+                [origin[0], origin[1] - 139.],
+                &mut world_overlays,
+            )?;
+        }
         world_overlays.push(Draw {
-            texture: "@label".into(),
+            texture: hero_label.into(),
             vertices: quad(
-                [(origin[0] - 128.0).round(), (origin[1] - 152.0).round()],
-                [256.0, 40.0],
+                [
+                    (origin[0] - 128.0).round(),
+                    (origin[1] - 139. - lift).round(),
+                ],
+                [256.0, 27. + lift],
                 viewport,
             ),
             depth_test: false,
@@ -343,15 +387,23 @@ impl Renderer {
         );
         // Magnify only the scene around the player's ground position. HUD,
         // minimap, cursors and dialogs below remain in window coordinates.
+        self.draw_furniture(assets, &scene, time, &mut world_objects);
         self.draw_ground(assets, scene, &mut world_objects, &mut world_overlays);
-        self.draw_npcs(assets, scene, time, &mut world_objects, &mut world_overlays)?;
+        self.draw_npcs(
+            assets,
+            scene,
+            time,
+            &mut world_objects,
+            &mut world_overlays,
+            &mut ground_draws,
+        )?;
         self.draw_actors(assets, scene, time, &mut world_objects, &mut world_overlays)?;
         self.draw_combat(assets, scene, &mut world_objects, &mut world_overlays)?;
         if !self.show_names {
             let npc = self.hover_npc.map(|id| format!("@npc-label/{id}"));
             let actor = self.hover_actor.map(|id| format!("@actor-label/{id}"));
             world_overlays.retain(|draw| {
-                draw.texture != "@label"
+                (hero_hover || draw.texture != "@label")
                     && (!draw.texture.starts_with("@npc-label/")
                         || Some(&draw.texture) == npc.as_ref())
                     && (!draw.texture.starts_with("@actor-label/")

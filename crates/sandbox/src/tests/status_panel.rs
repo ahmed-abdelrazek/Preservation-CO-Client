@@ -29,6 +29,34 @@ fn slots_follow_priority_then_larger_value_and_use_the_native_grid() {
     assert_eq!(cells[0].effect.as_deref(), Some("BlessFlag"));
 }
 #[test]
+fn rank_follows_blessing_and_sharing_uses_both_values() {
+    let t=StatusTips::parse(b"[Place]\n[18]\nType=2\nPriorityLevel=2\nEffect=BlessFlag\n[42]\nType=4\nPriorityLevel=1\nIcon=KnightIcon_w\n[32]\nType=3\nPriorityLevel=1\nEffect=BlessFlag-green\n[44]\nType=3\nPriorityLevel=1\nNum=%d~and~%d\nIcon=GuideBattleEffect\n");
+    let now = Instant::now();
+    let icons = [
+        icon(32, 3, 0, now),
+        icon(42, 4, 0, now),
+        icon(18, 1, 5, now),
+        icon(44, 3, 0, now),
+    ];
+    let shown = cells(&t, &icons, [0., 0.], now);
+    assert_eq!(
+        shown.iter().map(|c| c.id).collect::<Vec<_>>(),
+        [18, 42, 44, 32]
+    );
+    let rows = lines(
+        &t.tips[&44],
+        &icons[3],
+        now,
+        Extra {
+            expiry: None,
+            training_points: 0,
+            mentor_power: Some((282, 52)),
+            nobility: None,
+        },
+    );
+    assert!(rows.iter().any(|r| r.0 == "282 and 52"));
+}
+#[test]
 fn a_sixth_icon_wraps_to_the_second_row() {
     let mut t = tips();
     t.place.columns = 2;
@@ -72,6 +100,7 @@ fn tooltips_show_name_value_and_note_and_never_use_the_host_date() {
         Extra {
             expiry: None,
             training_points: 0,
+            mentor_power: None,
             nobility: None,
         },
     );
@@ -85,6 +114,7 @@ fn tooltips_show_name_value_and_note_and_never_use_the_host_date() {
         Extra {
             expiry: None,
             training_points: 0,
+            mentor_power: None,
             nobility: None,
         },
     );
@@ -105,6 +135,7 @@ fn tooltips_show_name_value_and_note_and_never_use_the_host_date() {
         Extra {
             expiry: Some(date),
             training_points: 0,
+            mentor_power: None,
             nobility: None,
         },
     );

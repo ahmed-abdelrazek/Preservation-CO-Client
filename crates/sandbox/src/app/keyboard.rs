@@ -11,9 +11,41 @@ impl App {
         }
         if self.front.page == frontend::Page::World
             && !self.front.has_modal()
+            && !self.world_ui.modal()
+            && !self.npc_dialog.input_focused
+            && self.modifiers.control_key()
+            && !self.modifiers.alt_key()
+            && !self.modifiers.shift_key()
+            && let PhysicalKey::Code(code) = event.physical_key
+            && let Some(i) = [
+                KeyCode::Digit1,
+                KeyCode::Digit2,
+                KeyCode::Digit3,
+                KeyCode::Digit4,
+                KeyCode::Digit5,
+                KeyCode::Digit6,
+                KeyCode::Digit7,
+            ]
+            .iter()
+            .position(|k| *k == code)
+            && (event.repeat || self.world_ui.channel_shortcut(i))
+        {
+            return;
+        }
+        if self.front.page == frontend::Page::World
+            && !self.front.has_modal()
             && event.physical_key == PhysicalKey::Code(KeyCode::Escape)
             && !event.repeat
         {
+            if self.session.as_ref().is_some_and(|s| s.cancel_placement())
+                || std::mem::take(&mut self.world_ui.social_ui.removing_furniture)
+            {
+                return;
+            }
+            if let Some(cmd) = self.world_ui.market_escape() {
+                self.world_ui_command(cmd, event_loop);
+                return;
+            }
             if self.world_ui.close() {
                 return;
             }
@@ -129,6 +161,7 @@ impl App {
                 }
             }
             PhysicalKey::Code(KeyCode::Space) => {
+                self.world_ui.social_ui.team_follow = None;
                 self.pending_attack = None;
                 self.held = false;
                 self.queued_jump = None;

@@ -1,4 +1,76 @@
 use super::*;
+
+#[test]
+fn hawk_refresh_uses_visible_seller_and_stops_on_close() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let id = 1_000_123;
+    let mut scene = Entities::default();
+    scene
+        .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap())
+        .unwrap();
+    assert_eq!(scene.due_hawk(now), None);
+    scene
+        .upsert(NpcInfo {
+            identity: 444,
+            x: 201,
+            y: 200,
+            kind: 14,
+            lookface: 406,
+            sort: 0,
+            name: Some("Actor".into()),
+            raw: vec![],
+        })
+        .unwrap();
+    let at = |s| now + Duration::from_secs(s);
+    assert_eq!(scene.due_hawk(at(1)), Some(id));
+    assert_eq!(scene.due_hawk(at(2)), None);
+    assert_eq!(scene.due_hawk(at(4)), Some(id));
+    scene.hawk("Actor", "Shop".into());
+    assert_eq!(scene.actor(id).unwrap().hawk, "Shop");
+    assert_eq!(scene.due_hawk(at(7)), None);
+    assert_eq!(scene.due_hawk(at(14)), Some(id));
+    scene.remove_npc(444);
+    assert!(scene.actor(id).unwrap().hawk.is_empty());
+    assert_eq!(scene.due_hawk(at(30)), None);
+}
+#[test]
+fn wire_mat_wins_a_race_in_either_order() {
+    let ack = crate::packet::Action {
+        identity: 42,
+        data: 777,
+        x: 301,
+        y: 400,
+        facing: 6,
+        subtype: 111,
+        timestamp: 0,
+    };
+    for first in [true, false] {
+        let mut entities = Entities::default();
+        if first {
+            entities.ensure_booth(ack, "Me".into()).unwrap();
+        }
+        entities
+            .upsert(NpcInfo {
+                identity: 888,
+                x: 301,
+                y: 400,
+                lookface: 406,
+                kind: 14,
+                sort: 0,
+                name: Some("Seller".into()),
+                raw: vec![1],
+            })
+            .unwrap();
+        if !first {
+            entities.ensure_booth(ack, "Me".into()).unwrap();
+        }
+        assert!(!entities.visible_booth(777));
+        assert!(entities.visible_booth(888));
+        entities.prune_out_of_range([282, 400]);
+        assert!(!entities.visible_booth(888));
+    }
+}
 #[test]
 fn native_status_starts_fade_and_fresh_spawn_clears_it() {
     let mut entities = Entities::default();
@@ -141,6 +213,38 @@ fn npc(identity: u32) -> NpcInfo {
     raw[2..4].copy_from_slice(&2030_u16.to_le_bytes());
     raw[4..8].copy_from_slice(&identity.to_le_bytes());
     NpcInfo::decode(&raw).unwrap()
+}
+#[test]
+fn booth_turn_keeps_remote_sit_and_its_clock() {
+    let mut entities = Entities::default();
+    let identity = 1_000_123;
+    let raw = crate::actors::tests::spawn_packet(identity);
+    entities
+        .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+        .unwrap();
+    let face = crate::packet::Action {
+        identity,
+        x: 301,
+        y: 400,
+        facing: 6,
+        data: 0,
+        subtype: 79,
+        timestamp: 0,
+    };
+    entities.action(face);
+    entities.action(crate::packet::Action {
+        subtype: 81,
+        data: 250,
+        ..face
+    });
+    let seller = entities.actor(identity).unwrap();
+    assert_eq!(seller.facing, 6);
+    let started = seller.changed;
+    entities.action(crate::packet::Action { facing: 2, ..face });
+    let seller = entities.actor(identity).unwrap();
+    assert_eq!(seller.facing, 2);
+    assert_eq!(seller.motion, crate::actors::Motion::Social(250));
+    assert_eq!(seller.changed, started);
 }
 #[test]
 fn visibility_updates_are_coalesced_bounded_and_removed_by_identity() {

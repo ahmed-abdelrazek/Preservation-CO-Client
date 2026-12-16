@@ -1,218 +1,216 @@
-use super::social_panels::*;
-use super::*;
+use super::{trade_panel::Buttons, *};
+use sandbox_net::friends::FriendEntry;
+const PAGE: usize = 17;
 impl View {
+    pub(super) fn contact(&self, id: u32) -> Option<&FriendEntry> {
+        let list = &self.status.as_ref()?.social;
+        match self.social_ui.friend_tab {
+            0 => list.friends.get(&id),
+            2 => list.enemies.get(&id),
+            _ => None,
+        }
+    }
+    pub(super) fn selected_contact(&self) -> Option<&FriendEntry> {
+        if !self.social_ui.friend_info_open {
+            return None;
+        }
+        self.contact(self.social_ui.selected_friend?)
+    }
+    fn contacts(&self) -> Vec<(u32, &str, bool)> {
+        let Some(s) = &self.status else { return vec![] };
+        let list = &s.social;
+
+        let entries = if self.social_ui.friend_tab == 2 {
+            &list.enemies
+        } else {
+            &list.friends
+        };
+        entries
+            .values()
+            .map(|p| (p.identity, p.name.as_str(), p.online))
+            .collect()
+    }
+    pub(super) fn contact_page(&self) -> usize {
+        self.social_ui
+            .contact_page
+            .min(self.contacts().len().saturating_sub(1) / PAGE)
+    }
+    pub(super) fn contact_buttons(&self) -> Buttons {
+        let tab = self.social_ui.friend_tab;
+        let mut b = vec![
+            (Action::MarketBackground, [0., 65., 205., 374.], ""),
+            (Action::Close, [175., 75., 16., 15.], "Button5"),
+            (Action::Help, [155., 75., 14., 15.], "Public_HelpSignBtn"),
+            (Action::FriendTab(3), [140., 405., 42., 21.], "Btn-Business"),
+        ];
+        if tab == 0 {
+            b.push((Action::FriendAdd, [70., 373., 63., 21.], "Button170"));
+            b.push((Action::FriendTab(1), [20., 405., 42., 21.], "btn-teacher"));
+        } else {
+            b.push((Action::FriendTab(0), [20., 405., 42., 21.], "btn-friend"));
+        }
+        if tab == 2 {
+            b.push((Action::FriendTab(1), [80., 405., 42., 21.], "btn-teacher"));
+        } else {
+            b.push((Action::FriendTab(2), [80., 405., 42., 21.], "btn-Enemy"));
+        }
+        let rows = self.contacts();
+        let page = self.contact_page();
+        if page > 0 {
+            b.push((
+                Action::ContactPage(false),
+                [173., 105., 18., 18.],
+                "Button173",
+            ));
+        }
+        if (page + 1) * PAGE < rows.len() {
+            b.push((
+                Action::ContactPage(true),
+                [173., 336., 18., 18.],
+                "Button174",
+            ));
+        }
+        for (i, (id, _, _)) in rows.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
+            b.push((
+                Action::FriendRow(id),
+                [22., 105. + 14. * i as f32, 150., 14.],
+                "",
+            ));
+        }
+        if let Some(p) = self.selected_contact() {
+            b.extend([
+                (Action::MarketBackground, [201., 54., 148., 324.], ""),
+                (Action::CloseFriendInfo, [320., 76., 16., 16.], "Button5"),
+                (Action::FriendWhisper(p.identity), [239., 94., 60., 60.], ""),
+                (
+                    Action::FriendDelete(p.identity),
+                    [237., 318., 63., 21.],
+                    "Button250",
+                ),
+                (
+                    Action::CheckContact(p.identity),
+                    [237., 346., 63., 21.],
+                    "hotkeysee",
+                ),
+            ]);
+        }
+        b
+    }
     pub(super) fn draw_friends_panel(&self, image: &mut RgbaImage) {
-        let x = 280.0;
-        let y = 120.0;
-        draw_panel_box(image, [x, y, 280.0, 302.0], PANEL_BORDER, PANEL_BACKGROUND);
-        crate::labels::write_sized(
-            image,
-            &self.font,
-            "Friend List",
-            [x + 12.0, y + 8.0],
-            13.0,
-            [255, 225, 130],
-        );
-        draw_panel_box(
-            image,
-            [x + 254.0, y + 6.0, 20.0, 20.0],
-            PANEL_BORDER,
-            BUTTON_BACKGROUND,
-        );
-        self.art(image, "Button4", 0, x as i64 + 180, y as i64 + 6);
-        crate::labels::write_sized(
-            image,
-            &self.font,
-            "X",
-            [x + 260.0, y + 9.0],
-            12.0,
-            [255, 255, 255],
-        );
-        for (tab, title) in [
-            (0_u8, "Friend"),
-            (1, "Mentor"),
-            (2, "Enemy"),
-            (3, "Partner"),
-        ] {
-            let tx = x + 12.0 + f32::from(tab) * 64.0;
-            draw_panel_box(
+        let enemy = self.social_ui.friend_tab == 2;
+        self.art(image, "GeneralBG", 0, 0, 65);
+        {
+            self.art(
                 image,
-                [tx, y + 32.0, 60.0, 22.0],
-                PANEL_BORDER,
-                if self.social_ui.friend_tab == tab {
-                    [70, 82, 110, 255]
-                } else {
-                    BUTTON_BACKGROUND
-                },
-            );
-            crate::labels::write_sized(
-                image,
-                &self.font,
-                title,
-                [tx + 8.0, y + 37.0],
-                12.0,
-                [255, 255, 255],
+                if enemy { "DialogEnemy" } else { "DialogFriend" },
+                0,
+                70,
+                75,
             );
         }
-        if let Some(status) = &self.status {
-            let rows: Vec<(u32, String, bool)> = match self.social_ui.friend_tab {
-                0 => status
-                    .social
-                    .friends
-                    .values()
-                    .take(8)
-                    .map(|f| (f.identity, f.name.clone(), f.online))
-                    .collect(),
-                1 => status
-                    .social
-                    .mentors
-                    .iter()
-                    .take(8)
-                    .map(|m| (m.identity, m.name.clone(), m.online))
-                    .collect(),
-                2 => status
-                    .social
-                    .enemies
-                    .values()
-                    .take(8)
-                    .map(|e| (e.identity, e.name.clone(), e.online))
-                    .collect(),
-                _ => status
-                    .social
-                    .partners
-                    .values()
-                    .take(8)
-                    .map(|p| {
-                        (
-                            p.identity,
-                            format!("{} ({}h)", p.name, p.hours_left),
-                            p.online,
-                        )
-                    })
-                    .collect(),
-            };
-            for (i, (id, label, online)) in rows.into_iter().enumerate() {
-                let ry = y + 62.0 + i as f32 * 24.0;
-                if self.social_ui.selected_friend == Some(id) {
-                    fill_rect(image, [x + 14.0, ry, 252.0, 22.0], [60, 75, 105, 200]);
-                }
-                crate::labels::write_sized(
-                    image,
-                    &self.font,
-                    &label,
-                    [x + 18.0, ry + 4.0],
-                    12.0,
-                    if online {
-                        [140, 255, 150]
-                    } else {
-                        [155, 160, 170]
-                    },
-                );
+        for (i, (id, name, online)) in self
+            .contacts()
+            .into_iter()
+            .skip(self.contact_page() * PAGE)
+            .take(PAGE)
+            .enumerate()
+        {
+            let y = 105. + 14. * i as f32;
+            if self.social_ui.selected_friend == Some(id) {
+                social_panels::fill_rect(image, [22., y, 150., 14.], [0, 0, 104, 255]);
             }
-        }
-        for (bx, label) in [
-            (x + 12.0, "Add"),
-            (x + 76.0, "Info"),
-            (x + 140.0, "Whisper"),
-            (x + 208.0, "Delete"),
-        ] {
-            draw_panel_box(
+            self.market_label(
                 image,
-                [bx, y + 268.0, 58.0, 22.0],
-                PANEL_BORDER,
-                BUTTON_BACKGROUND,
-            );
-            crate::labels::write_sized(
-                image,
-                &self.font,
-                label,
-                [bx + 8.0, y + 273.0],
-                12.0,
-                [255, 255, 255],
+                name,
+                22.,
+                y,
+                if online { [255; 3] } else { [255, 40, 40] },
             );
         }
-        if self.social_ui.friend_info_open {
-            let ix = x + 286.0;
-            draw_panel_box(image, [ix, y, 214.0, 196.0], PANEL_BORDER, PANEL_BACKGROUND);
-            crate::labels::write_sized(
+        if let Some(p) = self.selected_contact() {
+            self.draw_contact(image, p, enemy);
+        }
+        self.market_art(image, self.contact_buttons());
+    }
+    fn draw_contact(&self, image: &mut RgbaImage, p: &FriendEntry, enemy: bool) {
+        let Some(s) = &self.status else { return };
+        self.art(
+            image,
+            if enemy { "Dialog47" } else { "Dialog25" },
+            0,
+            201,
+            54,
+        );
+        let profile = s
+            .social
+            .whisper_profiles
+            .get(&p.name.to_ascii_lowercase())
+            .filter(|v| v.identity == p.identity);
+        let info = s
+            .social
+            .info_cache
+            .get(&p.identity)
+            .filter(|i| i.is_enemy == enemy);
+        let label =
+            |image: &mut RgbaImage, t: &str, x, y| self.market_label(image, t, x, y, [255; 3]);
+        label(image, &p.name, 224., 171.);
+        if let Some(t) = s.social.partners.get(&p.identity) {
+            self.art(image, Self::partner_icon(t), 0, 299, 96);
+        }
+        let rank = profile
+            .map(|v| (v.rank as u32, v.gender as u32))
+            .or_else(|| p.rank.map(|r| (r, p.gender)));
+        if let Some((rank, gender)) = rank {
+            let title = match rank {
+                1 => "Guard",
+                3 => "Nobility",
+                5 => "Uncle",
+                7 => "Marquis",
+                9 => "Father",
+                12 if gender == 1 => "Infante",
+                12 => "Infanta",
+                _ => "White",
+            };
+            self.art(image, &format!("nob_{title}32"), 0, 299, 125);
+        }
+        if !p.online {
+            return;
+        }
+        self.draw_private_portrait(image, info.map_or(p.lookface, |i| i.lookface), 239, 94);
+        if let Some(i) = info {
+            label(image, &i.mate, 224., 190.);
+            label(image, &i.level.to_string(), 274., 209.);
+            label(
                 image,
-                &self.font,
-                "Friend Info",
-                [ix + 12.0, y + 8.0],
-                13.0,
-                [255, 225, 130],
+                self.professions
+                    .get(&i.profession)
+                    .map_or("", String::as_str),
+                259.,
+                231.,
             );
-            draw_panel_box(
-                image,
-                [ix + 188.0, y + 6.0, 20.0, 20.0],
-                PANEL_BORDER,
-                BUTTON_BACKGROUND,
-            );
-            crate::labels::write_sized(
-                image,
-                &self.font,
-                "X",
-                [ix + 194.0, y + 9.0],
-                12.0,
-                [255, 255, 255],
-            );
-            if let Some(id) = self.social_ui.selected_friend
-                && let Some(status) = &self.status
-            {
-                let name = status
+            label(image, &i.pk_points.to_string(), 283., 254.);
+            if i.guild_id != 0 {
+                if let Some(name) = s
                     .social
-                    .friends
-                    .get(&id)
-                    .map_or("--", |f| f.name.as_str());
-                crate::labels::write_sized(
-                    image,
-                    &self.font,
-                    &format!("Name: {name}"),
-                    [ix + 12.0, y + 40.0],
-                    12.0,
-                    [255, 255, 255],
-                );
-                if let Some(info) = status.social.info_cache.get(&id) {
-                    let prof = self
-                        .professions
-                        .get(&info.profession)
-                        .map_or("Unknown", String::as_str);
-                    for (line_idx, txt) in [
-                        format!("Level: {}", info.level),
-                        format!("Class: {prof}"),
-                        format!("PK Points: {}", info.pk_points),
-                        format!("Guild ID: {}", info.guild_id),
-                        format!(
-                            "Spouse: {}",
-                            if info.mate.is_empty() {
-                                "None"
-                            } else {
-                                &info.mate
-                            }
-                        ),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        crate::labels::write_sized(
-                            image,
-                            &self.font,
-                            &txt,
-                            [ix + 12.0, y + 64.0 + line_idx as f32 * 22.0],
-                            12.0,
-                            [225, 225, 225],
-                        );
-                    }
-                } else {
-                    crate::labels::write_sized(
-                        image,
-                        &self.font,
-                        "Querying server...",
-                        [ix + 12.0, y + 68.0],
-                        12.0,
-                        [180, 180, 180],
-                    );
+                    .guild_names
+                    .get(&i.guild_id)
+                    .map(String::as_str)
+                    .or_else(|| profile.map(|v| v.guild.as_str()).filter(|n| !n.is_empty()))
+                    .or_else(|| {
+                        s.guild
+                            .as_ref()
+                            .filter(|g| g.identity == i.guild_id)
+                            .and_then(|g| g.name.as_deref())
+                    })
+                {
+                    label(image, name, 224., 269.);
                 }
+                label(
+                    image,
+                    &sandbox_net::guild::Guild::rank_name(i.guild_rank),
+                    224.,
+                    290.,
+                );
             }
         }
     }

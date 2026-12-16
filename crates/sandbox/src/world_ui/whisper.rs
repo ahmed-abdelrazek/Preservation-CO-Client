@@ -43,15 +43,20 @@ pub(in crate::world_ui) struct WhisperStrip {
 }
 impl WhisperStrip {
     pub(super) fn remember(&mut self, name: &str, lookface: u32, unread: bool) {
-        if let Some(a) = self
+        if let Some(index) = self
             .avatars
-            .iter_mut()
-            .find(|a| a.name.eq_ignore_ascii_case(name))
+            .iter()
+            .position(|a| a.name.eq_ignore_ascii_case(name))
         {
+            let a = &mut self.avatars[index];
             if lookface != 0 {
                 a.lookface = lookface;
             }
             a.unread = unread;
+            if unread {
+                let avatar = self.avatars.remove(index);
+                self.avatars.push(avatar);
+            }
             return;
         }
         if self.avatars.len() == MAX_PEERS {
@@ -99,25 +104,28 @@ impl WhisperStrip {
         self.page.take().is_some()
     }
     fn sync(&mut self, s: &Snapshot, active: Option<&str>) {
-        let mut latest = self.seen;
-        for thread in &s.whispers {
-            if let Some(m) = thread
-                .messages
-                .iter()
-                .rev()
-                .find(|m| m.sender.eq_ignore_ascii_case(&thread.peer))
-                && m.id > self.seen
-            {
-                let unread = thread.unread != 0
-                    && active.is_none_or(|name| !name.eq_ignore_ascii_case(&thread.peer));
-                self.remember(&thread.peer, thread.lookface, unread);
-                latest = latest.max(m.id);
-                if unread {
-                    self.concealed = false;
-                }
+        let mut incoming: Vec<_> = s
+            .whispers
+            .iter()
+            .filter_map(|thread| {
+                let m = thread
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.sender.eq_ignore_ascii_case(&thread.peer))?;
+                (m.id > self.seen).then_some((m.id, thread))
+            })
+            .collect();
+        incoming.sort_unstable_by_key(|v| v.0);
+        for (id, thread) in incoming {
+            let unread = thread.unread != 0
+                && active.is_none_or(|name| !name.eq_ignore_ascii_case(&thread.peer));
+            self.remember(&thread.peer, thread.lookface, unread);
+            self.seen = id;
+            if unread {
+                self.reveal();
             }
         }
-        self.seen = latest;
     }
     pub(in crate::world_ui) fn cancel_drag(&mut self) {
         self.grab = None;
@@ -129,7 +137,7 @@ fn bounded([x, y]: [f32; 2], width: u32, height: u32) -> [f32; 2] {
         y.round().clamp(0., height.saturating_sub(319) as f32),
     ]
 }
-fn portrait(look: u32) -> u32 {
+pub(in crate::world_ui) fn portrait(look: u32) -> u32 {
     (look / 10_000) % 1000
 }
 fn lookup(s: &Snapshot, peer: &str) -> u32 {
@@ -177,7 +185,7 @@ impl View {
         };
         ui.comm.strip.sync(s, active);
     }
-    pub(super) fn peer_look(&self, peer: &str) -> u32 {
+    pub(in crate::world_ui) fn peer_look(&self, peer: &str) -> u32 {
         let raw = self.status.as_ref().map_or(0, |s| lookup(s, peer));
         if raw != 0 {
             return raw;
@@ -228,7 +236,14 @@ impl View {
         let mut buttons = Vec::new();
         let left = (self.width.saturating_sub(1024) / 2) as f32 + 610.;
         let top = self.height as f32 - 118.;
-        let mut add = |action, rect, art| {
+        let mut add = |action, rect: [f32; 4], art| {
+            // Covered strip controls must not intercept clicks on the action tray.
+            if self.actions_open
+                && matches!(action, Conceal | Peer(_) | More)
+                && rect[0] < left + 131.
+            {
+                return;
+            }
             buttons.push(Button {
                 action,
                 rect,
@@ -324,7 +339,13 @@ impl View {
             crate::labels::write_sized(image, &self.font, &a.name, [x + 38., y + 7.], 12., GOLD);
         }
     }
-    pub(super) fn draw_private_portrait(&self, image: &mut RgbaImage, look: u32, x: i64, y: i64) {
+    pub(in crate::world_ui) fn draw_private_portrait(
+        &self,
+        image: &mut RgbaImage,
+        look: u32,
+        x: i64,
+        y: i64,
+    ) {
         if look != 0 {
             self.art(image, &format!("Face{}_bmp", portrait(look)), 0, x, y);
         }
@@ -343,4 +364,15 @@ mod tests {
         assert_eq!(bounded([-50., 600.], 1024, 768), [0., 449.]);
         assert_eq!(bounded([400., -40.], 800, 600), [351., 0.]);
     }
+}
+#[test]
+fn returning_peer_surfaces_without_losing_identity() {
+    let mut strip = WhisperStrip::default();
+    strip.remember("Alice", 123, false);
+    let id = strip.avatars[0].id;
+    strip.remember("Bob", 456, false);
+    strip.remember("ALICE", 0, true);
+    assert_eq!(strip.avatars.len(), 2);
+    let a = &strip.avatars[1];
+    assert_eq!((a.id, a.lookface, a.unread), (id, 123, true));
 }

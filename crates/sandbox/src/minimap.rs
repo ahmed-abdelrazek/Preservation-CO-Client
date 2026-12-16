@@ -11,7 +11,17 @@ pub struct Quad {
     pub uv: [f32; 4],
 }
 
+const FLASH: [&str; 6] = [
+    "@team-f0", "@team-f1", "@team-f2", "@team-f3", "@team-f4", "@team-f5",
+];
+#[derive(Default)]
+pub(crate) struct Markers {
+    pub captain: Option<[u16; 2]>,
+    pub nearby: [Option<[u16; 2]>; 4],
+    pub searched: Option<([u16; 2], usize)>,
+}
 pub struct Minimap {
+    pub(crate) team: Markers,
     pub images: Vec<(&'static str, image::RgbaImage)>,
     size: [f32; 2],
     single: bool,
@@ -79,6 +89,22 @@ impl Minimap {
                 ));
             }
         }
+        let common = SectionCatalog::parse(&assets.read("ani/common.ani")?);
+        for (section, index, key) in [
+            ("TeamLeader", 0, "@team-captain"),
+            ("PlayerFlag", 3, "@team-mate"),
+        ]
+        .into_iter()
+        .chain(FLASH.into_iter().enumerate().map(|(i, k)| ("Friend", i, k)))
+        {
+            if let Some(path) = common
+                .section(section)
+                .and_then(|s| s.first(&format!("Frame{index}")))
+                && let Ok(image) = assets.image(path)
+            {
+                images.push((key, image));
+            }
+        }
         Ok(Some(Self::new(images, size, count == 1)))
     }
 
@@ -92,6 +118,7 @@ impl Minimap {
             fitted: true,
             expanded: false,
             pressed: None,
+            team: Markers::default(),
         }
     }
 
@@ -165,16 +192,32 @@ impl Minimap {
                 source[3] / self.size[1],
             ],
         }];
-        let point = project(map, player, self.size);
-        let hero = &self.images[2].1;
-        let marker = [
-            rect[0] + (point[0] - source[0]) * rect[2] / source[2] - hero.width() as f32 * 0.5,
-            rect[1] + (point[1] - source[1]) * rect[3] / source[3] - hero.height() as f32 * 0.5,
-            hero.width() as f32,
-            hero.height() as f32,
-        ];
-        if let Some(quad) = clipped("@minimap-hero", marker, rect) {
-            quads.push(quad);
+        let mut mark = |cell, key| {
+            let Some((_, sprite)) = self.images.iter().find(|(k, _)| *k == key) else {
+                return;
+            };
+            let point = project(map, cell, self.size);
+            let w = sprite.width() as f32;
+            let h = sprite.height() as f32;
+            let marker = [
+                rect[0] + (point[0] - source[0]) * rect[2] / source[2] - w * 0.5,
+                rect[1] + (point[1] - source[1]) * rect[3] / source[3] - h * 0.5,
+                w,
+                h,
+            ];
+            if let Some(q) = clipped(key, marker, rect) {
+                quads.push(q);
+            }
+        };
+        mark(player, "@minimap-hero");
+        if let Some(p) = self.team.captain {
+            mark(p.map(f32::from), "@team-captain");
+        }
+        if let Some((p, frame)) = self.team.searched {
+            mark(p.map(f32::from), FLASH[frame % FLASH.len()]);
+        }
+        for p in self.team.nearby.iter().flatten() {
+            mark(p.map(f32::from), "@team-mate");
         }
         for (index, key) in [
             if self.fitted {

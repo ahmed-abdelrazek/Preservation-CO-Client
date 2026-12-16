@@ -41,6 +41,14 @@ impl Session {
             return Err("Character changed; review the purchase or sale again".into());
         }
         if sell
+            && snapshot
+                .items
+                .iter()
+                .any(|i| i.identity == item && i.suspicious())
+        {
+            return Err("Suspicious items cannot be sold.".into());
+        }
+        if sell
             && !snapshot
                 .items
                 .iter()
@@ -64,7 +72,13 @@ impl Session {
             .encode(),
         )
     }
-    pub fn repair_request(&self, revision: u64, npc: u32, identity: u32) -> Result<()> {
+    pub fn repair_request(
+        &self,
+        revision: u64,
+        npc: u32,
+        identity: u32,
+        meteors: bool,
+    ) -> Result<()> {
         self.require_alive()?;
         let movement = self.movement().ok_or("World is not ready")?;
         let entities = self.npcs(None).ok_or("NPC is unavailable")?;
@@ -87,6 +101,11 @@ impl Session {
             .iter()
             .find(|i| i.identity == identity)
             .ok_or("Item is no longer owned")?;
+        if item.broken_equipment() != meteors
+            || (meteors && !crate::items::has_repair_meteors(&snapshot.items))
+        {
+            return Err("Repair cost changed. Select the item again.".into());
+        }
         let bytes = crate::items::repair(item)?;
         self.transaction(bytes)
     }
@@ -96,8 +115,57 @@ impl Session {
             .ok()
             .and_then(|mut s| s.take_open_dialog())
     }
-    pub fn improve_item(&self, equip: u32, material: u32, uplevel: bool) -> Result<()> {
+    fn crafting_inputs(&self, ids: &[u32], improve: bool) -> Result<Vec<crate::packet::ItemInfo>> {
         self.require_alive()?;
+        let s = self.status(None).ok_or("Character is not ready")?;
+        if s.trade.open || s.booth.own_booth {
+            return Err("Finish trading before crafting.".into());
+        }
+        for (index, id) in ids.iter().enumerate() {
+            let item = s
+                .items
+                .iter()
+                .find(|i| i.slot == 0 && i.identity == *id)
+                .filter(|_| *id != 0 && !ids[..index].contains(id))
+                .ok_or("Select distinct items in your inventory.")?;
+            if item.suspicious() {
+                return Err("Suspicious items cannot be used for crafting.".into());
+            }
+            if improve
+                && index == 0
+                && packet::word(&item.raw, 12)? / 100 < packet::word(&item.raw, 14)? / 100
+            {
+                return Err("The item needs to be repaired before upgrading.".into());
+            }
+        }
+        Ok(s.items)
+    }
+    pub fn gem_artisan(&self, npc: u32) -> Result<()> {
+        let m = self.movement().ok_or("World is not ready")?;
+        if !self.npcs(None).is_some_and(|s| {
+            s.npcs.iter().any(|n| {
+                n.identity == npc
+                    && n.kind == 7
+                    && n.x.abs_diff(m.location.x) <= 18
+                    && n.y.abs_diff(m.location.y) <= 18
+            })
+        }) {
+            return Err("Move closer to the gem artisan.".into());
+        }
+        Ok(())
+    }
+    pub fn socket(&self, npc: u32, requests: &[crate::items::Socket]) -> Result<()> {
+        self.gem_artisan(npc)?;
+        self.require_alive()?;
+        let s = self.status(None).ok_or("Character is not ready")?;
+        if s.trade.open || s.booth.own_booth {
+            return Err("Finish trading before socketing gems.".into());
+        }
+        let packets = crate::items::Socket::batch(requests, s.character.identity, &s.items)?;
+        self.transactions(packets)
+    }
+    pub fn improve_item(&self, equip: u32, material: u32, uplevel: bool) -> Result<()> {
+        self.crafting_inputs(&[equip, material], true)?;
         let bytes = if uplevel {
             crate::items::upgrade_level(equip, material)
         } else {
@@ -106,16 +174,17 @@ impl Session {
         self.transaction(bytes)
     }
     pub fn enchant_item(&self, equip: u32, gem: u32) -> Result<()> {
-        self.require_alive()?;
+        self.crafting_inputs(&[equip, gem], false)?;
         self.transaction(crate::items::enchant(equip, gem))
     }
     pub fn fuse_items(&self, npc: u32, items: &[u32]) -> Result<()> {
-        self.require_alive()?;
+        self.crafting_inputs(items, false)?;
         let bytes = crate::items::fuse_items(npc, items)?;
         self.transaction(bytes)
     }
     pub fn compose_items(&self, items: &[u32]) -> Result<()> {
-        self.require_alive()?;
+        let bag = self.crafting_inputs(items, false)?;
+        crate::items::composition::validate(&bag, items)?;
         let bytes = crate::items::compose_items(items)?;
         self.transaction(bytes)
     }
@@ -192,17 +261,25 @@ impl Session {
         revision: Option<u64>,
     ) -> Result<()> {
         self.require_alive()?;
-        let movement = self.movement().ok_or("World is not ready")?;
-        let entities = self.npcs(None).ok_or("NPC unavailable")?;
-        let target = entities
-            .npcs
-            .iter()
-            .find(|n| n.identity == npc && n.kind == 3)
-            .ok_or("Warehouse is no longer nearby")?;
-        if movement.location.x.abs_diff(target.x) > 18
-            || movement.location.y.abs_diff(target.y) > 18
-        {
-            return Err("Move closer to the warehouse".into());
+        let sash_slots = self.status(None).and_then(|s| {
+            s.items
+                .iter()
+                .find(|i| i.identity == npc && i.slot == 0)
+                .and_then(|i| crate::warehouse::sash_capacity(i.kind))
+        });
+        if sash_slots.is_none() {
+            let movement = self.movement().ok_or("World is not ready")?;
+            let entities = self.npcs(None).ok_or("NPC unavailable")?;
+            let target = entities
+                .npcs
+                .iter()
+                .find(|n| n.identity == npc && n.kind == 3)
+                .ok_or("Warehouse is no longer nearby")?;
+            if movement.location.x.abs_diff(target.x) > 18
+                || movement.location.y.abs_diff(target.y) > 18
+            {
+                return Err("Move closer to the warehouse".into());
+            }
         }
         let mut state = self
             .state
@@ -230,9 +307,43 @@ impl Session {
                 return Err("Stored item is no longer available".into());
             }
         }
+        if let Some(capacity) = sash_slots {
+            if snapshot.trade.open
+                || snapshot.booth.own_booth
+                || !snapshot.items.iter().any(|i| {
+                    i.slot == 0
+                        && i.identity == npc
+                        && crate::warehouse::sash_capacity(i.kind) == sash_slots
+                })
+            {
+                return Err("Sash unavailable".into());
+            }
+            if action != 0 {
+                let w = snapshot
+                    .warehouse
+                    .as_ref()
+                    .filter(|w| w.npc == npc && w.ready && w.sash_slots == sash_slots)
+                    .ok_or("Open the sash first")?;
+                if action == 1 {
+                    if w.items.len() >= capacity {
+                        return Err("Sash is full".into());
+                    }
+                    if snapshot.items.iter().any(|i| {
+                        i.identity == item && crate::warehouse::sash_capacity(i.kind).is_some()
+                    }) {
+                        return Err("A sash cannot contain another sash".into());
+                    }
+                }
+            }
+            self.transaction(crate::warehouse::sash_request(npc, action, item)?)?;
+            if action == 0 {
+                state.storage_begin(npc, sash_slots);
+            }
+            return Ok(());
+        }
         self.transaction(crate::warehouse::request(npc, action, item)?)?;
         if action == 0 {
-            state.storage_begin(npc);
+            state.storage_begin(npc, None);
             self.queue(
                 crate::items::Action {
                     identity: npc,
@@ -263,6 +374,37 @@ impl Session {
         self.stop();
         self.transaction(item.pickup())
     }
+    pub fn remove_furniture(&self, id: u32) -> Result<()> {
+        self.require_alive()?;
+        let world = self.npcs(None).ok_or("NPCs are not ready")?;
+        let npc = world
+            .npcs
+            .iter()
+            .find(|p| p.identity == id && matches!(p.kind, 25 | 26) && p.sort & 0x20 != 0)
+            .ok_or("Select placed furniture.")?;
+        let m = self.movement().ok_or("World not ready")?;
+        if npc.x.abs_diff(m.location.x) > 18 || npc.y.abs_diff(m.location.y) > 18 {
+            return Err("Move closer to the furniture.".into());
+        }
+        let mut bytes = vec![16, 0, 239, 7, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0];
+        bytes[4..8].copy_from_slice(&id.to_le_bytes());
+        self.transaction(bytes)
+    }
+    pub fn drop_silver(&self, revision: u64, amount: u32, position: u32) -> Result<()> {
+        self.require_alive()?;
+        let s = self.status(None).ok_or("Character is not ready")?;
+        if s.revision != revision || s.trade.open || s.booth.own_booth {
+            return Err("Review your balance before dropping silver.".into());
+        }
+        let m = self.movement().ok_or("World not ready")?;
+        let b = crate::items::silver_drop(
+            amount,
+            s.attributes.get(&4).copied().unwrap_or(0),
+            position,
+            [m.location.x, m.location.y],
+        )?;
+        self.transaction(b)
+    }
     pub fn item_request(
         &self,
         revision: u64,
@@ -281,6 +423,9 @@ impl Session {
             .find(|i| i.identity == identity)
             .ok_or("Item is no longer owned")?;
         match kind {
+            3 | 4 if item.suspicious() => {
+                return Err("Suspicious items cannot be used, equipped or discarded.".into());
+            }
             4 if item.slot == 0 && parameter <= 9 => {}
             6 if item.slot != 0 && parameter == u32::from(item.slot) => {
                 crate::items::check_unequip(item, &snapshot.items)?;

@@ -22,15 +22,21 @@ impl Scene {
                 self.recent_sounds.remove(&id);
             }
         }
+        let keys: BTreeMap<_, _> = actors.iter().map(|a| (a.spawn.identity, key(a))).collect();
+        if self.appearance_keys != keys {
+            self.appearances_ready = false;
+            self.appearance_keys = keys;
+        }
         self.records = actors.into_iter().map(|a| (a.spawn.identity, a)).collect();
     }
     pub fn model(&self, actor: &Actor) -> Option<&Character> {
-        self.models.get(&key(actor))
+        self.models
+            .get(self.appearance_keys.get(&actor.spawn.identity)?)
     }
     pub fn sound(&self, identity: u32) -> Option<&crate::audio::Prepared> {
-        self.records
+        self.appearance_keys
             .get(&identity)
-            .and_then(|a| self.sounds.get(&key(a)))
+            .and_then(|k| self.sounds.get(k))
             .or_else(|| {
                 self.recent_sounds
                     .get(&identity)
@@ -61,28 +67,28 @@ impl Scene {
                 }
             }
         }
-        if self.job.is_some() {
+        if self.job.is_some() || self.appearances_ready {
             return;
         }
-        let visible: HashSet<_> = self.records.values().map(key).collect();
+        let visible: HashSet<_> = self.appearance_keys.values().collect();
         self.models.retain(|k, _| visible.contains(k));
         self.sounds.retain(|k, _| visible.contains(k));
         self.failed.retain(|k| visible.contains(k));
-        let capacity = 64_usize.saturating_sub(self.models.len() + self.failed.len());
+        let capacity = 64_usize.saturating_sub(self.models.len());
         let mut seen = HashSet::new();
         let missing: Vec<_> = self
-            .records
-            .values()
-            .filter_map(|a| {
-                let k = key(a);
-                (!self.models.contains_key(&k)
-                    && !self.failed.contains(&k)
-                    && seen.insert(k.clone()))
-                .then(|| (k, a.spawn.clone()))
+            .appearance_keys
+            .iter()
+            .filter_map(|(id, k)| {
+                if self.models.contains_key(k) || self.failed.contains(k) || !seen.insert(k) {
+                    return None;
+                }
+                Some((k.clone(), self.records.get(id)?.spawn.clone()))
             })
             .take(capacity.min(4))
             .collect();
         if missing.is_empty() {
+            self.appearances_ready = true;
             return;
         }
         let root = root.to_owned();
@@ -162,6 +168,7 @@ impl Scene {
             .map(|v| v.name)
             .take(64)
             .collect();
+        names.extend(self.noble_assets());
         names.extend(self.extra_effects.iter().take(32).cloned());
         if (!self.souls.is_empty() || !self.records.is_empty()) && names.len() + 2 <= 64 {
             names.insert(SOUL_EFFECT.into());
@@ -326,4 +333,30 @@ impl Scene {
             (models, sounds, terrain)
         }));
     }
+}
+#[test]
+fn appearance_refresh_depends_on_look_and_equipment_not_motion() {
+    let mut scene = Scene::default();
+    let mut raw = vec![0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&1_000_001u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&1003u32.to_le_bytes());
+    let mut actor = Actor::new(
+        sandbox_net::actors::Spawn::decode(&raw).unwrap(),
+        Instant::now(),
+    );
+    scene.replace(vec![actor.clone()]);
+    scene.appearances_ready = true;
+    actor.position = [77, 44];
+    scene.replace(vec![actor.clone()]);
+    assert!(scene.appearances_ready);
+    actor.spawn.lookface += 2_070_000_000;
+    scene.replace(vec![actor.clone()]);
+    assert!(!scene.appearances_ready);
+    scene.appearances_ready = true;
+    actor.spawn.equipment[3] = 420239;
+    scene.replace(vec![actor]);
+    assert!(!scene.appearances_ready);
+    scene.replace(vec![]);
+    assert!(scene.appearance_keys.is_empty());
 }

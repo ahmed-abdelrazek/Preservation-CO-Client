@@ -238,7 +238,10 @@ impl View {
                     match &f.confirmation {
                         Some(crate::frontend::Confirmation::Remember(_)) => (378.9, 315.0, 272),
                         Some(crate::frontend::Confirmation::Clear(_)) => (365.2, 293.0, 291),
-                        Some(crate::frontend::Confirmation::Exit) => (369.3, 340.0, 280),
+                        Some(
+                            crate::frontend::Confirmation::Training(..)
+                            | crate::frontend::Confirmation::Exit,
+                        ) => (369.3, 340.0, 280),
                         None => (372.45, 290.0, 275),
                     }
                 };

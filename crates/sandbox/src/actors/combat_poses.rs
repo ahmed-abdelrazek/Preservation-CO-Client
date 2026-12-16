@@ -1,5 +1,42 @@
 use super::*;
 impl Scene {
+    // Choose the latest impact that has actually arrived, even on a late frame.
+    pub(super) fn spell_impact(
+        &self,
+        p: &sandbox_net::combat::SpellEffect,
+        d: &sandbox_data::magic::Definition,
+        identity: u32,
+        key: (u64, Instant),
+        now: Instant,
+    ) -> Option<(u32, Instant)> {
+        let received = key.1;
+        let delay = if let Some(track) = self.missiles.get(&key) {
+            track.landed?
+        } else {
+            self.flight(p, d).map_or_else(
+                || (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.,
+                |(_, _, distance)| crate::projectile::arrival(distance),
+            )
+        };
+        let first = received + std::time::Duration::from_secs_f32(delay);
+        let elapsed = now.checked_duration_since(first)?;
+        if d.number(144) != 800 {
+            return Some((0, first));
+        }
+        let &(id, total, _) = p.targets.first()?;
+        if id != identity {
+            return None;
+        }
+        let count = d.level.min(30) + 2;
+        let index = (elapsed.as_millis() / 150).min(u128::from(count - 1)) as u32;
+        if total < count && index + 1 < count {
+            return None;
+        }
+        Some((
+            index,
+            first + std::time::Duration::from_millis(u64::from(index) * 150),
+        ))
+    }
     pub fn reaction(
         &self,
         identity: u32,
@@ -47,7 +84,8 @@ impl Scene {
                         continue;
                     }
                     let action = match d.number(144) {
-                        401 => Action::Attack,
+                        401 | 801 => Action::Attack,
+                        800 => Action::RapidFire,
                         403 => Action::Spin,
                         903 => Action::Magic,
                         _ => continue,
@@ -68,12 +106,12 @@ impl Scene {
                     if !shows_presentation(d) || ![1, 3, 4, 5].contains(&d.sort()) {
                         continue;
                     }
-                    // A playback-2 missile reacts on arrival (0x492b93), not after a fixed delay.
-                    let delay = self.flight(p, d).map_or_else(
-                        || (d.number(1116).min(60_000) + d.number(1580).min(60_000)) as f32 / 1000.,
-                        |(_, _, distance)| crate::projectile::arrival(distance),
-                    );
-                    (Action::Hit, delay)
+                    let Some((_, impact)) =
+                        self.spell_impact(p, d, identity, (*sequence, *received), now)
+                    else {
+                        continue;
+                    };
+                    (Action::Hit, impact.duration_since(*received).as_secs_f32())
                 }
                 _ => continue,
             };
@@ -89,7 +127,7 @@ impl Scene {
             let base = model.duration(action);
             let duration = (if action == Action::Hit {
                 sandbox_net::combat::locomotion_duration(base, flags)
-            } else if matches!(action, Action::Attack | Action::Spin) {
+            } else if action.is_attacking() {
                 sandbox_net::combat::attack_duration(base, flags)
             } else {
                 base
@@ -206,9 +244,7 @@ impl Scene {
             } else {
                 action = reaction;
                 progress = Some(reaction_progress);
-                attack_facing = if attack_started.is_none()
-                    && matches!(reaction, Action::Attack | Action::Spin)
-                {
+                attack_facing = if attack_started.is_none() && reaction.is_attacking() {
                     self.spell_target_facing(position, player_facing)
                 } else {
                     player_facing
@@ -218,11 +254,18 @@ impl Scene {
         (action, progress, attack_facing)
     }
     /// Floating damage numbers a spell shows: `(target, value, delay seconds)`.
-    pub fn spell_numbers(&self, p: &sandbox_net::combat::SpellEffect) -> Vec<(u32, u32, f32)> {
+    pub fn spell_numbers(
+        &self,
+        key: (u64, Instant),
+        p: &sandbox_net::combat::SpellEffect,
+    ) -> Vec<(u32, u32, f32)> {
         let record = self
             .magic
             .as_ref()
             .and_then(|c| c.records.get(&(u32::from(p.skill), u32::from(p.level))));
+        if record.is_some_and(|d| !shows_presentation(d)) {
+            return Vec::new();
+        }
         if let (Some(d), Some(first)) = (record, p.targets.first())
             && d.number(144) == 800
         {
@@ -231,10 +274,20 @@ impl Scene {
                 .map(|(delay, value)| (first.0, value, delay))
                 .collect();
         }
+        let delay = if let Some(track) = self.missiles.get(&key) {
+            let Some(delay) = track.landed else {
+                return Vec::new();
+            };
+            delay
+        } else {
+            record
+                .and_then(|d| self.flight(p, d))
+                .map_or(0., |(_, _, distance)| crate::projectile::arrival(distance))
+        };
         p.targets
             .iter()
             .take(16)
-            .map(|(id, value, _)| (*id, *value, 0.))
+            .map(|(id, value, _)| (*id, *value, delay))
             .collect()
     }
 }

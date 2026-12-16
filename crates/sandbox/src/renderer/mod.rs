@@ -78,12 +78,17 @@ pub struct Renderer {
     status_fit: HashMap<String, ([f32; 2], f32)>,
     portrait_rect: Option<[f32; 4]>,
     portrait_fit: Option<crate::paperdoll::Fit>,
+    pub inspected_portrait: Option<(u32, [f32; 4])>,
+    inspected_fit: Option<(sandbox_net::actors::Spawn, crate::paperdoll::Fit)>,
     equipment_revision: Option<u64>,
-    equipment_slots: Vec<([f32; 4], usize)>,
+    equipment_slots: Vec<([f32; 4], usize, bool)>,
     equipment_started: Option<f32>,
     pub show_names: bool,
+    pub full_shadow: bool,
     pub hud_above_dialog: bool,
     pub hero_level: u8,
+    hero_bounds: [f32; 4],
+    world_cursor: Option<[f32; 2]>,
     pub minimap_visible: bool,
     pub minimap_region: Option<String>,
     pub region_banner: Option<(String, std::time::Instant)>,
@@ -453,11 +458,14 @@ mod combat_draws;
 mod counters;
 mod entities;
 mod frame;
+mod furniture;
 mod interface;
 mod overlays;
+pub(crate) mod player_labels;
 mod presentation;
 mod resources;
 mod setup;
+mod shadows;
 mod speech;
 
 #[cfg(test)]

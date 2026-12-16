@@ -130,9 +130,12 @@ pub fn direction(from: [u16; 2], to: [u16; 2]) -> Result<u8> {
         .map(|n| n as u8)
         .ok_or("Walk must advance one adjacent tile".into())
 }
+mod casting;
 #[derive(Default)]
 pub struct Movement {
+    pub(crate) casting: casting::Casting,
     status_flags: u64,
+    booth: Option<u32>,
     pub snapshot: Option<Snapshot>,
     route: VecDeque<[u16; 2]>,
     jump: Option<([u16; 2], Duration, u16)>,
@@ -144,6 +147,24 @@ pub struct Movement {
     social: Option<crate::social::Social>,
 }
 impl Movement {
+    // 0x4c330e queues Sit once on acknowledgement. A later social action
+    // is a deliberate pose change and must not restart Sit each tick.
+    pub(crate) fn vending(&mut self, booth: Option<u32>, facing: u16) {
+        if self.booth == booth {
+            return;
+        }
+        self.booth = booth;
+        self.stun_stop();
+        if let Some(s) = &mut self.snapshot {
+            s.epoch = s.epoch.wrapping_add(1);
+            if booth.is_some() {
+                if facing <= 7 {
+                    s.location.facing = facing;
+                }
+                self.social = Some(crate::social::Social::Sit);
+            }
+        }
+    }
     pub fn set_status_flags(&mut self, flags: u64) {
         self.status_flags = flags;
     }
@@ -195,6 +216,15 @@ impl Movement {
     pub fn plan(&mut self, plan: Plan) -> Result<()> {
         plan.validate()?;
         if !self.snapshot.is_some_and(|snapshot| plan.matches(snapshot)) {
+            return Ok(());
+        }
+        if self.booth.is_some() {
+            // A turn never cancels the pending Sit or restarts the current pose.
+            match plan {
+                Plan::Face { facing, .. } => self.face = Some(facing),
+                Plan::Social { action, .. } => self.social = Some(action),
+                _ => {}
+            }
             return Ok(());
         }
         self.route.clear();

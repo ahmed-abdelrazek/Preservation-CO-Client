@@ -4,4 +4,5 @@ use sandbox_net::social::Social;
 pub enum Binding {
     Social(Social),
     Consumable(u32),
+    Skill(u16),
 }

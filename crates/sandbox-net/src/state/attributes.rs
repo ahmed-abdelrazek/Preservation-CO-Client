@@ -1,16 +1,39 @@
 use super::*;
 impl State {
+    fn team_vitals(&mut self, identity: u32, updates: &[(u32, u64)]) {
+        if let Some(m) = self
+            .team
+            .members
+            .iter_mut()
+            .find(|m| m.identity == identity)
+        {
+            let before = (m.hp, m.max_hp);
+            for &(kind, value) in updates {
+                let value = value.min(u64::from(u16::MAX)) as u16;
+                match kind {
+                    0 => m.hp = value,
+                    1 => m.max_hp = value,
+                    _ => {}
+                }
+            }
+            if before != (m.hp, m.max_hp) {
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
+    }
     pub fn receive(&mut self, bytes: &[u8]) -> Result<()> {
         let Batch {
             identity,
             updates,
             trailer,
         } = decode(bytes)?;
+
         if self
             .character
             .as_ref()
             .is_none_or(|c| c.identity != identity)
         {
+            self.team_vitals(identity, &updates);
             return Ok(());
         }
         // Validate a complete batch before changing any state.
@@ -34,6 +57,7 @@ impl State {
         if self.attributes.len() + additions > 128 {
             return Err("Excessive distinct character attributes".into());
         }
+        self.team_vitals(identity, &updates);
         self.attribute_trailer = trailer;
         for (kind, value) in updates {
             if kind == 32 {

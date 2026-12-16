@@ -20,13 +20,101 @@ impl View {
             art.insert(key, frames);
         }
         for name in [
+            "Dialog14",
+            "Dialog34",
+            "GeneralBG",
+            "Dialogteacher",
+            "DialogPre",
+            "DialogStateBg",
+            "DialogTeaState",
+            "DialogPreState",
+            "DialogPrePreState",
+            "btn-master",
+            "btn-shoutu",
+            "btn-pangshi",
+            "btn-contribute",
+            "btn-dismiss",
+            "btn-bigdismiss",
+            "btn-bigpangshi",
+            "btn-viewtushun",
+            "dssy-tdgx",
+            "dssy-zxgx",
+            "dssy-lqgxBG",
+            "dssy-zxgxphBG",
+            "btn-lq",
+            "btn-bc-online",
+            "btn-wlq",
+            "btn-view",
+            "Public_CloseBtn",
+            "btn-cls-online",
+            "btn-sj-online",
+            "btn-zf-online",
+            "btn-cls-his",
+            "btn-sj-his",
+            "btn-zf-his",
+            "btn-tudigx",
+            "btn-tudigx2",
+            "DialogFriend",
+            "DialogEnemy",
+            "Dialog25",
+            "Dialog47",
+            "Button170",
+            "Public_HelpSignBtn",
+            "Btn-Business",
+            "hotkeysee",
+            "GeneralShuxingBG1",
+            "RegisterBG",
+            "Collude",
+            "ItemBG",
+            "HeadBG",
+            "Public_LeftBtn",
+            "Public_RightBtn",
+            "Edit150",
+            "Button8",
+            "Button173",
+            "Button174",
+            "Button341",
+            "Button343",
+            "Button350",
+            "Button250",
+            "businesskaocha1",
+            "businesskaocha2",
+            "businesskaocha3",
+            "Dialogbusiness1",
+            "Dialogbusiness-shuxing",
+            "Btn-AddBusinesser",
+            "btn-friend",
+            "btn-Enemy",
+            "btn-teacher",
             "Button200",
             "Button201",
             "Button202",
             "Button490",
             "EmoneyShopON",
             "btn-dssy",
+            "Dialog19",
+            "Button190",
+            "Button191",
+            "Button192",
+            "Button193",
+            "Button194",
+            "Button195",
+            "Button196",
+            "Button197",
+            "ChkAutoGroup",
+            "GroupapplyPic",
+            "GroupinvitePic",
+            "Check190",
+            "Check191",
+            "Check192",
             "EquipTie_TieLockBtn",
+            "EquipTie_TieBG",
+            "EquipTie_TieBtn",
+            "EquipTie_CloseBtn",
+            "EquipTie_ReTieBtn",
+            "EquipTie_RavelTieBtn",
+            "EquipTie_TieIco",
+            "EquipTie_UnTieIco",
             "Button110",
             "Button444",
             "Button203",
@@ -36,8 +124,29 @@ impl View {
             "Button92",
             "Button0",
             "Button7",
+            "Dialog8",
+            "Dialog28",
+            "Image80",
+            "Image81",
+            "Button80",
+            "Button81",
+            "Button82",
+            "Button83",
+            "Button84",
+            "Button85",
+            "Button86",
+            "Button87",
+            "Button88",
+            "Button89",
+            "Button810",
+            "Button382",
+            "Button383",
+            "Dialog40",
+            "Button401",
+            "Button402",
             "Button150",
             "Button151",
+            "Dialog42",
             "Dialog32",
             "Dialog9",
             "Button321",
@@ -57,6 +166,7 @@ impl View {
             "Dialog12",
             "Dialog16",
             "Dialog18",
+            "Dialog53",
             "Dialog15",
             "Dialog60",
             "Dialog22",
@@ -67,6 +177,10 @@ impl View {
             "Dialog10",
             "Dialog31",
             "Dialog26",
+            "Dialog29",
+            "Dialog30",
+            "Button290",
+            "Button291",
             "Dialog55",
             "Dialog54",
             "Dialog51",
@@ -153,6 +267,26 @@ impl View {
                 .map(|i| assets.image(s.first(&format!("Frame{i}")).ok_or("Missing HUD image")?))
                 .collect::<Result<Vec<_>>>()?;
             art.insert(name.to_owned(), images);
+        }
+        for section in catalog.sections().iter().filter(|s| {
+            s.name.starts_with("checont_")
+                || s.name.starts_with("nob_") && (s.name.ends_with("32") || s.name.ends_with("64"))
+        }) {
+            let frames = (0..3)
+                .filter_map(|i| assets.image(section.first(&format!("Frame{i}"))?).ok())
+                .collect::<Vec<_>>();
+            if !frames.is_empty() {
+                art.insert(section.name.clone(), frames);
+            }
+        }
+        let common = SectionCatalog::parse(&assets.read("ani/common.ani")?);
+        if let Some(section) = common.section("Magnifier") {
+            let frames = (0..4)
+                .filter_map(|i| assets.image(section.first(&format!("Frame{i}"))?).ok())
+                .collect::<Vec<_>>();
+            if !frames.is_empty() {
+                art.insert("Magnifier".into(), frames);
+            }
         }
         communication::load_art(assets, &catalog, &mut art)?;
         for section in catalog
@@ -283,6 +417,7 @@ impl View {
             art.insert("XpBlock".into(), frames);
         }
         for name in [
+            "GuideBattleEffect",
             "KnightIcon_pm",
             "KnightIcon_xj",
             "KnightIcon_zj",

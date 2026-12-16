@@ -2,6 +2,8 @@ use super::*;
 impl View {
     pub fn export(&mut self, directory: &std::path::Path, character: &Character) -> Result<()> {
         std::fs::create_dir(directory)?;
+        self.export_market(directory, character)?;
+        self.export_social_checks(directory)?;
         let original = self.panel;
         let inventory = self.inventory;
         let battle_power = self.battle_power;

@@ -45,6 +45,29 @@ impl View {
                 );
             }
             for i in 0..self.broadcast_rows().len().min(10) {
+                if let Some(row) = self.pending_broadcasts().nth(i)
+                    && self
+                        .status
+                        .as_ref()
+                        .is_some_and(|s| s.character.identity == row.sender_id)
+                {
+                    if row.position > 0 {
+                        for (first, dx, art) in
+                            [(false, 153., "ad_urgent5"), (true, 216., "ad_frist")]
+                        {
+                            add(
+                                Promote(i, first),
+                                x + dx,
+                                y + 32. + 36. * i as f32,
+                                60.,
+                                18.,
+                                art,
+                                false,
+                            );
+                        }
+                    }
+                    continue;
+                }
                 add(
                     Contact(i),
                     x + 170.,
@@ -76,45 +99,50 @@ impl View {
             if c.reading.is_some() {
                 add(Cancel, x + 544., y + 214., 50., 20., "Button7", false);
             } else if c.editing {
-                add(Compose, x + 43., y + 53., 541., 145., "", false);
+                add(Compose, x + 47., y + 52., 544., 160., "", false);
                 add(Publish, x + 495., y + 214., 42., 20., "Button0", false);
                 add(Cancel, x + 544., y + 214., 50., 20., "Button7", false);
-            } else {
-                for (i, a) in [
-                    "Button375",
-                    "Button376",
-                    "Button377",
-                    "Button378",
-                    "Button379",
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    add(
-                        Category(i),
-                        x + 28. + 66. * i as f32,
-                        y + 274.,
-                        62.,
-                        24.,
-                        a,
-                        c.category == i,
-                    );
+            }
+            for (i, a) in [
+                "Button375",
+                "Button376",
+                "Button377",
+                "Button378",
+                "Button379",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                add(
+                    Category(i),
+                    x + 28. + 66. * i as f32,
+                    y + 274.,
+                    62.,
+                    24.,
+                    a,
+                    c.category == i,
+                );
+            }
+            for (action, dx, a) in [
+                (Compose, 31., "Button370"),
+                (Watch, 103., "Button371"),
+                (Remove, 327., "Button373"),
+                (BoardPage(false), 399., "Button334"),
+                (BoardPage(true), 471., "Button335"),
+                (Refresh, 543., "Button374"),
+            ] {
+                if c.editing || c.reading.is_some() {
+                    add(Background, x + dx, y + 240., 59., 20., a, false);
+                    continue;
                 }
-                for (action, dx, a) in [
-                    (Compose, 31., "Button370"),
-                    (Watch, 103., "Button371"),
-                    (Remove, 327., "Button373"),
-                    (BoardPage(false), 399., "Button334"),
-                    (BoardPage(true), 471., "Button335"),
-                    (Refresh, 543., "Button374"),
-                ] {
-                    add(action, x + dx, y + 240., 59., 20., a, false);
-                }
-                for (i, row) in self.board_rows().iter().take(10).enumerate() {
+                add(action, x + dx, y + 240., 59., 20., a, false);
+            }
+            if !c.editing && c.reading.is_none() {
+                for (i, row) in self.board_rows().iter().take(8).enumerate() {
                     add(
                         Row(i),
                         x + 27.,
-                        y + 49. + i as f32 * 18.,
+                        y + 49. + i as f32 * 21.,
                         578.,
                         18.,
                         "",
@@ -298,7 +326,7 @@ impl View {
                 }
             }
         }
-        if c.help.is_some() {
+        if let Some(page) = &c.help {
             let [x, y] = self.help_origin();
             add(HelpWindow, x, y, 716., 460., "GuideHelpBk", false);
             add(
@@ -310,6 +338,9 @@ impl View {
                 "GuideHelpMore",
                 false,
             );
+            for (id, top, height) in page.links() {
+                add(Help(id), x + 12., y + 83. + top, 671., height, "", false);
+            }
             add(HelpClose, x + 696., y + 9., 15., 15., "GuideClose", false);
             add(HelpTrack, x + 683., y + 83., 18., 365., "", false);
         }

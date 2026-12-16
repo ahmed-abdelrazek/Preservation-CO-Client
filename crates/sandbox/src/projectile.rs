@@ -11,13 +11,13 @@
 use std::f32::consts::{FRAC_PI_4, PI};
 
 /// Nominal original frame cadence (the project's 33 ms animation fallback).
-const FRAME_MS: u32 = 33;
+pub(crate) const FRAME_MS: u32 = 33;
 /// Hard bound on the simulated flight (about ten seconds of frames).
 const MAXIMUM_FRAMES: u32 = 300;
 /// The native target point sits 50 screen pixels above the ground tile.
 pub const TARGET_HEIGHT: f32 = 50.;
 
-fn step(frame: u32) -> f32 {
+pub(crate) fn step(frame: u32) -> f32 {
     let t = (frame * FRAME_MS) as f32 * 0.001;
     let speed = (t * 300. + 100.).trunc();
     (speed * t).trunc()

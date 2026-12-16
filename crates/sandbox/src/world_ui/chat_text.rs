@@ -126,7 +126,7 @@ impl View {
         .unwrap_or_else(|| {
             let mut lines = Vec::new();
             let mut line = String::new();
-            let mut used = 0.;
+
             for part in runs(text) {
                 let mut rest = part;
                 while !rest.is_empty() {
@@ -136,13 +136,13 @@ impl View {
                         shaping::next(rest, 0)
                     };
                     let token = &rest[..n];
-                    let advance = width(font, token);
-                    if !line.is_empty() && used + advance > limit {
-                        lines.push(std::mem::take(&mut line));
-                        used = 0.;
-                    }
+                    let start = line.len();
                     line.push_str(token);
-                    used += advance;
+                    if start != 0 && width(font, &line) > limit {
+                        line.truncate(start);
+                        lines.push(std::mem::take(&mut line));
+                        line.push_str(token);
+                    }
                     rest = &rest[n..];
                 }
             }

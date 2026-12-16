@@ -179,7 +179,12 @@ impl View {
     /// The carried icon, if a drag is active: texture key, art, HUD origin.
     pub(super) fn drag_layer(&self) -> Option<(String, &RgbaImage, [f32; 2])> {
         let drag = self.drag.as_ref().filter(|d| d.active)?;
-        if let DragSource::FooterSkill(id) = drag.source {
+        if let DragSource::FooterSkill(id)
+        | DragSource::Shortcut {
+            binding: crate::hotbar::Binding::Skill(id),
+            ..
+        } = drag.source
+        {
             let icon = self
                 .art
                 .get(&format!("@skill/{id}"))
@@ -219,11 +224,11 @@ impl View {
     }
     pub fn pigeon_effect(&self, viewport: [f32; 2]) -> Option<(std::time::Instant, [f32; 2])> {
         let (_, start) = self.social_ui.comm.pigeon?;
-        if start.elapsed().as_secs_f32() >= 3. {
+        if start.elapsed() >= std::time::Duration::from_millis(2925) {
             return None;
         }
         let [x, y, _, h] = viewport_rect(viewport);
-        let line = self.chat_slider_knob_rect()[1] - 8.;
+        let line = self.broadcast_row_y() + 7.;
         Some((start, [x, y + line * h / self.height as f32 - 37.]))
     }
     pub fn gpu_layers(&mut self, character: &Character) -> GpuLayers<'_> {
@@ -342,118 +347,5 @@ impl View {
             item_use: (&self.art["ItemUse"], self.activation_frame()),
             status_effects,
         }
-    }
-    pub fn equipment_frames(&self) -> Option<(&[SlotFrames], u64)> {
-        (self.panel == Some(Panel::Equipment) || self.inventory)
-            .then_some((&self.slot_frames, self.slot_revision))
-    }
-    pub(super) fn prepare_slots(&mut self, background: &RgbaImage) {
-        let key = format!(
-            "{:?}:{}:{:?}:{:?}:{:?}",
-            self.panel == Some(Panel::Equipment),
-            self.inventory,
-            self.selected_item.map(|i| i.0),
-            self.bag.0,
-            self.status
-                .iter()
-                .flat_map(|s| &s.items)
-                .map(|i| (i.identity, i.kind, i.color, i.slot))
-                .collect::<Vec<_>>()
-        );
-        if self.slot_key == key {
-            return;
-        }
-        let items = self.status.as_ref().map_or(&[][..], |s| s.items.as_slice());
-        let mut controls = Vec::new();
-        if self.panel == Some(Panel::Equipment) {
-            for (slot, key) in [
-                (1, 1672),
-                (2, 1674),
-                (3, 1678),
-                (4, 1677),
-                (5, 1675),
-                (6, 1673),
-                (7, 1679),
-                (8, 1676),
-                (9, 1680),
-            ] {
-                if slot == 5
-                    && self.status.as_ref().is_some_and(|s| {
-                        !crate::item_catalog::offhand_visible(s.character.profession, &s.items)
-                    })
-                {
-                    continue;
-                }
-                let r = self.rect(&format!("135-{key}"));
-                controls.push((
-                    slot,
-                    [r[0] + 40.0, r[1] + 120.0, r[2], r[3]],
-                    items.iter().find(|i| i.slot == slot),
-                ));
-            }
-        }
-        if self.inventory {
-            for (i, identity) in self.bag.0.iter().enumerate() {
-                controls.push((
-                    0,
-                    [
-                        782.0 + (i % 5) as f32 * 43.0,
-                        28.0 + (i / 5) as f32 * 43.0,
-                        40.0,
-                        40.0,
-                    ],
-                    identity.and_then(|id| items.iter().find(|item| item.identity == id)),
-                ));
-            }
-        }
-        let mut slots = Vec::new();
-        for (slot, rect, item) in controls {
-            let effect = item.and_then(|i| quality_effect(i.kind, slot));
-            let mut frames = Vec::new();
-            for frame in 0..if effect.is_some() { 8 } else { 1 } {
-                let mut image = image::imageops::crop_imm(
-                    background,
-                    rect[0] as u32 - 2,
-                    rect[1] as u32 - 2,
-                    rect[2] as u32 + 4,
-                    rect[3] as u32 + 4,
-                )
-                .to_image();
-                if let Some(effect) = effect {
-                    // 0x465658 draws the 64x64 source to the item control extent,
-                    // before the icon, preserving the authored colors and alpha.
-                    let source = &self.art[effect][frame];
-                    let crop = image::imageops::crop_imm(
-                        source,
-                        0,
-                        0,
-                        64.min(source.width()),
-                        64.min(source.height()),
-                    );
-                    let light = image::imageops::resize(
-                        &*crop,
-                        rect[2] as u32,
-                        rect[3] as u32,
-                        image::imageops::FilterType::Triangle,
-                    );
-                    image::imageops::overlay(&mut image, &light, 2, 2);
-                }
-                if let Some(item) = item {
-                    let local = [2.0, 2.0, rect[2], rect[3]];
-                    self.item_icon(&mut image, item.kind, item.color, local);
-                    if self.selected_item.is_some_and(|i| i.0 == item.identity) {
-                        selection_border(&mut image, local);
-                    }
-                }
-                frames.push(image);
-            }
-            slots.push(SlotFrames {
-                rect: [rect[0] - 2.0, rect[1] - 2.0, rect[2] + 4.0, rect[3] + 4.0],
-                frames,
-            });
-        }
-        self.slot_frames = slots;
-        self.slot_key = key;
-        self.slot_revision = self.slot_revision.wrapping_add(1);
     }
 }

@@ -262,6 +262,17 @@ impl View {
                 self.art(image, "Image160", 0, 95, 369);
             }
             self.draw_badge(image);
+            if let Some(s) = &self.status
+                && let Some(n) = &s.nobility
+            {
+                self.draw_noble_badge(
+                    image,
+                    n.bonus,
+                    matches!(s.character.lookface % 10000, 2001 | 2002),
+                    38,
+                    165,
+                );
+            }
             equipment_background = Some(image.clone());
         }
         if let Some(Panel::Shop(id)) = self.panel {
@@ -269,6 +280,7 @@ impl View {
             self.art(image, if cp { "Dialog58" } else { "Dialog11" }, 0, 0, 65);
         }
         match self.panel {
+            Some(Panel::Embed(_)) => self.art(image, "Dialog29", 0, 0, 65),
             Some(Panel::Improve) => self.art(image, "Dialog26", 0, 0, 65),
             Some(Panel::Enchant) => self.art(image, "Dialog55", 0, 0, 65),
             Some(Panel::CraftItems) => {
@@ -306,28 +318,38 @@ impl View {
             _ => {}
         }
         if let Some(Panel::Warehouse(id)) = self.panel {
-            self.art(image, "Dialog18", 0, 0, 65);
-            crate::labels::write(
-                image,
-                &self.font,
-                &format!(
-                    "{}{}",
-                    crate::currency::text(&self.bank_amount),
-                    if self.bank_focus { "|" } else { "" }
-                ),
-                [128.0, 152.0],
-                [255, 255, 255],
-            );
-            if let Some(w) = self
-                .status
-                .as_ref()
-                .and_then(|s| s.warehouse.as_ref())
-                .filter(|w| w.npc == id)
-            {
-                let balance = w
-                    .balance
-                    .map_or_else(|| "--".to_owned(), crate::currency::text);
-                crate::labels::write(image, &self.font, &balance, [130.0, 187.0], [255, 255, 255]);
+            if let Some(rows) = self.sash_rows(id) {
+                self.art(image, "Dialog53", rows - 1, 0, 65);
+            } else {
+                self.art(image, "Dialog18", 0, 0, 65);
+                crate::labels::write(
+                    image,
+                    &self.font,
+                    &format!(
+                        "{}{}",
+                        crate::currency::text(&self.bank_amount),
+                        if self.bank_focus { "|" } else { "" }
+                    ),
+                    [128.0, 152.0],
+                    [255, 255, 255],
+                );
+                if let Some(w) = self
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.warehouse.as_ref())
+                    .filter(|w| w.npc == id)
+                {
+                    let balance = w
+                        .balance
+                        .map_or_else(|| "--".to_owned(), crate::currency::text);
+                    crate::labels::write(
+                        image,
+                        &self.font,
+                        &balance,
+                        [130.0, 187.0],
+                        [255, 255, 255],
+                    );
+                }
             }
         }
         if self.inventory {
@@ -352,7 +374,7 @@ impl View {
             let left = image::imageops::crop_imm(&background, 0, 65, 272, 438);
             image::imageops::overlay(&mut slot_background, &*left, 0, 65);
         }
-        if self.inventory || self.panel == Some(Panel::Equipment) {
+        if self.has_item_slots() {
             self.prepare_slots(&slot_background);
         }
     }

@@ -31,6 +31,7 @@ fn copying_moving_swapping_and_unbinding_never_changes_inventory() {
 fn cached_actions_and_slot_counts_are_validated() {
     assert!(decode(br#"{"schema":1,"slots":[{"action":220},null,null,null,null,null,null,null,null,null]}"#).is_err());
     assert!(decode(br#"{"schema":1,"slots":[]}"#).is_err());
-    let b=decode(br#"{"schema":1,"slots":[{"action":250},{"item":1000000},null,null,null,null,null,null,null,null]}"#).unwrap();
+    let b=decode(br#"{"schema":1,"slots":[{"action":250},{"item":1000000},{"skill":1001},null,null,null,null,null,null,null]}"#).unwrap();
+    assert_eq!(b[2], Some(Binding::Skill(1001)));
     assert_eq!(b[0], Some(Binding::Social(Social::Sit)));
 }

@@ -8,23 +8,56 @@ pub enum SocialTextField {
     Whisper,
     Board,
     Blacklist,
-    GuildDonate,
     GuildBulletin,
     TradeSilver,
     TradeEmoney,
     BoothHawk,
+    Donation,
     BoothPrice,
+    Prompt,
 }
 
 #[derive(Clone, Debug)]
 pub struct SocialUiState {
+    pub(super) prompt: Option<prompt::Kind>,
+    pub(super) digits: prompt::Digits,
+    pub removing_furniture: bool,
+    pub lock_item: Option<u32>,
+    pub lock_confirm: Option<sandbox_net::packet::ItemInfo>,
+    pub donation: String,
+    pub(super) guide: super::mentor::Ui,
+    pub promotion: Option<sandbox_net::communication::Promotion>,
+    pub confirming_donation: Option<u32>,
+    pub removing_post: Option<(u16, u16, String)>,
     pub friend_tab: u8,
+    pub contact_page: usize,
+    pub removing_contact: Option<(u32, bool, String)>,
     pub selected_friend: Option<u32>,
     pub friend_info_open: bool,
     pub team_options_open: bool,
-    pub guild_members_open: bool,
-    pub guild_donate_input: String,
+    pub team_selection: Option<u32>,
+    pub team_follow: Option<u32>,
+    pub last_follow: Option<std::time::Instant>,
+    pub team_hover: Option<(u32, std::time::Instant)>,
+    pub magnifier: usize,
+    pub team_queries: Vec<(u32, std::time::Instant)>,
+    pub nearby_team: [Option<(u32, u32)>; 4],
+    pub(super) guild_view: super::guild_panel::Tab,
+    pub guild_selected: Option<String>,
+    pub guild_page: usize,
+    pub guild_history: Vec<u32>,
     pub guild_bulletin_input: String,
+    pub trial_page: Option<usize>,
+    pub unlock_page: usize,
+    pub checked_trials: std::collections::BTreeSet<(bool, u32)>,
+    pub cancel_unlock: Option<(u32, u32)>,
+    pub power_target: Option<u32>,
+    pub rows: [usize; 2],
+    pub booth_page: usize,
+    pub buying: Option<sandbox_net::booth::BoothItem>,
+    pub opening_booth: Option<u32>,
+    pub hawking: bool,
+    pub removing_partner: Option<u32>,
     pub trade_silver_input: String,
     pub trade_emoney_input: String,
     pub(super) comm: communication::Communication,
@@ -33,6 +66,7 @@ pub struct SocialUiState {
     pub blacklist_open: bool,
     pub blacklist_input: String,
     pub booth_hawk_input: String,
+    pub locked_listing: bool,
     pub booth_price_item: Option<u32>,
     pub booth_price_input: String,
     pub booth_price_emoney: bool,
@@ -55,13 +89,45 @@ pub struct SocialUiState {
 impl Default for SocialUiState {
     fn default() -> Self {
         Self {
+            donation: String::new(),
+            prompt: None,
+            digits: Default::default(),
+            removing_furniture: false,
+            lock_item: None,
+            lock_confirm: None,
+            guide: Default::default(),
+            promotion: None,
+            confirming_donation: None,
+            removing_post: None,
             friend_tab: 0,
+            contact_page: 0,
+            removing_contact: None,
             selected_friend: None,
             friend_info_open: false,
             team_options_open: false,
-            guild_members_open: false,
-            guild_donate_input: String::new(),
+            team_selection: None,
+            team_follow: None,
+            last_follow: None,
+            team_hover: None,
+            magnifier: 0,
+            team_queries: Vec::new(),
+            nearby_team: [None; 4],
+            guild_view: Default::default(),
+            guild_page: 0,
+            guild_selected: None,
+            guild_history: vec![],
             guild_bulletin_input: String::new(),
+            trial_page: None,
+            unlock_page: 0,
+            checked_trials: Default::default(),
+            cancel_unlock: None,
+            power_target: None,
+            rows: [0; 2],
+            booth_page: 0,
+            buying: None,
+            opening_booth: None,
+            hawking: false,
+            removing_partner: None,
             trade_silver_input: String::new(),
             trade_emoney_input: String::new(),
             comm: Default::default(),
@@ -70,6 +136,7 @@ impl Default for SocialUiState {
             blacklist_open: false,
             blacklist_input: String::new(),
             booth_hawk_input: String::new(),
+            locked_listing: false,
             booth_price_item: None,
             booth_price_input: String::new(),
             booth_price_emoney: false,
@@ -107,7 +174,6 @@ pub fn chat_channel_label(channel: u16) -> &'static str {
 pub(super) const PANEL_BACKGROUND: [u8; 4] = [18, 22, 30, 228];
 pub(super) const PANEL_BORDER: [u8; 4] = [176, 142, 74, 255];
 pub(super) const BUTTON_BACKGROUND: [u8; 4] = [38, 46, 62, 240];
-pub(super) const INPUT_BACKGROUND: [u8; 4] = [10, 12, 18, 245];
 
 pub(super) fn fill_rect(image: &mut RgbaImage, rect: [f32; 4], rgba: [u8; 4]) {
     let x0 = rect[0].round().max(0.0) as u32;
@@ -147,261 +213,71 @@ impl View {
 
         self.composer_buttons(&mut b);
 
-        // Incoming request prompt at top-center.
+        // Target-pick cancel button at top-center.
+        if self.social_ui.target_pick == Some(TargetPick::AddPartner) {
+            let px = (self.width as f32 - 340.0) * 0.5;
+            b.push((Action::TargetPickCancel, [px + 256.0, 12.0, 74.0, 20.0], ""));
+        }
+
+        b.extend(self.team_strip_buttons());
+
+        match self.panel {
+            Some(Panel::Furniture) => b.extend(
+                self.furniture_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            ),
+            Some(Panel::MentorRewards) => b.extend(
+                self.reward_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            ),
+            Some(Panel::Friends) if self.social_ui.friend_tab == 1 => {
+                b.extend(self.guide_buttons().into_iter().map(|(a, r, _)| (a, r, "")))
+            }
+            Some(Panel::Contribution) => b.extend(
+                self.contribution_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            ),
+            Some(Panel::Friends) if self.social_ui.friend_tab == 3 => b.extend(
+                self.partner_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            ),
+            Some(Panel::Friends) => b.extend(
+                self.contact_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            ),
+            Some(Panel::Team) => {
+                b.extend(self.team_buttons().into_iter().map(|(a, r, _)| (a, r, "")))
+            }
+            Some(Panel::Guild) => {
+                b.extend(self.guild_buttons().into_iter().map(|(a, r, _)| (a, r, "")))
+            }
+            Some(Panel::ItemLock) => {
+                b.extend(self.lock_buttons().into_iter().map(|(a, r, _)| (a, r, "")))
+            }
+            Some(Panel::Trade | Panel::Booth) => b.extend(
+                self.market_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            ),
+            _ => {}
+        }
+
         if self
             .status
             .as_ref()
             .is_some_and(|s| s.pending_prompt.is_some())
         {
-            let px = (self.width as f32 - 320.0) * 0.5;
-            b.push((Action::PromptAccept, [px + 70.0, 56.0, 76.0, 22.0], ""));
-            b.push((Action::PromptDecline, [px + 174.0, 56.0, 76.0, 22.0], ""));
+            b.extend(
+                self.invite_buttons()
+                    .into_iter()
+                    .map(|(a, r, _)| (a, r, "")),
+            );
         }
-
-        // Target-pick cancel button at top-center.
-        if self.social_ui.target_pick.is_some() {
-            let px = (self.width as f32 - 340.0) * 0.5;
-            b.push((Action::TargetPickCancel, [px + 256.0, 12.0, 74.0, 20.0], ""));
-        }
-
-        // Right-edge teammate strip when in a team.
-        if let Some(status) = &self.status
-            && status.team.in_team()
-        {
-            let rx = (self.width as f32 - 148.0).max(0.0);
-            for (i, member) in status.team.members.iter().take(5).enumerate() {
-                let ry = 195.0 + i as f32 * 44.0;
-                b.push((
-                    Action::FriendWhisper(member.identity),
-                    [rx, ry, 138.0, 38.0],
-                    "",
-                ));
-            }
-        }
-
-        match self.panel {
-            Some(Panel::Friends) => {
-                let x = 280.0;
-                let y = 120.0;
-                b.push((Action::Close, [x + 254.0, y + 6.0, 20.0, 20.0], ""));
-                b.push((Action::Help, [x + 180., y + 6., 60., 20.], ""));
-                for tab in 0..4_u8 {
-                    b.push((
-                        Action::FriendTab(tab),
-                        [x + 12.0 + f32::from(tab) * 64.0, y + 32.0, 60.0, 22.0],
-                        "",
-                    ));
-                }
-                if let Some(status) = &self.status {
-                    let row_ids: Vec<u32> = match self.social_ui.friend_tab {
-                        0 => status.social.friends.keys().copied().take(8).collect(),
-                        1 => status
-                            .social
-                            .mentors
-                            .iter()
-                            .map(|m| m.identity)
-                            .take(8)
-                            .collect(),
-                        2 => status.social.enemies.keys().copied().take(8).collect(),
-                        _ => status.social.partners.keys().copied().take(8).collect(),
-                    };
-                    for (i, id) in row_ids.into_iter().enumerate() {
-                        b.push((
-                            Action::FriendRow(id),
-                            [x + 14.0, y + 62.0 + i as f32 * 24.0, 252.0, 22.0],
-                            "",
-                        ));
-                    }
-                }
-                let sel = self.social_ui.selected_friend.unwrap_or(0);
-                b.push((Action::FriendAdd, [x + 12.0, y + 268.0, 58.0, 22.0], ""));
-                b.push((
-                    Action::FriendInfo(sel),
-                    [x + 76.0, y + 268.0, 58.0, 22.0],
-                    "",
-                ));
-                b.push((
-                    Action::FriendWhisper(sel),
-                    [x + 140.0, y + 268.0, 62.0, 22.0],
-                    "",
-                ));
-                b.push((
-                    Action::FriendDelete(sel),
-                    [x + 208.0, y + 268.0, 58.0, 22.0],
-                    "",
-                ));
-                if self.social_ui.friend_info_open {
-                    b.push((
-                        Action::CloseFriendInfo,
-                        [x + 286.0 + 188.0, y + 6.0, 20.0, 20.0],
-                        "",
-                    ));
-                }
-            }
-            Some(Panel::Team) => {
-                let x = 300.0;
-                let y = 140.0;
-                b.push((Action::Close, [x + 234.0, y + 6.0, 20.0, 20.0], ""));
-                b.push((Action::Help, [x + 160., y + 6., 60., 20.], ""));
-                b.push((Action::TeamCreate, [x + 14.0, y + 38.0, 70.0, 22.0], ""));
-                b.push((Action::TeamJoin, [x + 92.0, y + 38.0, 70.0, 22.0], ""));
-                b.push((Action::TeamInvite, [x + 170.0, y + 38.0, 70.0, 22.0], ""));
-                b.push((Action::TeamLeave, [x + 14.0, y + 68.0, 70.0, 22.0], ""));
-                b.push((Action::TeamDismiss, [x + 92.0, y + 68.0, 70.0, 22.0], ""));
-                b.push((
-                    Action::TeamOptionsToggle,
-                    [x + 170.0, y + 68.0, 70.0, 22.0],
-                    "",
-                ));
-                if let Some(status) = &self.status {
-                    for (i, m) in status.team.members.iter().take(5).enumerate() {
-                        b.push((
-                            Action::TeamKick(m.identity),
-                            [x + 190.0, y + 104.0 + i as f32 * 24.0, 50.0, 20.0],
-                            "",
-                        ));
-                    }
-                }
-                if self.social_ui.team_options_open {
-                    b.push((
-                        Action::TeamForbidJoin,
-                        [x + 150.0, y + 92.0, 104.0, 22.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::TeamCloseMoney,
-                        [x + 150.0, y + 116.0, 104.0, 22.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::TeamCloseItem,
-                        [x + 150.0, y + 140.0, 104.0, 22.0],
-                        "",
-                    ));
-                }
-            }
-            Some(Panel::Guild) => {
-                let x = 260.0;
-                let y = 110.0;
-                b.push((Action::Close, [x + 334.0, y + 6.0, 20.0, 20.0], ""));
-                b.push((Action::Help, [x + 260., y + 6., 60., 20.], ""));
-                b.push((
-                    Action::GuildDonateFocus,
-                    [x + 16.0, y + 166.0, 130.0, 22.0],
-                    "",
-                ));
-                b.push((
-                    Action::GuildDonateSubmit,
-                    [x + 154.0, y + 166.0, 72.0, 22.0],
-                    "",
-                ));
-                b.push((
-                    Action::GuildBulletinFocus,
-                    [x + 16.0, y + 220.0, 260.0, 24.0],
-                    "",
-                ));
-                b.push((
-                    Action::GuildBulletinSave,
-                    [x + 282.0, y + 220.0, 62.0, 24.0],
-                    "",
-                ));
-                b.push((
-                    Action::GuildMembersToggle,
-                    [x + 16.0, y + 262.0, 96.0, 24.0],
-                    "",
-                ));
-                b.push((Action::GuildJoin, [x + 124.0, y + 262.0, 96.0, 24.0], ""));
-                b.push((Action::GuildLeave, [x + 232.0, y + 262.0, 96.0, 24.0], ""));
-            }
-            Some(Panel::Trade) => {
-                let x = 250.0;
-                let y = 100.0;
-                b.push((Action::Help, [x + 250., y + 6., 60., 20.], ""));
-                b.push((Action::Close, [x + 324.0, y + 6.0, 20.0, 20.0], ""));
-                b.push((
-                    Action::TradeSilverFocus,
-                    [x + 76.0, y + 258.0, 110.0, 22.0],
-                    "",
-                ));
-                b.push((
-                    Action::TradeEmoneyFocus,
-                    [x + 216.0, y + 258.0, 110.0, 22.0],
-                    "",
-                ));
-                b.push((Action::TradeAccept, [x + 74.0, y + 292.0, 86.0, 24.0], ""));
-                b.push((Action::TradeClose, [x + 194.0, y + 292.0, 86.0, 24.0], ""));
-            }
-
-            Some(Panel::Booth) => {
-                let x = 250.0;
-                let y = 100.0;
-                b.push((Action::Close, [x + 314.0, y + 6.0, 20.0, 20.0], ""));
-                b.push((Action::Help, [x + 240., y + 6., 60., 20.], ""));
-                let own = self.status.as_ref().is_some_and(|s| s.booth.own_booth);
-                if let Some(status) = &self.status {
-                    for (i, item) in status.booth.items.iter().take(18).enumerate() {
-                        let col = (i % 6) as f32;
-                        let row = (i / 6) as f32;
-                        let rect = [x + 16.0 + col * 52.0, y + 42.0 + row * 52.0, 46.0, 46.0];
-                        b.push((
-                            if own {
-                                Action::BoothRemove(item.item_id)
-                            } else {
-                                Action::BoothBuy(item.item_id)
-                            },
-                            rect,
-                            "",
-                        ));
-                    }
-                }
-                if own {
-                    b.push((
-                        Action::BoothHawkFocus,
-                        [x + 16.0, y + 214.0, 210.0, 22.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::BoothHawkSubmit,
-                        [x + 232.0, y + 214.0, 56.0, 22.0],
-                        "",
-                    ));
-                    b.push((Action::BoothClose, [x + 124.0, y + 246.0, 90.0, 24.0], ""));
-                } else {
-                    b.push((Action::BoothOpen, [x + 124.0, y + 246.0, 96.0, 24.0], ""));
-                }
-                if self.social_ui.booth_price_item.is_some() {
-                    let mx = x + 60.0;
-                    let my = y + 86.0;
-                    b.push((
-                        Action::BoothPriceFocus,
-                        [mx + 16.0, my + 34.0, 188.0, 22.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::BoothPriceMode(false),
-                        [mx + 16.0, my + 62.0, 88.0, 20.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::BoothPriceMode(true),
-                        [mx + 116.0, my + 62.0, 88.0, 20.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::BoothPriceConfirm,
-                        [mx + 16.0, my + 90.0, 88.0, 22.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::BoothPriceCancel,
-                        [mx + 116.0, my + 90.0, 88.0, 22.0],
-                        "",
-                    ));
-                }
-            }
-            _ => {}
-        }
-
         b
     }
 }

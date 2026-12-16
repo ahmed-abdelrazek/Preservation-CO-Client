@@ -10,6 +10,29 @@ impl View {
             self.load_names(status.character.identity);
             self.load_communication(status.character.identity);
         }
+        if let Some(Panel::Warehouse(id)) = self.panel
+            && self.sash_rows(id).is_some()
+            && !status.items.iter().any(|i| {
+                i.identity == id
+                    && i.slot == 0
+                    && sandbox_net::warehouse::sash_capacity(i.kind).is_some()
+            })
+        {
+            self.panel = None;
+            self.selected_stored = None;
+        }
+        if !status.team.is_leader(status.character.identity) {
+            self.social_ui.team_options_open = false;
+        }
+        self.social_ui.team_selection = self
+            .social_ui
+            .team_selection
+            .filter(|id| status.team.members.iter().any(|m| m.identity == *id));
+        self.social_ui.team_follow = self
+            .social_ui
+            .team_follow
+            .filter(|id| status.team.leader_id == Some(*id));
+        self.sync_market(&status);
         self.update_whispers(&status);
         if let Some(msg) = status.broadcasts.last()
             && self
@@ -60,7 +83,15 @@ impl View {
             status
                 .items
                 .iter()
-                .filter(|i| i.slot == 0)
+                .filter(|i| {
+                    i.slot == 0
+                        && !(status.booth.own_booth
+                            && status
+                                .booth
+                                .items
+                                .iter()
+                                .any(|item| item.item_id == i.identity))
+                })
                 .map(|i| i.identity),
         );
         if self.drag.as_ref().is_some_and(|d| match &d.source {
@@ -86,6 +117,13 @@ impl View {
         {
             self.allocation = None;
             self.revision = self.revision.wrapping_add(1);
+        }
+        if self
+            .social_ui
+            .lock_item
+            .is_some_and(|id| !status.items.iter().any(|i| i.identity == id && i.slot == 0))
+        {
+            self.social_ui.lock_item = None;
         }
         for choice in [&mut self.selected_item, &mut self.drop_confirmation] {
             if let Some((id, _)) = *choice {
@@ -136,7 +174,15 @@ impl View {
             {
                 return true;
             }
-            if old.pk_mode != status.pk_mode
+            if self.panel == Some(Panel::ItemLock) && old.items != status.items
+                || old.unlocking != status.unlocking
+                || old.social.partners_loaded != status.social.partners_loaded
+                || old.team != status.team
+                || old.trade != status.trade
+                || old.booth != status.booth
+                || old.social.partners != status.social.partners
+                || old.pending_prompt != status.pending_prompt
+                || old.pk_mode != status.pk_mode
                 || old.messages != status.messages
                 || old.system_notices != status.system_notices
                 || old.broadcasts != status.broadcasts
@@ -231,7 +277,7 @@ impl View {
     }
     pub fn save(&self) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(
-            &serde_json::json!({"bindings":self.preferences.bindings,"music":self.preferences.music,"sound":self.preferences.sound,"show_names":self.preferences.show_names,"counter":self.preferences.counter}),
+            &serde_json::json!({"bindings":self.preferences.bindings,"music":self.preferences.music,"sound":self.preferences.sound,"full_shadow":self.preferences.full_shadow,"show_names":self.preferences.show_names,"counter":self.preferences.counter}),
         )?;
         std::fs::write(&self.prefs_path, bytes)?;
         Ok(())

@@ -87,9 +87,40 @@ pub struct Snapshot {
     pub input: Option<(u8, usize, String)>,
     pub portrait: Option<(u16, u32)>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub lookface: u16,
+    pub kind: u16,
+    pub epoch: u64,
+    pub origin: [u16; 2],
+    pub sent: u64,
+}
+impl Placement {
+    pub(crate) fn current(self, m: crate::movement::Snapshot) -> bool {
+        self.epoch == m.epoch
+            && self.sent == m.sent
+            && self.origin == m.destination()
+            && m.step.is_none()
+    }
+    pub(crate) fn in_range(self, [x, y]: [u16; 2]) -> bool {
+        x.abs_diff(self.origin[0]) <= 18 && y.abs_diff(self.origin[1]) <= 18
+    }
+    pub(crate) fn reply(self, [x, y]: [u16; 2]) -> Result<Vec<u8>> {
+        if !self.in_range([x, y]) {
+            return Err("Choose a tile within view.".into());
+        }
+        let mut b = vec![0; 20];
+        b[..4].copy_from_slice(&[20, 0, 238, 7]);
+        b[8..10].copy_from_slice(&x.to_le_bytes());
+        b[10..12].copy_from_slice(&y.to_le_bytes());
+        b[12..14].copy_from_slice(&self.lookface.to_le_bytes());
+        Ok(b)
+    }
+}
 #[derive(Clone, Default)]
 pub struct Conversation {
     pub view: Snapshot,
+    pub(crate) placement: Option<Placement>,
     active: bool,
     parts: usize,
     staging: Snapshot,
@@ -97,6 +128,7 @@ pub struct Conversation {
 impl Conversation {
     pub fn begin(&mut self, npc: u32, epoch: u64) {
         let revision = self.view.revision.wrapping_add(1);
+        self.placement = None;
         self.view = Snapshot {
             revision,
             npc,
@@ -122,7 +154,24 @@ impl Conversation {
         if self.parts > 128 {
             return Err("NPC dialog exceeds packet bound".into());
         }
-        let text = message.strings.join("");
+        let mut text = message.strings.join("");
+        if self.view.npc == 10003 && matches!(message.kind, 2 | 3) {
+            // Keep the server-issued link and input limit on translated choices.
+            text = match text.replace('~', " ").trim() {
+                "Appoint the deputy." => "Appoint a deputy",
+                "Removal from office" => "Dismiss a deputy",
+                "Gang foe." => "Declare an enemy guild",
+                "Clear the tree enemy." => "Remove an enemy guild",
+                "Gang alliance." => "Form an alliance",
+                "Disarm the alliance." => "End an alliance",
+                "The search gang." => "Look up a guild",
+                "Dismissal of the name of the gang" => "Deputy's name",
+                "The name of the rival gang..." => "Enemy guild name",
+                "The name of the coalition gang..." => "Allied guild name",
+                _ => &text,
+            }
+            .to_owned();
+        }
         match message.kind {
             1 => self.staging.text.push_str(&text),
             2 => {

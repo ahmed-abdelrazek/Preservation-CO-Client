@@ -15,6 +15,7 @@ pub mod ground;
 pub mod guild;
 pub mod items;
 pub mod movement;
+pub mod nobility;
 pub mod packet;
 pub mod pathing;
 pub mod portals;

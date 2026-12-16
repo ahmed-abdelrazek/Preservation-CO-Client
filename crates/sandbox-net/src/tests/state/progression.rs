@@ -67,11 +67,28 @@ fn online_training_nobility_ko_counter_and_inspected_equipment_behave_natively()
     let mut foreign = item(777, 420239, 4);
     foreign.mode = 4;
     foreign.raw[16] = 4;
-    s.begin_inspect_equipment(99, "Target".into());
+    s.begin_inspect_equipment(777, "Target".into());
     s.inspected_item(foreign.clone());
     s.item(foreign).unwrap();
     assert!(s.items.is_empty());
     assert_eq!(s.inspected_equipment.as_ref().unwrap().items.len(), 1);
+    for (id, slot, kind) in [
+        (777, 3, 130009),
+        (777, 4, 410009),
+        (99, 1, 110009),
+        (777, 0, 120009),
+    ] {
+        let mut reply = item(id, kind, slot);
+        reply.mode = 4;
+        reply.raw[16] = 4;
+        s.inspected_item(reply);
+    }
+    let slots = &s.inspected_equipment.as_ref().unwrap().items;
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].kind, 410009);
+    assert_eq!(slots[1].slot, 3);
+    s.storage_clear();
+    assert!(s.inspected_equipment.is_none());
 
     let ground_at = |id: u32, x: u16, y: u16| {
         let mut b = [0_u8; 20];

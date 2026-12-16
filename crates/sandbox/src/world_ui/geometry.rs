@@ -75,6 +75,110 @@ pub(super) fn placed_rect(
     let gutter = (width.saturating_sub(1024) / 2) as f32;
     if matches!(
         action,
+        Action::MarketBackground
+            | Action::Guide(_)
+            | Action::TeamSelect(_)
+            | Action::TeamWhisper(_)
+            | Action::TeamKick(_)
+            | Action::TeamFollow
+            | Action::TeamOptionsToggle
+            | Action::TeamForbidJoin
+            | Action::TeamCloseMoney
+            | Action::TeamCloseItem
+            | Action::TeamCreate
+            | Action::TeamJoin
+            | Action::TeamLeave
+            | Action::TeamInvite
+            | Action::TeamDismiss
+            | Action::LockSlot
+            | Action::LockSubmit
+            | Action::LockClose
+            | Action::Contribution(_)
+            | Action::PromptAccept
+            | Action::PromptDecline
+            | Action::PartnerTimer(_)
+            | Action::TrialPage(_)
+            | Action::UnlockItem(_)
+            | Action::TeamAuto
+            | Action::UnlockPage(_)
+            | Action::TrialCheck(..)
+            | Action::CancelUnlock(_)
+            | Action::PartnerDelete(_)
+            | Action::TradeScroll(..)
+            | Action::TradeItem(..)
+            | Action::TradeSilverFocus
+            | Action::TradeEmoneyFocus
+            | Action::TradeAccept
+            | Action::TradeConfirm
+            | Action::TradeClose
+            | Action::BoothScroll(_)
+            | Action::BoothListing(_)
+            | Action::BoothBuy(_)
+            | Action::BoothRemove(_)
+            | Action::BoothHide
+            | Action::BoothClose
+            | Action::BoothHawk
+            | Action::BoothHawkFocus
+            | Action::BoothHawkSubmit
+            | Action::BoothAgree
+            | Action::BoothPriceMode(_)
+            | Action::BoothPriceConfirm
+            | Action::BoothPriceCancel
+            | Action::BoothOpen
+    ) || panel == Some(Panel::Guild)
+        && matches!(
+            action,
+            Action::Close
+                | Action::CloseTop
+                | Action::Help
+                | Action::GuildDonateFocus
+                | Action::GuildDirector
+                | Action::GuildInvite
+                | Action::GuildBulletinFocus
+                | Action::GuildBulletinSave
+                | Action::GuildMembersToggle
+                | Action::GuildJoin
+                | Action::GuildLeave
+                | Action::GuildStatus
+                | Action::GuildRead
+                | Action::GuildEdit
+                | Action::GuildAllies
+                | Action::GuildEnemies
+                | Action::GuildPage(_)
+                | Action::GuildRow(_)
+                | Action::GuildKick
+        )
+        || panel == Some(Panel::Furniture)
+            && matches!(
+                action,
+                Action::LayFurniture
+                    | Action::RemoveFurniture
+                    | Action::Help
+                    | Action::Close
+                    | Action::CloseTop
+            )
+        || matches!(panel, Some(Panel::Trade | Panel::Booth)) && action == Action::Help
+        || panel == Some(Panel::Team) && matches!(action, Action::Close | Action::Help)
+        || panel == Some(Panel::Friends)
+            && r[0] < 450.
+            && matches!(
+                action,
+                Action::FriendTab(_)
+                    | Action::FriendAdd
+                    | Action::FriendWhisper(_)
+                    | Action::CheckContact(_)
+                    | Action::FriendDelete(_)
+                    | Action::ContactPage(_)
+                    | Action::Close
+                    | Action::Help
+                    | Action::FriendRow(_)
+                    | Action::CloseFriendInfo
+            )
+    {
+        return r;
+    }
+    if matches!(
+        action,
         Action::CloseBattlePower
             | Action::BattleHelp
             | Action::StatusIcon(_)
@@ -84,6 +188,10 @@ pub(super) fn placed_rect(
             | Action::PathFinding
             | Action::PathCategory(_)
             | Action::PathSub(_)
+            | Action::InspectPower
+            | Action::InspectPowerHelp
+            | Action::InspectHelp
+            | Action::InspectBackground
             | Action::CloseInspect
             | Action::InspectedItem(_)
     ) {
@@ -106,6 +214,7 @@ pub(super) fn placed_rect(
                 | Panel::Shop(_)
                 | Panel::Warehouse(_)
                 | Panel::Improve
+                | Panel::Embed(_)
                 | Panel::Enchant
                 | Panel::CraftItems
                 | Panel::Compose

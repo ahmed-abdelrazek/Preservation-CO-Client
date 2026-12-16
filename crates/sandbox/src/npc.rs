@@ -203,6 +203,7 @@ impl Model {
     }
 }
 
+pub mod furniture;
 type ModelResult = (u16, std::result::Result<Model, String>);
 #[derive(Default)]
 pub struct Scene {
@@ -211,6 +212,7 @@ pub struct Scene {
     pub revision: Option<u64>,
     pub records: BTreeMap<u32, NpcInfo>,
     pub models: HashMap<u16, Model>,
+    pub furniture: furniture::Furniture,
     failed: HashSet<u16>,
     job: Option<JoinHandle<Vec<ModelResult>>>,
 }
@@ -228,10 +230,14 @@ impl Scene {
     pub fn ready(&self) -> bool {
         self.job.is_none()
             && (self.models.len() + self.failed.len() >= 256
-                || self.records.values().all(|npc| {
-                    self.models.contains_key(&(npc.lookface / 10))
-                        || self.failed.contains(&(npc.lookface / 10))
-                }))
+                || self
+                    .records
+                    .values()
+                    .filter(|p| !matches!(p.kind, 25 | 26))
+                    .all(|npc| {
+                        self.models.contains_key(&(npc.lookface / 10))
+                            || self.failed.contains(&(npc.lookface / 10))
+                    }))
     }
     pub fn replace(&mut self, snapshot: Snapshot) {
         self.actors.events = snapshot.events;
@@ -245,6 +251,7 @@ impl Scene {
     }
     pub fn poll(&mut self, root: &Path) {
         self.actors.poll(root);
+        self.furniture.poll(root, &self.records);
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
             if let Ok(results) = self.job.take().expect("finished NPC job").join() {
                 for (appearance, result) in results {
@@ -272,6 +279,7 @@ impl Scene {
         let missing: Vec<_> = self
             .records
             .values()
+            .filter(|p| !matches!(p.kind, 25 | 26))
             .map(|npc| npc.lookface / 10)
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()

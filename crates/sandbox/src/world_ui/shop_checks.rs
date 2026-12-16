@@ -74,7 +74,7 @@ impl View {
         let mut raw = original
             .items
             .iter()
-            .find(|i| crate::item_catalog::slot(i.kind) > 0)
+            .find(|i| (1..=8).contains(&crate::item_catalog::slot(i.kind)))
             .ok_or("Missing equipment sample")?
             .raw;
         raw[4..8].copy_from_slice(&0x7ffd0001_u32.to_le_bytes());
@@ -108,6 +108,52 @@ impl View {
         {
             return Err("Right-click did not cancel repair without using an item".into());
         }
+        self.repair = true;
+        let mut broken = original.clone();
+        broken.items.retain(|i| i.kind != 1_088_001);
+        raw[12..14].fill(0);
+        broken
+            .items
+            .push(sandbox_net::packet::ItemInfo::decode(&raw)?);
+        broken.revision = broken.revision.wrapping_add(2);
+        self.update(broken.clone());
+        if !matches!(
+            self.shop_repair(3, 0x7ffd0001, broken.revision, false),
+            Command::Notice(_)
+        ) {
+            return Err("Broken item allowed without five meteors".into());
+        }
+        self.catalog.prepare(assets, [1_088_001]);
+        raw[8..12].copy_from_slice(&1_088_001u32.to_le_bytes());
+        for id in 1..=5u32 {
+            raw[4..8].copy_from_slice(&(0x7ffd0100 + id).to_le_bytes());
+            broken
+                .items
+                .push(sandbox_net::packet::ItemInfo::decode(&raw)?);
+        }
+        broken.revision = broken.revision.wrapping_add(1);
+        self.update(broken.clone());
+        if !matches!(
+            self.shop_repair(3, 0x7ffd0001, broken.revision, false),
+            Command::None
+        ) {
+            return Err("Broken item bypassed confirmation".into());
+        }
+        let prompt = self.social_ui.prompt.ok_or("Missing repair prompt")?;
+        self.render(character)
+            .0
+            .save(directory.join("repair-meteors.png"))?;
+        if !matches!(
+            self.accept_prompt(prompt),
+            Command::Repair {
+                meteors: true,
+                item: 0x7ffd0001,
+                ..
+            }
+        ) {
+            return Err("Broken repair confirmation failed".into());
+        }
+        self.repair = false;
         click(self, Action::Close)?;
         if self.panel.is_some() {
             return Err("Shop footer Close failed".into());

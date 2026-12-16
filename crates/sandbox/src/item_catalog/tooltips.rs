@@ -145,6 +145,10 @@ impl Catalog {
             String::new()
         };
         push(format!("{quality}{}{upgrade}", self.name(item.kind)), gold);
+        if item.suspicious() {
+            push("Suspicious Item".into(), red);
+            push("Under system review.".into(), red);
+        }
         if let Some(meta) = self.items.get(&item.kind) {
             let req_color = |met: bool| if met { white } else { red };
             if meta.requirements[0] > 0 {
@@ -259,6 +263,24 @@ impl Catalog {
                 ),
                 white,
             );
+            if item.broken_equipment() && (1..=8).contains(&slot(item.kind)) {
+                for line in [
+                    "This item is damaged.",
+                    "It will cost you 5 meteors",
+                    "to repair it.",
+                ] {
+                    push(line.into(), [255, 0, 0]);
+                }
+            }
+            if item.locked() {
+                for line in [
+                    "This equipment is locked.",
+                    "You can only trade it to",
+                    "your trade partners.",
+                ] {
+                    push(line.into(), [255, 0, 0]);
+                }
+            }
             if plus > 0
                 && let Some(add) = self.additions.get(&(upgrade_key(item.kind), plus))
             {
@@ -291,6 +313,27 @@ impl Catalog {
             && !meta.description.eq_ignore_ascii_case("none")
         {
             push(meta.description.clone(), white);
+        }
+        if item.unlocking() {
+            let date = status
+                .and_then(|s| s.unlocking.get(&item.identity))
+                .copied()
+                .unwrap_or(0);
+            if date > 0 {
+                push(format!("{} will be", self.name(item.kind)), [255, 0, 0]);
+                push(
+                    format!(
+                        "unlocked on {},{},{}",
+                        date / 10000,
+                        date / 100 % 100,
+                        date % 100
+                    ),
+                    [255, 0, 0],
+                );
+                push("(yy,mm,dd).".into(), [255, 0, 0]);
+            } else {
+                push("Unlocking Item".into(), [255, 0, 0]);
+            }
         }
         lines
     }

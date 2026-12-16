@@ -19,6 +19,22 @@ fn repair_uses_owned_damaged_bag_equipment_without_a_client_price() {
     raw[12..14].copy_from_slice(&50_u16.to_le_bytes());
     raw[14..16].copy_from_slice(&100_u16.to_le_bytes());
     let mut item = packet::ItemInfo::decode(&raw).unwrap();
+    assert!(!item.broken_equipment());
+    let mut broken = item.clone();
+    broken.raw[12..14].fill(0);
+    assert!(broken.broken_equipment());
+    let mut bag = vec![broken];
+    for id in 1..=5 {
+        assert!(!has_repair_meteors(&bag));
+        bag.push(packet::ItemInfo {
+            kind: 1_088_001,
+            identity: id,
+            ..item.clone()
+        });
+    }
+    assert!(has_repair_meteors(&bag));
+    bag[1].slot = 1;
+    assert!(!has_repair_meteors(&bag));
     let action = Action::decode(&repair(&item).unwrap()).unwrap();
     assert_eq!(
         (action.identity, action.kind, action.parameter),

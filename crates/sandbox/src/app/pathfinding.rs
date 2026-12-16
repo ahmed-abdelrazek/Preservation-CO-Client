@@ -1,5 +1,58 @@
 use super::*;
 impl App {
+    pub(super) fn approach_booth(&mut self, id: u32) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let Some(m) = session.movement() else {
+            return;
+        };
+        let target = match session.booth_target(id) {
+            Ok(target) => target,
+            Err(error) => {
+                let _ = session.push_system_notice(error.to_string());
+                return;
+            }
+        };
+        if m.destination() != target {
+            self.move_online_to(target.map(i32::from), false);
+            if self
+                .online_goal
+                .is_none_or(|(g, _, _)| g != target.map(i32::from))
+            {
+                return;
+            }
+        }
+        self.pending_booth = Some(pickup::Intent::new(id, target, m));
+    }
+    pub(super) fn furniture_tile(&self, face: u16) -> Option<[u16; 2]> {
+        let r = self.renderer.as_ref()?;
+        let c = r.camera(&self.map, self.player.position);
+        let p = r.unzoom_cursor(self.cursor);
+        let tile = self
+            .map
+            .unproject([p[0] + c[0], p[1] + c[1]])
+            .map(|v| v.round() as i32);
+        if !self.map.walkable(tile) {
+            return None;
+        }
+        let tile = [u16::try_from(tile[0]).ok()?, u16::try_from(tile[1]).ok()?];
+        (self.session.as_ref()?.furniture_space(tile)
+            && self
+                .npcs
+                .furniture
+                .clear_at(face, tile, &self.npcs.records, |p| self.map.walkable(p)))
+        .then_some(tile)
+    }
+    pub(super) fn guild_director(&mut self) {
+        const DIRECTOR: u32 = 10003;
+        if self.npcs.records.contains_key(&DIRECTOR) {
+            self.world_ui.panel = None;
+            self.interact_npc(DIRECTOR);
+        } else if let Some(s) = &self.session {
+            let _ = s.push_system_notice("Visit the Guild Director in Twin City (398, 392) to manage deputies, alliances and enemies.".into());
+        }
+    }
     pub(super) fn interact_npc(&mut self, id: u32) {
         if self.is_dead() {
             return;
@@ -7,6 +60,27 @@ impl App {
         let Some(session) = &self.session else {
             return;
         };
+        self.pending_booth = None;
+        if let Some(n) = self.npcs.records.get(&id)
+            && matches!(n.kind, 14 | 16)
+        {
+            session.stop();
+            if n.kind == 16 {
+                match session.booth_target(id) {
+                    Ok(_) => self.world_ui.confirm_booth(id),
+                    Err(error) => {
+                        let _ = session.push_system_notice(error.to_string());
+                    }
+                }
+                return;
+            }
+            let result = session.booth_query(id, n.name.clone().unwrap_or_default());
+            if let Err(e) = result {
+                self.front.notice = Some(e.to_string());
+                self.front.edited();
+            }
+            return;
+        }
         self.last_npc_id = Some(id);
         let improve = session
             .npcs(None)
@@ -17,7 +91,15 @@ impl App {
         let shop = session
             .npcs(None)
             .is_some_and(|s| s.npcs.iter().any(|n| n.identity == id && n.kind == 1));
-        if improve {
+        if self.npcs.records.get(&id).is_some_and(|n| n.kind == 7) {
+            session.stop();
+            match session.gem_artisan(id) {
+                Ok(()) => self.world_ui.open_embed(id),
+                Err(err) => {
+                    let _ = session.push_system_notice(err.to_string());
+                }
+            }
+        } else if improve {
             session.stop();
             self.world_ui.open_improve();
         } else if warehouse {

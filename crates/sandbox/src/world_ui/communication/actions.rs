@@ -6,6 +6,7 @@ impl View {
         }
         let c = &mut self.social_ui.comm;
         c.selected = None;
+        c.editing = false;
         c.reading = None;
         Command::Board {
             channel: 2201 + c.category as u16,
@@ -19,7 +20,7 @@ impl View {
         if self.broadcasts_open && c.tab < 2 {
             Command::Queue {
                 mine: c.tab == 1,
-                index: c.offset as u32,
+                index: (c.offset / 10) as u32,
             }
         } else {
             Command::None
@@ -108,6 +109,26 @@ impl View {
                 };
                 return self.broadcast_query();
             }
+            Promote(i, first) => {
+                let selected = self
+                    .pending_broadcasts()
+                    .nth(i)
+                    .filter(|r| {
+                        r.position > 0
+                            && self
+                                .status
+                                .as_ref()
+                                .is_some_and(|s| s.character.identity == r.sender_id)
+                    })
+                    .cloned();
+                if let Some(row) = selected {
+                    self.social_ui.promotion = Some(sandbox_net::communication::Promotion {
+                        id: row.id,
+                        position: row.position,
+                        first,
+                    });
+                }
+            }
             Contact(i) => {
                 if let Some((peer, _)) = self.broadcast_rows().get(i) {
                     let peer = peer.clone();
@@ -116,41 +137,53 @@ impl View {
                 }
             }
             BoardClose => {
+                c.editing = false;
+                c.reading = None;
+                c.selected = None;
+                ui.active_input = None;
                 self.panel = None;
                 c.editing = false;
             }
             Category(i) => {
+                ui.active_input = None;
                 c.category = i;
                 c.page = 0;
                 return self.board_query();
             }
             BoardPage(next) => {
-                if next && self.board_rows().len() < 10 {
+                if next && self.board_rows().len() < 8 {
                     return Command::None;
                 }
                 let c = &mut self.social_ui.comm;
                 c.page = if next {
-                    (c.page + 10).min(65530)
+                    (c.page + 8).min(65528)
                 } else {
-                    c.page.saturating_sub(10)
+                    c.page.saturating_sub(8)
                 };
                 return self.board_query();
             }
             Row(i) => self.social_ui.comm.selected = self.board_rows().get(i).map(|r| r.0.clone()),
-            Refresh => return self.board_query(),
+            Refresh => {
+                c.page = 0;
+                return self.board_query();
+            }
             Compose => {
+                c.reading = None;
                 c.editing = true;
                 ui.active_input = Some(Field::Board);
             }
             Cancel => {
                 c.editing = false;
                 c.reading = None;
+                ui.active_input = None;
             }
             Publish => {
-                if c.draft.trim().is_empty() {
+                if !c.editing || c.draft.trim().is_empty() {
                     return Command::None;
                 }
                 c.editing = false;
+                c.page = 0;
+                c.selected = None;
                 ui.active_input = None;
                 return Command::SendChat {
                     channel: 2201 + c.category as u16,
@@ -170,18 +203,33 @@ impl View {
                 {
                     return Command::Notice("You can only delete your own message.".into());
                 }
+                let channel = 2201 + c.category as u16;
+                if !self.status.as_ref().is_some_and(|s| {
+                    s.board.channel == channel
+                        && usize::from(s.board.index) == c.page
+                        && s.board.rows.iter().any(|r| r.0 == name)
+                }) {
+                    c.selected = None;
+                    return Command::Notice(
+                        "The message list changed. Select a message again.".into(),
+                    );
+                }
+                if a == Remove {
+                    ui.removing_post = Some((channel, c.page as u16, name));
+                    return Command::None;
+                }
                 if a == Watch {
                     c.reading = Some(
                         self.status
                             .as_ref()
-                            .and_then(|s| s.messages.last())
+                            .and_then(|s| s.social.board_body.as_ref())
                             .map_or(0, |m| m.id),
                     );
                 }
                 return Command::Board {
                     channel: 2201 + c.category as u16,
                     index: c.page as u16,
-                    action: if a == Remove { 1 } else { 4 },
+                    action: 4,
                     name,
                 };
             }
@@ -282,6 +330,7 @@ impl View {
         let ui = &mut self.social_ui;
         if (2201..=2205).contains(&ch) {
             ui.comm.editing = true;
+            ui.active_input = Some(Field::Board);
             ui.comm.draft = text.into();
         } else if ch == 2001
             && ui.comm.peer.as_deref() == Some(peer)
@@ -312,7 +361,10 @@ impl View {
             ui.whisper_minimized = true;
         } else if ui.comm.settings {
             ui.comm.settings = false;
-        } else if self.panel == Some(Panel::Messages) && ui.comm.editing {
+        } else if self.panel == Some(Panel::Messages)
+            && (ui.comm.editing || ui.comm.reading.is_some())
+        {
+            ui.comm.reading = None;
             ui.comm.editing = false
         } else {
             return false;

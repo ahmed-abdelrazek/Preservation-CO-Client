@@ -6,6 +6,13 @@ impl View {
             .filter(|_| !self.drag.as_ref().is_some_and(|d| d.active))
             .filter(|action| self.tooltip_allowed(*action))
         {
+            let skill_tip = match action {
+                Action::Hotbar(index) => match self.hotbar.slots[usize::from(index)] {
+                    Some(crate::hotbar::Binding::Skill(id)) => Some(id),
+                    _ => None,
+                },
+                _ => tooltip_skill_id(action, self.selected_skill),
+            };
             let xp_text = format!("XP: {} / 100", self.value(28));
             let stamina = self.value(9);
             let stamina_num = self
@@ -51,16 +58,27 @@ impl View {
             let mut item_lines = if let Action::Hotbar(index) = action {
                 self.bound_item(usize::from(index))
                     .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
-            } else if let Action::Item(id) = action {
+            } else if let Action::Item(id) | Action::UnlockItem(id) = action {
                 self.status
                     .as_ref()
                     .and_then(|s| s.items.iter().find(|i| i.identity == id))
                     .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
+            } else if let Action::TradeItem(own, id) = action {
+                self.trade_item(own, id)
+                    .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
+            } else if let Action::BoothListing(id) = action {
+                self.status
+                    .as_ref()?
+                    .booth
+                    .items
+                    .iter()
+                    .find(|i| i.item_id == id)
+                    .map(|i| self.catalog.tooltip(&i.preview(), self.status.as_ref()))
             } else if let Action::InspectedItem(id) = action {
                 self.status
                     .as_ref()
                     .and_then(|s| s.inspected_equipment.as_ref())
-                    .and_then(|e| e.items.iter().find(|i| i.identity == id))
+                    .and_then(|e| e.items.iter().find(|i| i.slot == id))
                     .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
             } else if let Some(panel) = self.panel
                 && let Some(item_id) = self.craft_ui.slot_item_id(panel, action)
@@ -69,6 +87,8 @@ impl View {
                     .as_ref()
                     .and_then(|s| s.items.iter().find(|i| i.identity == item_id))
                     .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
+            } else if let Some(kind) = self.embedded_kind(action) {
+                Some(self.catalog.offer_tooltip(kind, 0, self.status.as_ref()))
             } else if let Action::Offer(kind) = action {
                 let currency = if let Some(Panel::Shop(id)) = self.panel {
                     self.catalog.shops.get(&id).map_or(0, |s| s.currency)
@@ -128,7 +148,23 @@ impl View {
                 )),
                 _ => None,
             };
+            let remaining = if let Action::PartnerTimer(id) = action {
+                let p = self.status.as_ref()?.social.partners.get(&id)?;
+                let m = p.minutes_left;
+                if m == 0 {
+                    "Trade partner".to_owned()
+                } else {
+                    format!(
+                        "Remaining trial time: {}h {}m. When the trial is over, you will be formal trade partners.",
+                        m / 60,
+                        m % 60
+                    )
+                }
+            } else {
+                String::new()
+            };
             let text = match action {
+                Action::PartnerTimer(_) => &remaining,
                 // Original English string table (StrRes.ini): 10318 and 10324.
                 Action::Proficiencies => "Proficiency",
                 Action::Skills => "Skills",
@@ -166,17 +202,22 @@ impl View {
                 Action::Inventory => "Inventory",
                 Action::Equipment => "Equipment",
                 Action::Item(_)
+                | Action::UnlockItem(_)
+                | Action::TradeItem(..)
+                | Action::BoothListing(_)
                 | Action::CraftMainSlot
                 | Action::CraftMatSlot
                 | Action::CraftGridSlot(_)
                 | Action::CraftComposeSlot(_) => item_text.as_deref().unwrap_or("Item unavailable"),
                 Action::CraftSubmit => match self.panel {
+                    Some(Panel::Embed(_)) => "Embed",
                     Some(Panel::Improve) => "Improve",
                     Some(Panel::Enchant) => "Enchant",
                     Some(Panel::CraftItems) => "Craft",
                     Some(Panel::Compose) => "Compose",
                     _ => "OK",
                 },
+                Action::CraftPreview if matches!(self.panel, Some(Panel::Embed(_))) => "Remove Gem",
                 Action::CraftPreview => "Preview",
                 Action::Allocate(_) => allocation_text.as_deref().unwrap_or("Allocate one point"),
                 Action::BattlePower => "Battle power evaluation",
@@ -221,7 +262,8 @@ impl View {
                 Action::ChatLog => "Chat",
                 Action::SendChat => "Send chat",
                 Action::ChatRecipients => "Chat recipients",
-                Action::Unavailable(name) => name,
+                Action::Silver => "Drop Silver",
+                Action::Credit => "How to get CPs",
                 _ => "",
             };
             'tooltip: {
@@ -238,7 +280,7 @@ impl View {
                     if let Action::StatusIcon(id) = action {
                         return self.status_icon_lines(id);
                     }
-                    if let Some(id) = tooltip_skill_id(action, self.selected_skill) {
+                    if let Some(id) = skill_tip {
                         return self
                             .skill_text(id)
                             .into_iter()
@@ -267,7 +309,7 @@ impl View {
                 if lines.is_empty() {
                     break 'tooltip;
                 }
-                let font = if item_tip || tooltip_skill_id(action, self.selected_skill).is_some() {
+                let font = if item_tip || skill_tip.is_some() {
                     &self.number_font
                 } else {
                     &self.font
@@ -357,15 +399,16 @@ impl View {
                     );
                 }
                 let tip_item = match action {
-                    Action::Item(id) => self
+                    Action::Item(id) | Action::UnlockItem(id) => self
                         .status
                         .as_ref()
                         .and_then(|s| s.items.iter().find(|i| i.identity == id)),
+                    Action::TradeItem(own, id) => self.trade_item(own, id),
                     Action::InspectedItem(id) => self
                         .status
                         .as_ref()
                         .and_then(|s| s.inspected_equipment.as_ref())
-                        .and_then(|e| e.items.iter().find(|i| i.identity == id)),
+                        .and_then(|e| e.items.iter().find(|i| i.slot == id)),
                     Action::Hotbar(index) => self.bound_item(usize::from(index)),
                     _ => None,
                 };
@@ -379,6 +422,23 @@ impl View {
                         .and_then(|s| s.items.iter().find(|i| i.identity == item_id))
                 {
                     self.item_icon(&mut tip, item.kind, item.color, [4.0, 5.0, 64.0, 64.0]);
+                } else if let Some(kind) = self.embedded_kind(action) {
+                    self.item_icon(&mut tip, kind, 3, [4., 5., 64., 64.]);
+                } else if let Action::BoothListing(id) = action
+                    && let Some(i) = self
+                        .status
+                        .as_ref()?
+                        .booth
+                        .items
+                        .iter()
+                        .find(|i| i.item_id == id)
+                {
+                    self.item_icon(
+                        &mut tip,
+                        i.item_type,
+                        u16::from(i.color),
+                        [4., 5., 64., 64.],
+                    );
                 } else if let Action::Offer(kind) = action {
                     self.item_icon(&mut tip, kind, 3, [4., 5., 64., 64.]);
                 }

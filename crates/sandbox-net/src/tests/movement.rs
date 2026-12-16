@@ -1,5 +1,33 @@
 use super::*;
 #[test]
+fn booth_acceptance_stops_routes_and_sits_once() {
+    let mut m = state();
+    let now = Instant::now();
+    m.plan(route()).unwrap();
+    m.vending(Some(100), 6);
+    let bytes = m.advance(now, 1).unwrap().unwrap();
+    let a = Action::decode(&bytes).unwrap();
+    assert_eq!((a.subtype, a.data), (81, 250));
+    m.vending(Some(100), 6);
+    let mut walk = route();
+    if let Plan::Route { epoch, .. } = &mut walk {
+        *epoch = m.snapshot.unwrap().epoch;
+    }
+    m.plan(walk).unwrap();
+    assert!(m.advance(now, 2).unwrap().is_none());
+    let pose = m.snapshot.unwrap().social.unwrap().started;
+    m.plan(Plan::Face {
+        epoch: m.snapshot.unwrap().epoch,
+        facing: 2,
+    })
+    .unwrap();
+    let turn = Action::decode(&m.advance(now, 3).unwrap().unwrap()).unwrap();
+    assert_eq!((turn.subtype, turn.facing), (79, 2));
+    assert_eq!(m.snapshot.unwrap().social.unwrap().started, pose);
+    m.vending(None, 6);
+    assert!(m.snapshot.unwrap().social.is_none());
+}
+#[test]
 fn social_action_finishes_a_step_and_its_own_echo_does_not_restart_it() {
     let mut m = state();
     let now = Instant::now();

@@ -1,5 +1,6 @@
 //! Native 5065 item transactions (1009). These requests never mutate local items.
 use crate::{Result, packet};
+pub mod composition;
 /// Native Shopping Mall catalog, opened without contacting a world NPC.
 pub const MALL_ID: u32 = 2888;
 /// Original 0x4bbf7d writes the purchase count at wire offset 20.
@@ -102,6 +103,37 @@ pub struct Action {
 pub fn drop_position(x: u16, y: u16) -> u32 {
     u32::from(y) | (u32::from(x) << 16)
 }
+pub(crate) fn silver_drop(
+    amount: u32,
+    balance: u64,
+    position: u32,
+    origin: [u16; 2],
+) -> Result<Vec<u8>> {
+    if amount < 100 || u64::from(amount) > balance || amount > i32::MAX as u32 {
+        return Err("Invalid silver amount".into());
+    }
+    if ((position >> 16) as u16).abs_diff(origin[0]) > 1
+        || (position as u16).abs_diff(origin[1]) > 1
+    {
+        return Err("Drop location changed".into());
+    }
+    Ok(Action {
+        identity: amount,
+        parameter: position,
+        kind: 12,
+        timestamp: 0,
+    }
+    .encode())
+}
+pub fn has_repair_meteors(items: &[packet::ItemInfo]) -> bool {
+    items
+        .iter()
+        .filter(|i| i.slot == 0 && i.kind == 1_088_001)
+        .take(5)
+        .count()
+        == 5
+}
+
 pub fn repair(item: &packet::ItemInfo) -> Result<Vec<u8>> {
     let current = packet::word(&item.raw, 12)?;
     let maximum = packet::word(&item.raw, 14)?;
@@ -215,6 +247,8 @@ pub fn allocate(points: [u8; 4], available: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+mod socket;
+pub use socket::Socket;
 #[cfg(test)]
 #[path = "tests/items.rs"]
 mod tests;

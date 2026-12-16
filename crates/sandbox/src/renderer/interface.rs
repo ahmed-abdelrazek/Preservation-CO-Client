@@ -1,5 +1,10 @@
 use super::*;
 impl Renderer {
+    pub(crate) fn update_team_markers(&mut self, markers: crate::minimap::Markers) {
+        if let Some(minimap) = &mut self.minimap {
+            minimap.team = markers;
+        }
+    }
     pub(super) fn draw_interface(
         &mut self,
         assets: &mut Assets,
@@ -139,11 +144,13 @@ impl Renderer {
             if let Some((started, anchor)) = self.hud_pigeon {
                 self.draw_overlay_effect(assets, "Pigeon", started, false, anchor, &mut ui);
             }
+            let mut modal_slots = Vec::new();
             if !self.equipment_slots.is_empty() {
                 let started = *self.equipment_started.get_or_insert(time);
-                for (i, (slot, count)) in self.equipment_slots.iter().enumerate() {
+                for (i, (slot, count, modal)) in self.equipment_slots.iter().enumerate() {
                     let frame = quality_frame(time - started, *count);
-                    ui.push(Draw {
+                    let layer = if *modal { &mut modal_slots } else { &mut ui };
+                    layer.push(Draw {
                         texture: format!("@equipment-slot/{i}/{frame}"),
                         vertices: quad([slot[0], slot[1]], [slot[2], slot[3]], viewport),
                         depth_test: false,
@@ -160,8 +167,18 @@ impl Renderer {
                     scene.portrait_character.unwrap_or(character),
                     time,
                     portrait,
+                    None,
                     &mut ui,
                 )?;
+            }
+            if let Some((id, rect)) = self.inspected_portrait
+                && let Some(actor) = scene.npcs.actors.records.get(&id)
+                && actor.spawn.human()
+                && let Some(model) = scene.npcs.actors.model(actor)
+            {
+                self.draw_portrait(assets, model, time, rect, Some(&actor.spawn), &mut ui)?;
+            } else {
+                self.inspected_fit = None;
             }
             if let Some((frame, r)) = self.hud_item_use {
                 ui.push(Draw {
@@ -213,6 +230,7 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
+            ui.extend(modal_slots);
             self.draw_xp_fire(assets, scene, &mut ui);
             if let Some((name, started)) = self.region_banner.clone() {
                 let anchor = [viewport[0] * 0.5, viewport[1] * 0.48];

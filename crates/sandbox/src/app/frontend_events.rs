@@ -30,7 +30,32 @@ impl App {
             }
             self.world_ui.catalog.prepare_colored(
                 &mut self.assets,
-                status.items.iter().map(|i| (i.kind, i.color)),
+                status
+                    .items
+                    .iter()
+                    .chain(
+                        status
+                            .inspected_equipment
+                            .iter()
+                            .flat_map(|e| e.items.iter()),
+                    )
+                    .chain(&status.trade.partner_items)
+                    .map(|i| (i.kind, i.color))
+                    .chain(
+                        status
+                            .items
+                            .iter()
+                            .flat_map(|i| i.raw[24..26].iter().copied())
+                            .filter(|code| !matches!(code, 0 | 255))
+                            .map(|code| (700_000 + u32::from(code), 3)),
+                    )
+                    .chain(
+                        status
+                            .booth
+                            .items
+                            .iter()
+                            .map(|i| (i.item_type, u16::from(i.color))),
+                    ),
             );
             if let Some(w) = &status.warehouse {
                 self.world_ui.catalog.prepare_colored(
@@ -45,9 +70,8 @@ impl App {
             let delivered = status.broadcasts.last().map(|m| m.id)
                 != old.and_then(|s| s.broadcasts.last()).map(|m| m.id);
             if let Some((_, place)) = rank {
-                self.front.notice =
-                    Some(format!("Your message to broadcast ranks at {place} place"));
-                self.front.edited();
+                let _ =
+                    session.push_system_notice(format!("Your broadcast is in position {place}."));
             }
             if (delivered || rank.is_some())
                 && let world_ui::Command::Queue { mine, index } = self.world_ui.broadcast_query()
@@ -64,7 +88,23 @@ impl App {
             {
                 session.mark_whisper_read(peer);
             }
+            if status.booth.own_booth && !self.world_ui.vending() {
+                self.held = false;
+                self.queued_jump = None;
+                self.online_goal = None;
+                self.pending_pickup = None;
+                self.pending_attack = None;
+                self.auto_path = None;
+                self.autorun_started = None;
+                self.player.stop();
+            }
+            let following = self.world_ui.social_ui.team_follow.is_some();
             self.world_ui.update(status);
+            self.npc_dialog.update_progress(&self.world_ui);
+            if following && self.world_ui.social_ui.team_follow.is_none() {
+                session.stop();
+                self.online_goal = None;
+            }
         }
         if !was_dead && self.is_dead() {
             self.held = false;
@@ -186,6 +226,29 @@ impl App {
     pub(super) fn front_event(&mut self, event: frontend::Event, event_loop: &ActiveEventLoop) {
         match event {
             frontend::Event::None => {}
+            frontend::Event::TrainingHelp(offer) => {
+                if let Some(s) = &self.session {
+                    s.revisit_training(offer);
+                }
+                let topic = if matches!(offer, sandbox_net::session::training::Offer::Start(_)) {
+                    47
+                } else {
+                    46
+                };
+                let command = self.world_ui.show_help(topic);
+                self.world_ui_command(command, event_loop);
+            }
+            frontend::Event::TrainingClose => self.world_ui.push_local_notice(
+                "Talk to the Offline TG Admin to calculate your offline training EXP.".into(),
+            ),
+            frontend::Event::Training(offer) => {
+                if let Some(session) = &self.session
+                    && let Err(err) = session.training_request(offer)
+                {
+                    self.front.notice = Some(err.to_string());
+                    self.front.edited();
+                }
+            }
             frontend::Event::Disconnect => self.reset_online_session(),
             frontend::Event::Connect(login) => {
                 self.reset_online_session();

@@ -22,6 +22,43 @@ fn native_withdrawal_can_echo_the_original_forty_byte_request() {
     assert!(w.receive(&bad).is_err());
 }
 #[test]
+fn sash_lists_are_isolated_and_bounded() {
+    for n in [3, 6, 9] {
+        assert_eq!(sash_capacity(1100000 + n), Some(n as usize));
+    }
+    assert_eq!(sash_capacity(1100004), None);
+    let mut w = Warehouse {
+        npc: 123,
+        sash_slots: Some(3),
+        ..Default::default()
+    };
+    let mut b = sash_request(123, 0, 0).unwrap();
+    assert_eq!(b[9], 30);
+    b[12] = 1;
+    b[16] = 55;
+    b[20] = 33;
+    assert!(
+        !Warehouse {
+            npc: 123,
+            ..Default::default()
+        }
+        .receive(&b)
+        .unwrap()
+    );
+    assert!(w.receive(&b).unwrap());
+    b[8] = 1;
+    for id in [56, 57] {
+        b[16] = id;
+        assert!(w.receive(&b).unwrap());
+    }
+    b[16] = 58;
+    assert!(w.receive(&b).is_err());
+    assert!(!w.receive(&request(123, 2, 55).unwrap()).unwrap());
+    assert_eq!(w.items.len(), 3);
+    assert!(w.receive(&sash_request(123, 2, 55).unwrap()).unwrap());
+    assert_eq!(w.items.len(), 2);
+}
+#[test]
 fn request_uses_native_allocation_and_storage_type() {
     let b = request(8, 1, 42).unwrap();
     assert_eq!(b.len(), 40);

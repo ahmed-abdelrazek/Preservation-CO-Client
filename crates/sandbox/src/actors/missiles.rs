@@ -1,0 +1,221 @@
+//! Native 0x492b93 steers from the last stored point on every flight tick.
+use super::*;
+use crate::projectile::{FRAME_MS, TARGET_HEIGHT, step};
+
+pub(super) struct Track {
+    pub source: [f32; 2],
+    pub offset: [f32; 2],
+    pub heading: f32,
+    frame: u32,
+    pub landed: Option<f32>,
+    pub lost: bool,
+    target: [f32; 2],
+}
+
+impl Track {
+    fn new(source: [f32; 2], target: [f32; 2]) -> Self {
+        Self {
+            source,
+            target,
+            offset: [0.; 2],
+            heading: 0.,
+            frame: 0,
+            landed: None,
+            lost: false,
+        }
+    }
+    pub(super) fn draw_offset(&self, elapsed: std::time::Duration) -> [f32; 2] {
+        let t = (elapsed.as_secs_f32() * 1000. / FRAME_MS as f32 - self.frame as f32).clamp(0., 1.);
+        let dx = self.target[0] - self.source[0];
+        let dy = self.target[1] - self.source[1];
+        let x = (dx - dy) * 32. - self.offset[0];
+        let y = (dx + dy) * 16. + TARGET_HEIGHT - self.offset[1];
+        let f = (step(self.frame + 1) * t / x.hypot(y).max(0.001)).min(1.);
+        [
+            self.offset[0] + x * f,
+            self.offset[1] + y * f - TARGET_HEIGHT,
+        ]
+    }
+    fn advance(&mut self, elapsed: std::time::Duration, target: Option<[f32; 2]>) {
+        if self.landed.is_some() || self.lost {
+            return;
+        }
+        let Some(tile) = target else {
+            self.lost = true;
+            return;
+        };
+        self.target = tile;
+        let dx = self.target[0] - self.source[0];
+        let dy = self.target[1] - self.source[1];
+        let goal = [(dx - dy) * 32., (dx + dy) * 16. + TARGET_HEIGHT];
+        let x = goal[0] - self.offset[0];
+        let y = goal[1] - self.offset[1];
+        let distance = x.hypot(y);
+        self.heading = crate::projectile::rotation([x / 64. + y / 32., y / 32. - x / 64.]);
+        let frame = (elapsed.as_millis() / u128::from(FRAME_MS)).min(300) as u32;
+        let mut travel = 0.;
+        while self.frame < frame {
+            self.frame += 1;
+            travel += step(self.frame);
+            if travel >= distance || self.frame == 300 {
+                self.landed = Some((self.frame * FRAME_MS) as f32 * 0.001);
+                self.offset = goal;
+                return;
+            }
+        }
+        if distance > 0. {
+            self.offset[0] += x * travel / distance;
+            self.offset[1] += y * travel / distance;
+        }
+    }
+}
+
+impl Scene {
+    pub(super) fn steer(&mut self, hero: [f32; 2], now: Instant) {
+        if !self.missiles.is_empty() {
+            self.missiles
+                .retain(|key, _| self.events.iter().any(|e| (e.0, e.1) == *key));
+        }
+        let Some(magic) = self.magic.as_ref() else {
+            return;
+        };
+        for (seq, start, event) in &self.events {
+            let sandbox_net::combat::Event::Spell(p) = event else {
+                continue;
+            };
+            let key = (*seq, *start);
+            if self
+                .missiles
+                .get(&key)
+                .is_some_and(|m| m.landed.is_some() || m.lost)
+            {
+                continue;
+            }
+            let Some(d) = magic.records.get(&(p.skill.into(), p.level.into())) else {
+                continue;
+            };
+            if d.playback() != 2 || !shows_presentation(d) {
+                continue;
+            }
+            let location = |id| {
+                if id == self.local_identity {
+                    Some(hero)
+                } else {
+                    self.records.get(&id).map(|a| {
+                        self.model(a).map_or_else(
+                            || a.position.map(f32::from),
+                            |model| pose(a, model, now, self.death_actions(id)).position,
+                        )
+                    })
+                }
+            };
+            let target = p.targets.first().and_then(|t| location(t.0));
+            let source = p
+                .source_position
+                .map(|a| a.map(f32::from))
+                .or_else(|| location(p.actor));
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.missiles.entry(key) {
+                let Some(source) = source else { continue };
+                if d.projectile().is_none() {
+                    continue;
+                }
+                entry.insert(Track::new(
+                    source,
+                    target.unwrap_or(p.position.map(f32::from)),
+                ));
+            }
+            self.missiles
+                .get_mut(&key)
+                .unwrap()
+                .advance(now.saturating_duration_since(*start), target);
+        }
+    }
+    pub fn missile_pending(&self, key: (u64, Instant)) -> bool {
+        self.missiles
+            .get(&key)
+            .is_some_and(|m| !m.lost && m.landed.is_none())
+    }
+    pub fn missile_delay(&self, key: (u64, Instant)) -> Option<f32> {
+        self.missiles.get(&key).and_then(|m| m.landed)
+    }
+    pub fn tracked_missile(&self, key: (u64, Instant)) -> bool {
+        self.missiles.contains_key(&key)
+    }
+}
+
+#[test]
+fn remote_cast_follows_local_player_and_resolves_each_target_once() {
+    use std::time::Duration;
+    let mut raw = vec![0; 1584];
+    raw[140] = 2;
+    raw[1508..1512].copy_from_slice(b"bolt");
+    let d = sandbox_data::magic::Definition {
+        identity: 1160,
+        level: 3,
+        name: "Bolt".into(),
+        raw,
+    };
+    let catalog = sandbox_data::magic::Catalog {
+        records: [((1160, 3), d)].into(),
+    };
+    let mut scene = Scene {
+        local_identity: 7,
+        magic: Some(std::sync::Arc::new(catalog)),
+        ..Default::default()
+    };
+    let p = sandbox_net::combat::SpellEffect {
+        source_position: Some([10, 10]),
+        actor: 1,
+        position: [0, 0],
+        skill: 1160,
+        level: 3,
+        targets: vec![(7, 100, 0), (8, 40, 0)],
+        raw: vec![],
+    };
+    let start = Instant::now();
+    let key = (42, start);
+    scene
+        .events
+        .push((42, start, sandbox_net::combat::Event::Spell(p.clone())));
+    scene.steer([20., 10.], start + Duration::from_millis(99));
+    assert!(scene.spell_numbers(key, &p).is_empty());
+    assert!(scene.visuals()[0].visible);
+    scene.steer([10., 20.], start + Duration::from_secs(1));
+    let delay = scene.missile_delay(key).unwrap();
+    assert!(delay > 0. && delay < 1.);
+    assert_eq!(
+        scene.spell_numbers(key, &p),
+        vec![(7, 100, delay), (8, 40, delay)]
+    );
+    scene.steer([200., 200.], start + Duration::from_secs(2));
+    assert!(!scene.visuals()[0].visible);
+    assert_eq!(scene.missile_delay(key), Some(delay));
+    scene.events.clear();
+    scene.steer([10., 10.], start + Duration::from_secs(3));
+    assert!(scene.missiles.is_empty());
+}
+#[test]
+fn despawned_target_cannot_restart_a_flight() {
+    let mut track = Track::new([10., 10.], [20., 20.]);
+    track.advance(std::time::Duration::from_millis(33), None);
+    track.advance(std::time::Duration::from_secs(1), Some([11., 11.]));
+    assert!(track.lost && track.landed.is_none());
+}
+
+#[test]
+fn moving_target_changes_heading_without_rewinding_or_reviving() {
+    use std::time::Duration;
+    let mut m = Track::new([10., 10.], [20., 10.]);
+    m.advance(Duration::from_millis(99), Some([20., 10.]));
+    let previous = (m.offset, m.heading);
+    m.advance(Duration::from_millis(100), Some([10., 20.]));
+    assert_eq!(m.offset, previous.0);
+    assert_ne!(m.heading, previous.1);
+    m.advance(Duration::from_millis(132), Some([10., 20.]));
+    assert!(m.offset[0] < previous.0[0]);
+    m.advance(Duration::from_secs(1), Some([10., 20.]));
+    let arrived = m.landed.unwrap();
+    m.advance(Duration::from_secs(2), Some([100., 100.]));
+    assert_eq!(m.landed, Some(arrived));
+    assert_eq!(m.offset, [-320., 210.]);
+}

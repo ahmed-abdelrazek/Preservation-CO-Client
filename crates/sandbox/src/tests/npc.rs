@@ -11,6 +11,27 @@ fn npc(identity: u32, appearance: u16) -> NpcInfo {
 }
 
 #[test]
+fn market_mat_loads_with_a_visible_footprint() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mat = Model::load(&mut assets, 40).unwrap();
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for part in &mat.parts {
+        for (p, _) in mat.vertices(part, 0., 6) {
+            for i in 0..2 {
+                min[i] = min[i].min(p[i]);
+                max[i] = max[i].max(p[i]);
+            }
+        }
+    }
+    eprintln!("Mat bounds {min:?}..{max:?}");
+    assert!(max[0] - min[0] > 32. && max[1] - min[1] > 12.);
+}
+
+#[test]
 fn full_cache_frees_appearances_no_visible_npc_uses() {
     let mut scene = Scene::default();
     scene.failed.extend(0..256);

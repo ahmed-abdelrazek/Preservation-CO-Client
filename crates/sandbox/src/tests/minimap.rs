@@ -1,5 +1,16 @@
 use super::*;
 #[test]
+fn installed_team_markers_load_with_the_map() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let map = Minimap::load(&mut assets, 1002).unwrap().unwrap();
+    for key in FLASH.into_iter().chain(["@team-captain", "@team-mate"]) {
+        assert!(map.images.iter().any(|(name, _)| *name == key), "{key}");
+    }
+}
+#[test]
 fn minimap_starts_on_the_whole_map_not_the_zoomed_crop() {
     let minimap = Minimap::new(Vec::new(), [753.0, 512.0], false);
     assert!(minimap.fitted, "default must show the full map");

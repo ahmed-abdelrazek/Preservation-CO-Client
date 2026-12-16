@@ -6,6 +6,7 @@ use super::{
 };
 use Control::*;
 use sandbox_net::state::{ChatMessage, Snapshot};
+pub(super) use whisper::portrait;
 const CHANNELS: [u16; 6] = [2000, 2004, 2003, 2009, 2001, 2002];
 const COLORS: [[u8; 3]; 8] = [
     [255, 255, 255],
@@ -74,6 +75,7 @@ pub enum Control {
     HelpTrack,
     Heart,
     BroadcastClose,
+    Promote(usize, bool),
     Tab(usize),
     Contact(usize),
     Page(bool),
@@ -176,6 +178,8 @@ pub(super) fn load_art(
         "ad_publish",
         "ad_my",
         "ad_ContactBtn",
+        "ad_urgent5",
+        "ad_frist",
         "CSBottomBG",
         "CSEmotion",
         "CSEmotionBG",
@@ -395,15 +399,25 @@ impl View {
             ((self.height as f32 - h) * 0.5).floor().max(0.),
         ]
     }
+    fn pending_broadcasts(
+        &self,
+    ) -> impl Iterator<Item = &sandbox_net::communication::QueuedBroadcast> {
+        let c = &self.social_ui.comm;
+        self.status.iter().flat_map(move |s| {
+            s.queue.iter().filter(move |r| {
+                c.tab < 2
+                    && r.page == (c.offset / 10) as u32
+                    && (c.tab == 0 || r.sender_id == s.character.identity)
+            })
+        })
+    }
     fn broadcast_rows(&self) -> Vec<(String, String)> {
         let Some(s) = &self.status else { return vec![] };
         let c = &self.social_ui.comm;
         if c.tab < 2 {
-            return s
-                .queue
-                .iter()
-                .filter(|r| r.0 == c.tab as u8 + 1)
-                .map(|r| (r.1.clone(), r.2.clone()))
+            return self
+                .pending_broadcasts()
+                .map(|r| (r.sender.clone(), r.text.clone()))
                 .collect();
         }
         s.broadcasts

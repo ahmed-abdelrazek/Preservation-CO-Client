@@ -72,6 +72,8 @@ fn cancelling_an_attack_discards_unsent_melee_and_bow_but_keeps_other_commands()
     );
 }
 use super::*;
+#[path = "lock_and_team.rs"]
+mod lock_and_team;
 #[test]
 fn entry_requires_ordered_acknowledgements_and_retains_the_server_location() {
     let mut state = Entry::new(42).unwrap();
@@ -130,6 +132,19 @@ fn entry_requires_ordered_acknowledgements_and_retains_the_server_location() {
     let mut state = Entry::new(42).unwrap();
     assert!(state.accept(state.request(clock)).is_err()); // map zero
 }
+#[test]
+fn silent_admission_can_refresh_once_without_reusing_the_redirect() {
+    let target = "127.0.0.1:9958".parse().unwrap();
+    let initial = Login::new(target, None, "Fixture", "user", "password").unwrap();
+    let credentials = initial.creation.as_ref().unwrap();
+    assert!(initial.retry_allowed());
+    let retry = initial.fresh_admission(credentials, false);
+    assert!(!retry.retry_allowed());
+    assert_eq!(retry.packet, initial.packet);
+    assert_eq!(retry.creation.as_ref().unwrap().identity, 0);
+    assert!(!initial.fresh_admission(credentials, true).retry_allowed());
+}
+
 #[test]
 fn client_accepts_loopback_lan_and_other_ip_endpoints_without_a_self_ip_filter() {
     // Validation only; this test never connects to these addresses.
@@ -197,6 +212,244 @@ fn fixture_session(position: [u16; 2]) -> Session {
         chase: Arc::new(Mutex::new(None)),
         grid: Arc::new(Mutex::new(None)),
     }
+}
+#[test]
+fn locked_equipment_can_be_offered_to_a_trade_partner() {
+    use crate::trade::TradePacket;
+    let s = fixture_session([300, 400]);
+    let mut state = s.state.lock().unwrap();
+    state.apply_trade_buddy(crate::friends::TradeBuddyPacket {
+        identity: 55,
+        action: 5,
+        online: true,
+        minutes_left: 0,
+        extra: 0,
+        name: "Partner".into(),
+    });
+    state.apply_trade(
+        TradePacket {
+            action: 3,
+            param: 55,
+        },
+        Some("Partner".into()),
+    );
+    for flags in [1, 3] {
+        let mut raw = [0; 44];
+        raw[38] = flags;
+        state
+            .item(packet::ItemInfo {
+                identity: 1234,
+                kind: 480339,
+                mode: 1,
+                slot: 0,
+                color: 3,
+                raw,
+            })
+            .unwrap();
+        drop(state);
+        s.trade_action(6, 1234).unwrap();
+        let packet = s.commands.lock().unwrap().pop_front().unwrap();
+        assert_eq!(packet, TradePacket::encode(6, 1234));
+        state = s.state.lock().unwrap();
+        assert_eq!(state.trade.own_items, [1234]);
+        state.apply_trade(
+            TradePacket {
+                action: 11,
+                param: 1234,
+            },
+            None,
+        );
+        assert!(state.trade.own_items.is_empty());
+        assert!(state.snapshot().unwrap().items[0].locked());
+    }
+}
+
+#[test]
+fn shop_confirmation_hawk_and_price_round_trip() {
+    let s = fixture_session([300, 400]);
+    assert!(s.send_chat(2104, "大家", "hello").is_err());
+    {
+        let mut state = s.state.lock().unwrap();
+        state.set_booth(555, true, "Fixture".into());
+        state
+            .item(packet::ItemInfo {
+                identity: 1234,
+                kind: 120249,
+                mode: 1,
+                slot: 0,
+                color: 3,
+                raw: [0; 44],
+            })
+            .unwrap();
+    }
+    assert!(s.send_chat(2104, "大家", &"中".repeat(33)).is_err());
+    s.send_chat(2104, "大家", "hello").unwrap();
+    let talk =
+        crate::creation::Talk::decode(&s.commands.lock().unwrap().pop_front().unwrap()).unwrap();
+    assert_eq!((talk.channel, talk.recipient.as_str()), (2104, "大家"));
+    s.state.lock().unwrap().sent_chat(talk).unwrap();
+    let status = s.status(None).unwrap();
+    assert_eq!(status.booth.hawk, "hello");
+    assert!(status.messages.is_empty());
+    for flags in [1, 2, 3] {
+        let mut item = status
+            .items
+            .iter()
+            .find(|i| i.identity == 1234)
+            .unwrap()
+            .clone();
+        item.raw[38] = flags;
+        s.state.lock().unwrap().item(item).unwrap();
+        for kind in [22, 29] {
+            assert_eq!(
+                s.booth_item_action(kind, 1234, 100_000)
+                    .unwrap_err()
+                    .to_string(),
+                crate::booth::LOCK_WARNING
+            );
+        }
+        assert!(s.commands.lock().unwrap().is_empty());
+    }
+    s.state
+        .lock()
+        .unwrap()
+        .item(
+            status
+                .items
+                .iter()
+                .find(|i| i.identity == 1234)
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+    for kind in [22, 29] {
+        assert!(s.booth_item_action(kind, 1234, 0).is_err());
+        s.booth_item_action(kind, 1234, 123456).unwrap();
+        assert!(s.booth_item_action(kind, 1234, 123456).is_err());
+        let ack =
+            crate::items::Action::decode(&s.commands.lock().unwrap().pop_front().unwrap()).unwrap();
+        assert_eq!(
+            (ack.identity, ack.parameter, ack.kind),
+            (1234, 123456, kind.into())
+        );
+        let mut state = s.state.lock().unwrap();
+        assert!(state.booth.items.is_empty());
+        state.item_action(ack).unwrap();
+        assert!(state.booth.pending.is_empty());
+        assert_eq!(state.booth.items[0].is_emoney(), kind == 29);
+        state
+            .item_action(crate::items::Action {
+                kind: 23,
+                parameter: 555,
+                ..ack
+            })
+            .unwrap();
+    }
+    s.booth_item_action(22, 1234, 1).unwrap();
+    let mut state = s.state.lock().unwrap();
+    state
+        .expire_listings(Instant::now() + std::time::Duration::from_secs(9))
+        .unwrap();
+    assert!(state.booth.items.is_empty() && state.booth.pending.is_empty());
+    assert!(!state.snapshot().unwrap().system_notices.is_empty());
+}
+#[test]
+fn arriving_buyer_sees_the_stall_and_cannot_reuse_its_flag() {
+    let s = fixture_session([300, 400]);
+    let flag = packet::NpcInfo {
+        identity: 88,
+        x: 298,
+        y: 400,
+        lookface: 1086,
+        kind: 16,
+        sort: 0,
+        name: None,
+        raw: vec![],
+    };
+    s.entities.lock().unwrap().upsert(flag).unwrap();
+    assert_eq!(s.booth_target(88).unwrap(), [300, 400]);
+    let mut bytes = vec![0; 35];
+    bytes[0] = 35;
+    bytes[2..4].copy_from_slice(&1109u16.to_le_bytes());
+    bytes[4..8].copy_from_slice(&555u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&120249u32.to_le_bytes());
+    bytes[16..18].copy_from_slice(&301u16.to_le_bytes());
+    bytes[18..20].copy_from_slice(&400u16.to_le_bytes());
+    bytes[20..22].copy_from_slice(&406u16.to_le_bytes());
+    bytes[22] = 14;
+    bytes[26..28].copy_from_slice(&[1, 6]);
+    bytes[28..34].copy_from_slice(b"Seller");
+    let mat = packet::NpcInfo::decode(&bytes).unwrap();
+    assert_eq!((mat.x, mat.y, mat.lookface, mat.kind), (301, 400, 406, 14));
+    assert_eq!(mat.name.as_deref(), Some("Seller"));
+    assert_eq!(mat.raw, bytes);
+    bytes[27] = 7;
+    assert!(packet::NpcInfo::decode(&bytes).is_err());
+    s.entities.lock().unwrap().upsert(mat).unwrap();
+    assert!(s.booth_target(88).is_err());
+    assert!(s.booth_open(88).is_err());
+    assert!(s.commands.lock().unwrap().is_empty());
+    s.entities.lock().unwrap().remove_npc(555);
+    s.booth_open(88).unwrap();
+    let q = s.commands.lock().unwrap();
+    let setup = packet::Action::decode(&q[0]).unwrap();
+    let face = packet::Action::decode(&q[1]).unwrap();
+    assert_eq!(
+        (setup.subtype, setup.x, setup.y, setup.facing),
+        (111, 301, 400, 6)
+    );
+    assert_eq!(
+        (face.subtype, face.x, face.y, face.facing),
+        (79, 300, 400, 6)
+    );
+}
+#[test]
+fn owner_booth_blocks_jumps_keeps_actions_and_leaves_with_114() {
+    use crate::movement::Plan;
+    let s = fixture_session([300, 400]);
+    let ack = packet::Action {
+        timestamp: 0,
+        identity: 42,
+        data: 555,
+        x: 301,
+        y: 400,
+        facing: 6,
+        subtype: 111,
+    };
+    s.state.lock().unwrap().booth_action(ack);
+    s.entities
+        .lock()
+        .unwrap()
+        .ensure_booth(ack, "Fixture".into())
+        .unwrap();
+    let jump = || Plan::Jump {
+        epoch: 3,
+        from: [300, 400],
+        to: [302, 400],
+        facing: 6,
+        duration: std::time::Duration::from_millis(500),
+    };
+    assert!(!s.plan(jump()).unwrap());
+    assert!(
+        s.plan(Plan::Face {
+            epoch: 3,
+            facing: 1
+        })
+        .unwrap()
+    );
+    assert!(
+        s.plan(Plan::Social {
+            epoch: 3,
+            action: crate::social::Social::Wave,
+        })
+        .unwrap()
+    );
+    assert_eq!(s.npcs(None).unwrap().npcs[0].lookface, 406);
+    s.booth_close().unwrap();
+    assert!(s.npcs(None).unwrap().npcs.is_empty());
+    assert!(s.plan(jump()).unwrap());
+    let bytes = s.commands.lock().unwrap().pop_front().unwrap();
+    assert_eq!(packet::Action::decode(&bytes).unwrap().subtype, 114);
 }
 #[test]
 fn pickup_queues_stop_and_pickup_packet_without_deadlocking() {

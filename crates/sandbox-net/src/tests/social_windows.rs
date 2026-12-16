@@ -24,6 +24,243 @@ fn test_hero() -> UserInfo {
 }
 
 #[test]
+fn mentor_and_remote_guild_values_are_scoped_to_the_session() {
+    let mut s = State::default();
+    s.initialize(test_hero()).unwrap();
+    let mut p = [0u8; 72];
+    p[0] = 72;
+    p[2..4].copy_from_slice(&2066u16.to_le_bytes());
+    p[4] = 6;
+    p[20] = 52;
+    p[24..28].copy_from_slice(&282u32.to_le_bytes());
+    s.mentor_share(&p).unwrap();
+    let snap = s.snapshot().unwrap();
+    assert_eq!(snap.social.mentor_power, Some((282, 52)));
+    assert!(snap.status_icons.iter().any(|c| c.id == 44));
+    assert!(s.request_guild_name(37));
+    assert!(!s.request_guild_name(37));
+    s.guild_name(37, "Visitors".into());
+    assert_eq!(s.snapshot().unwrap().social.guild_names[&37], "Visitors");
+    p[20..28].fill(0);
+    s.mentor_share(&p).unwrap();
+    assert!(
+        !s.snapshot()
+            .unwrap()
+            .status_icons
+            .iter()
+            .any(|c| c.id == 44)
+    );
+    s.initialize(test_hero()).unwrap();
+    assert!(s.snapshot().unwrap().social.guild_names.is_empty());
+    assert!(s.request_guild_name(37));
+}
+
+#[test]
+fn trade_currency_replies_and_out_of_order_item_failures_are_scoped() {
+    let mut state = State::default();
+    state.initialize(test_hero()).unwrap();
+    state.apply_trade(
+        TradePacket {
+            action: 3,
+            param: 55,
+        },
+        Some("Buyer".into()),
+    );
+    let before = state.snapshot().unwrap().revision;
+    state.sent_trade(6, 11);
+    state.sent_trade(6, 22);
+    assert_ne!(state.snapshot().unwrap().revision, before);
+    for (action, param) in [(9, 500), (14, 100), (8, 750), (12, 200), (11, 11)] {
+        state.apply_trade(TradePacket { action, param }, Some("Unrelated".into()));
+    }
+    let t = &state.trade;
+    assert_eq!(t.partner_name, "Buyer");
+    assert_eq!(t.own_items, [22]);
+    assert_eq!((t.own_silver, t.own_emoney), (500, 100));
+    assert_eq!((t.partner_silver, t.partner_emoney), (750, 200));
+    assert!(!t.partner_accepted);
+    state.apply_trade(
+        TradePacket {
+            action: 10,
+            param: 0,
+        },
+        None,
+    );
+    assert!(state.trade.partner_accepted);
+    for action in [4, 8, 12, 10] {
+        state.apply_trade(TradePacket { action, param: 33 }, None);
+    }
+    assert_eq!(state.trade, Default::default());
+}
+
+#[test]
+fn only_owned_pending_locks_enter_login_review() {
+    let mut s = State::default();
+    s.initialize(test_hero()).unwrap();
+    let mut raw = [0u8; 44];
+    raw[..4].copy_from_slice(&[44, 0, 240, 3]);
+    raw[4] = 87;
+    raw[8] = 22;
+    raw[16] = 1;
+    raw[38] = 3;
+    let item = ItemInfo::decode(&raw).unwrap();
+    let query = s.receive_owned_item(item.clone()).unwrap().unwrap();
+    assert_eq!(&query[..9], &[16, 0, 0, 8, 87, 0, 0, 0, 2]);
+    assert!(s.receive_owned_item(item).unwrap().is_none());
+    let mut msg = query;
+    msg[8] = 4;
+    s.equip_lock_update(&msg).unwrap();
+    assert!(s.snapshot().unwrap().unlocking.contains_key(&87));
+    msg[8] = 3;
+    s.equip_lock_update(&msg).unwrap();
+    assert!(s.snapshot().unwrap().unlocking.is_empty());
+    assert!(!s.snapshot().unwrap().items[0].locked());
+    msg[8] = 0;
+    msg[9] = 1;
+    s.equip_lock_update(&msg).unwrap();
+    assert!(s.snapshot().unwrap().items[0].locked());
+    msg[8] = 1;
+    msg[9] = 3;
+    s.equip_lock_update(&msg).unwrap();
+    assert!(s.snapshot().unwrap().items[0].unlocking());
+    raw[38] = 1;
+    s.item(ItemInfo::decode(&raw).unwrap()).unwrap();
+    msg[8] = 2; // Delayed deadline reply after the lock was restored.
+    s.equip_lock_update(&msg).unwrap();
+    assert!(s.snapshot().unwrap().unlocking.is_empty());
+}
+#[test]
+fn trial_minutes_status_and_list_completion_are_independent() {
+    let mut s = State::default();
+    s.initialize(test_hero()).unwrap();
+    for (action, minutes) in [(5, 4320), (3, 0), (7, 123), (2, 0), (8, 0)] {
+        let mut raw = TradeBuddyPacket::encode(77, action, "Alice").unwrap();
+        raw[10..12].copy_from_slice(&u16::to_le_bytes(minutes));
+        if action == 5 {
+            raw[12..16].copy_from_slice(&321003u32.to_le_bytes());
+        }
+        s.apply_trade_buddy(TradeBuddyPacket::decode(&raw).unwrap());
+    }
+    let social = s.snapshot().unwrap().social;
+    assert!(social.partners_loaded);
+    let p = &social.partners[&77];
+    assert_eq!(p.minutes_left, 123);
+    assert_eq!(p.lookface, 321003);
+    assert!(p.online);
+    assert!(social.friends.is_empty());
+}
+
+#[test]
+fn booth_acks_never_grant_items_or_reopen_another_shop() {
+    let mut s = State::default();
+    s.initialize(test_hero()).unwrap();
+    let item = ItemInfo {
+        identity: 101,
+        kind: 120249,
+        mode: 1,
+        slot: 0,
+        color: 3,
+        raw: [0; 44],
+    };
+    s.item(item.clone()).unwrap();
+    let ack = |kind, parameter| crate::items::Action {
+        kind,
+        parameter,
+        identity: 101,
+        timestamp: 0,
+    };
+    s.booth_action(crate::packet::Action {
+        identity: 1001,
+        data: 45,
+        x: 100,
+        y: 110,
+        subtype: 111,
+        facing: 6,
+        timestamp: 0,
+    });
+    assert!(s.booth.own_booth);
+    s.item_action(ack(29, 15)).unwrap();
+    let listing = s.booth.items[0].clone();
+    assert_eq!(listing.owner_id, 45);
+    assert!(listing.is_emoney());
+    s.item_action(ack(23, 45)).unwrap();
+    assert!(s.booth.items.is_empty());
+    s.set_booth(82, false, "Other".into());
+    s.apply_booth_item(listing.clone());
+    assert!(s.booth.items.is_empty());
+    let mut current = listing.clone();
+    current.owner_id = 82;
+    s.apply_booth_item(current.clone());
+    s.item_action(ack(23, 45)).unwrap();
+    assert_eq!(s.booth.items, [current]);
+    s.storage_clear();
+    s.apply_booth_item(listing);
+    assert!(!s.booth.open);
+    assert_eq!(s.snapshot().unwrap().items, [item]);
+    let req = crate::booth::encode_booth_action(21, 0, 82);
+    assert_eq!(crate::items::Action::decode(&req).unwrap().parameter, 82);
+}
+
+#[test]
+fn list_load_preserves_offline_flag_and_presence_deltas_preserve_names() {
+    let mut state = State::default();
+    state.initialize(test_hero()).unwrap();
+    for (load, online, offline, delete, enemy) in [(15, 12, 13, 14, false), (19, 16, 17, 18, true)]
+    {
+        let mut p =
+            FriendPacket::decode(&FriendPacket::encode(300, load, "Nadia").unwrap()).unwrap();
+        p.lookface = 12;
+        p.extra = 2;
+        let entry = |s: &State| {
+            let social = s.snapshot().unwrap().social;
+            if enemy {
+                social.enemies.get(&300).cloned()
+            } else {
+                social.friends.get(&300).cloned()
+            }
+        };
+        state.apply_friend(p.clone());
+        assert!(!entry(&state).unwrap().online);
+        p.name.clear();
+        p.lookface = 0;
+        p.extra = 0;
+        p.action = online;
+        state.apply_friend(p.clone());
+        let row = entry(&state).unwrap();
+        assert!(row.online);
+        assert_eq!(row.name, "Nadia");
+        assert_eq!(row.rank, Some(12));
+        p.action = offline;
+        state.apply_friend(p.clone());
+        assert!(!entry(&state).unwrap().online);
+        p.action = delete;
+        state.apply_friend(p);
+        assert!(entry(&state).is_none());
+    }
+}
+#[test]
+fn message_board_body_stays_out_of_player_chat() {
+    let mut state = State::default();
+    state.initialize(test_hero()).unwrap();
+    state
+        .talk(Talk {
+            sender_lookface: 0,
+            channel: 2204,
+            color: 0,
+            sender: "Kira".into(),
+            recipient: "Hero".into(),
+            message: "Guild~news".into(),
+            trailer: vec![],
+        })
+        .unwrap();
+    let snap = state.snapshot().unwrap();
+    assert!(snap.messages.is_empty());
+    let body = snap.social.board_body.unwrap();
+    assert_eq!(body.text, "Guild news");
+    state.initialize(test_hero()).unwrap();
+    assert!(state.snapshot().unwrap().social.board_body.is_none());
+}
+#[test]
 fn social_packets_roundtrip_and_reject_invalid_gbk() {
     let fp = FriendPacket::decode(&FriendPacket::encode(77, 15, "Alice").unwrap()).unwrap();
     assert_eq!(

@@ -2,6 +2,7 @@ use super::*;
 impl Session {
     pub fn attack(&self, target: u32) -> Result<()> {
         self.require_alive()?;
+        self.require_mobile()?;
         let movement = self.movement().ok_or("World is not ready")?;
         if self
             .entities
@@ -39,22 +40,20 @@ impl Session {
         if target == movement.identity || target == 0 {
             return Err("Invalid inspection target".into());
         }
-        self.state
+        let mut state = self
+            .state
             .lock()
-            .map_err(|_| "Character state lock failed")?
-            .begin_inspect_equipment(target, name);
-        self.transaction(
-            packet::Action {
-                timestamp: 0,
-                identity: target,
-                data: 0,
-                x: movement.location.x,
-                y: movement.location.y,
-                facing: 0,
-                subtype: 117,
-            }
-            .encode(),
-        )
+            .map_err(|_| "Character state lock failed")?;
+        self.transaction(inspect_request(
+            movement.identity,
+            target,
+            movement.location,
+        ))?;
+        state.begin_inspect_equipment(target, name.clone());
+        drop(state);
+        // The separate profile reply supplies spouse, rank and battle power.
+        let _ = self.request_whisper_profile(&name);
+        Ok(())
     }
     pub fn clear_inspected_equipment(&self) {
         if let Ok(mut state) = self.state.lock() {
@@ -68,6 +67,19 @@ impl Session {
             return Err("Connection is closed".into());
         }
         let movement = self.movement().ok_or("World is not ready")?;
+        let status = self.status(None).ok_or("Character is not ready")?;
+        if movement.step.is_some()
+            || status
+                .attributes
+                .get(&26)
+                .is_none_or(|flags| flags & 0x400 == 0)
+            || status
+                .revive_started
+                .is_none_or(|start| start.elapsed() < Duration::from_secs(20))
+            || (here && !status.has_heaven_blessing())
+        {
+            return Err("Cannot revive at the moment.".into());
+        }
         self.transaction(
             packet::Action {
                 timestamp: 0,
@@ -110,6 +122,7 @@ impl Session {
         reach: u16,
     ) -> Result<()> {
         self.require_alive()?;
+        self.require_mobile()?;
         if !(1..=crate::chase::MAXIMUM_REACH).contains(&reach) {
             return Err("Unsupported attack reach".into());
         }
@@ -217,8 +230,20 @@ impl Session {
         });
         Ok(())
     }
-    pub fn cast(&self, skill: u16, target: u32, position: [u16; 2]) -> Result<()> {
+    pub fn cast_ready(&self) -> bool {
+        self.movement
+            .lock()
+            .is_ok_and(|m| m.casting.ready(Instant::now()))
+    }
+    pub fn cast(
+        &self,
+        skill: u16,
+        target: u32,
+        position: [u16; 2],
+        recovery: Duration,
+    ) -> Result<()> {
         self.require_alive()?;
+        self.require_mobile()?;
         let movement = self.movement().ok_or("World is not ready")?;
         let status = self.status(None).ok_or("Character is not ready")?;
         let learned = status
@@ -236,12 +261,46 @@ impl Session {
         } else {
             position
         };
-        self.transaction(crate::combat::cast(
-            movement.identity,
-            target,
-            position,
-            skill,
-            learned.level,
-        )?)
+        let bytes = crate::combat::cast(movement.identity, target, position, skill, learned.level)?;
+        let mut m = self.movement.lock().map_err(|_| "Movement lock failed")?;
+        if m.snapshot
+            .is_none_or(|current| current.epoch != movement.epoch)
+        {
+            return Err("World changed".into());
+        }
+        if !m.casting.ready(Instant::now()) {
+            return Ok(());
+        }
+        self.transaction(bytes)?;
+        m.casting.queue(recovery);
+        Ok(())
     }
+}
+fn inspect_request(hero: u32, target: u32, location: packet::WorldLocation) -> Vec<u8> {
+    packet::Action {
+        timestamp: 0,
+        identity: hero,
+        data: target,
+        x: location.x,
+        y: location.y,
+        facing: 0,
+        subtype: 117,
+    }
+    .encode()
+}
+#[test]
+fn inspect_target_follows_requester() {
+    let bytes = inspect_request(
+        11,
+        22,
+        packet::WorldLocation {
+            map: 1002,
+            x: 123,
+            y: 234,
+            facing: 0,
+        },
+    );
+    assert_eq!(packet::dword(&bytes, 8).unwrap(), 11);
+    assert_eq!(packet::dword(&bytes, 12).unwrap(), 22);
+    assert_eq!(packet::word(&bytes, 22).unwrap(), 117);
 }

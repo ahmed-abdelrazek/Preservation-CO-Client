@@ -86,6 +86,16 @@ impl Spawn {
             raw: bytes.to_vec(),
         })
     }
+    // Conquer 0x4ea441 passes wire +68 to the role's peerage setter.
+    pub fn noble_rank(&self) -> u32 {
+        if self.identity < 1_000_000 {
+            return 0;
+        }
+        packet::dword(&self.raw, 68)
+            .ok()
+            .filter(|r| crate::nobility::RANKS.contains(r))
+            .unwrap_or(0)
+    }
     pub fn name(&self) -> &str {
         self.names.first().map_or("", String::as_str)
     }
@@ -97,6 +107,10 @@ impl Spawn {
 pub use crate::enums::actors::Motion;
 #[derive(Clone, Debug)]
 pub struct Actor {
+    pub team_leader: u32,
+    pub team_size: u32,
+    pub hawk: String,
+    pub nobility: u32,
     pub spawn: Spawn,
     pub position: [u16; 2],
     pub from: [u16; 2],
@@ -115,6 +129,10 @@ impl Actor {
     }
     pub fn new(spawn: Spawn, now: Instant) -> Self {
         Self {
+            team_leader: 0,
+            team_size: 0,
+            hawk: String::new(),
+            nobility: spawn.noble_rank(),
             position: spawn.position,
             from: spawn.position,
             facing: u16::from(spawn.facing),
@@ -202,7 +220,14 @@ impl Actor {
             return;
         }
         match action.subtype {
-            79 => self.facing = action.facing % 8,
+            79 => {
+                if action.facing <= 7 {
+                    self.facing = action.facing;
+                }
+                if matches!(self.motion, Motion::Social(_)) {
+                    return;
+                }
+            }
             81 => self.motion = Motion::Social(action.data),
             133 => {
                 self.from = self.position;

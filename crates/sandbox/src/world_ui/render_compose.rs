@@ -163,6 +163,7 @@ impl View {
                             | Panel::Shop(_)
                             | Panel::Warehouse(_)
                             | Panel::Improve
+                            | Panel::Embed(_)
                             | Panel::Enchant
                             | Panel::CraftItems
                             | Panel::Compose
@@ -215,8 +216,8 @@ impl View {
             self.draw_communication(&mut image);
             // Software portraits are evidence only; native redraws animate the
             // cached slot patches on the GPU without changing the HUD bitmap.
-            if (self.panel == Some(Panel::Equipment) || self.inventory) && self.portrait.is_some() {
-                for slot in &self.slot_frames {
+            if self.has_item_slots() && (self.portrait.is_some() || !self.gpu_pointer) {
+                for slot in self.slot_frames.iter().filter(|s| !s.modal) {
                     image::imageops::overlay(
                         &mut image,
                         &slot.frames[0],
@@ -246,7 +247,11 @@ impl View {
             self.underlay = Some(image.clone());
             let mut foreground = RgbaImage::new(self.width, self.height);
             let mut has_foreground = false;
-            if self.social_ui.confirming_broadcast || self.social_ui.deleting_name.is_some() {
+            if self.market_modal() {
+                self.draw_market_dialog(&mut foreground);
+                has_foreground = true;
+            } else if self.social_ui.confirming_broadcast || self.social_ui.deleting_name.is_some()
+            {
                 self.draw_broadcast_confirmation(&mut foreground);
                 has_foreground = true;
             } else if self.purchase.is_some() {
@@ -255,13 +260,19 @@ impl View {
             } else if self.drop_confirmation.is_some() {
                 self.draw_drop(&mut foreground);
                 has_foreground = true;
-            } else if let Some((tip, x, y)) = pending_tooltip {
+            }
+            let allow_tip = !self.modal()
+                || matches!(self.hover, Some(Action::UnlockItem(_)))
+                    && self
+                        .market_dialog_buttons()
+                        .iter()
+                        .any(|b| Some(b.0) == self.hover);
+            if allow_tip && let Some((tip, x, y)) = pending_tooltip {
                 image::imageops::overlay(&mut foreground, &tip, i64::from(x), i64::from(y));
                 has_foreground = true;
             }
             self.foreground = has_foreground.then_some(foreground);
-            // A modal confirmation replaces the tooltip, as in the baked chain.
-            self.tooltip = if self.modal() { None } else { gpu_tooltip };
+            self.tooltip = if allow_tip { gpu_tooltip } else { None };
 
             if !self.gpu_pointer && self.drag.as_ref().is_some_and(|d| d.active) {
                 let mut layer = self.foreground.take();

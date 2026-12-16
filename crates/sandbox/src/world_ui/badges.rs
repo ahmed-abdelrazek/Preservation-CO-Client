@@ -2,69 +2,51 @@ use super::*;
 impl View {
     pub(super) fn draw_badge(&self, image: &mut RgbaImage) {
         if let Some(status) = &self.status {
-            let value = sandbox_net::battle_power::calculate(status)
-                .total()
-                .to_string();
-            let glyphs: Vec<&RgbaImage> = value
-                .bytes()
-                .filter_map(|b| {
-                    b.checked_sub(b'0')
-                        .and_then(|i| self.count_b.get(usize::from(i))?.as_ref())
-                })
-                .collect();
-            if glyphs.len() == value.len() && !glyphs.is_empty() {
-                let spacing = -2.0_f32;
-                let base_h = 28.0_f32;
-                let raw_w: f32 = glyphs
-                    .iter()
-                    .map(|g| {
-                        let aspect = if g.height() > 0 {
-                            g.width() as f32 / g.height() as f32
-                        } else {
-                            0.72
-                        };
-                        base_h * aspect
-                    })
-                    .sum::<f32>()
-                    + spacing * (glyphs.len().saturating_sub(1) as f32);
-                let fit = if raw_w > 34.0 { 34.0 / raw_w } else { 1.0 };
-                let target_h = (base_h * fit).max(12.0);
-                let resized: Vec<RgbaImage> = glyphs
-                    .into_iter()
-                    .map(|g| {
-                        let aspect = if g.height() > 0 {
-                            g.width() as f32 / g.height() as f32
-                        } else {
-                            0.72
-                        };
-                        let w = (target_h * aspect).round().max(1.0) as u32;
-                        let h = target_h.round() as u32;
-                        image::imageops::resize(g, w, h, image::imageops::FilterType::Lanczos3)
-                    })
-                    .collect();
-                let total_w = resized.iter().map(|g| g.width() as f32).sum::<f32>()
-                    + spacing * (resized.len().saturating_sub(1) as f32);
-                let mut x = (29.5 - total_w * 0.5).max(1.0);
-                let y = (97.0 - target_h * 0.5).round() as i64;
-                for g in resized {
-                    image::imageops::overlay(image, &g, x.round() as i64, y);
-                    x += g.width() as f32 + spacing;
-                }
-                return;
-            }
-            let width = value
-                .chars()
-                .map(|c| self.number_font.metrics(c, 25.0).advance_width)
-                .sum::<f32>();
-            crate::labels::write_sized(
+            self.draw_power_number(
                 image,
-                &self.number_font,
-                &value,
-                [(29.5 - width * 0.5).max(1.0), 84.5],
-                25.0,
-                [255; 3],
+                sandbox_net::battle_power::calculate(status)
+                    .total()
+                    .to_string(),
+                [0., 65.],
             );
         }
+    }
+    pub(super) fn draw_power_number(&self, image: &mut RgbaImage, value: String, offset: [f32; 2]) {
+        let glyphs: Vec<&RgbaImage> = value
+            .bytes()
+            .filter_map(|b| {
+                b.checked_sub(b'0')
+                    .and_then(|i| self.count_b.get(usize::from(i))?.as_ref())
+            })
+            .collect();
+        if glyphs.len() == value.len() && !glyphs.is_empty() {
+            // Conquer 0x44a106: start at 37 - 7 * digit count, step 40 * 0.3.
+            let mut center = offset[0] + 37. - 7. * glyphs.len() as f32;
+            for glyph in glyphs {
+                let digit =
+                    image::imageops::resize(glyph, 17, 24, image::imageops::FilterType::Lanczos3);
+                image::imageops::overlay(
+                    image,
+                    &digit,
+                    (center - 8.).round() as i64,
+                    (offset[1] + 18.).round() as i64,
+                );
+                center += 12.;
+            }
+            return;
+        }
+        let width = value
+            .chars()
+            .map(|c| self.number_font.metrics(c, 25.0).advance_width)
+            .sum::<f32>();
+        crate::labels::write_sized(
+            image,
+            &self.number_font,
+            &value,
+            [offset[0] + (29.5 - width * 0.5).max(1.0), offset[1] + 19.5],
+            25.0,
+            [255; 3],
+        );
     }
     pub(super) fn draw_battle_power(&self, image: &mut RgbaImage) {
         self.art(image, "Dialog60", 0, 262, 95);

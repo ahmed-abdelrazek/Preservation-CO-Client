@@ -21,49 +21,7 @@ impl Renderer {
                 continue;
             };
             let (center, scale) = *self.status_fit.entry(name.clone()).or_insert_with(|| {
-                let mut alpha_bounds = [
-                    f32::INFINITY,
-                    f32::INFINITY,
-                    f32::NEG_INFINITY,
-                    f32::NEG_INFINITY,
-                ];
-                let mut all_bounds = alpha_bounds;
-                let span = effect.duration.clamp(0.5, 8.);
-                for step in 0..12 {
-                    for batch in crate::world_effects::Model::sample_oriented(
-                        &effect.parts,
-                        &effect.particles,
-                        span * step as f32 / 12.,
-                        true,
-                        0.,
-                    ) {
-                        for (p, _, _) in &batch.vertices {
-                            all_bounds[0] = all_bounds[0].min(p[0]);
-                            all_bounds[1] = all_bounds[1].min(p[1]);
-                            all_bounds[2] = all_bounds[2].max(p[0]);
-                            all_bounds[3] = all_bounds[3].max(p[1]);
-                            if batch.blend == Blend::Alpha {
-                                alpha_bounds[0] = alpha_bounds[0].min(p[0]);
-                                alpha_bounds[1] = alpha_bounds[1].min(p[1]);
-                                alpha_bounds[2] = alpha_bounds[2].max(p[0]);
-                                alpha_bounds[3] = alpha_bounds[3].max(p[1]);
-                            }
-                        }
-                    }
-                }
-                let bounds = if alpha_bounds.iter().all(|v| v.is_finite()) {
-                    alpha_bounds
-                } else {
-                    all_bounds
-                };
-                if bounds.iter().any(|v| !v.is_finite()) {
-                    return ([0., 0.], 1.);
-                }
-                let extent = (bounds[2] - bounds[0]).max(bounds[3] - bounds[1]).max(1.);
-                (
-                    [(bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5],
-                    (cell[2].min(cell[3]) * 0.85 / extent).clamp(0.02, 4.),
-                )
+                super::player_labels::effect_fit(effect, cell[2].min(cell[3]) * 0.85, false)
             });
             let middle = [cell[0] + cell[2] * 0.5, cell[1] + cell[3] * 0.5];
             for batch in crate::world_effects::Model::sample_oriented(
@@ -207,6 +165,11 @@ impl Renderer {
         if seconds < 0.0 || (!looping && seconds >= effect.duration) {
             return;
         }
+        let scale = if name == "Pigeon" {
+            (viewport[0] / 1024.).min(1.)
+        } else {
+            1.
+        };
         let origin = [anchor[0] + effect.offset[0], anchor[1] + effect.offset[1]];
         for batch in crate::world_effects::Model::sample_oriented(
             &effect.parts,
@@ -223,7 +186,7 @@ impl Renderer {
                     .into_iter()
                     .map(|(p, uv, opacity)| Vertex {
                         position: clip(
-                            [origin[0] + p[0], origin[1] + p[1]],
+                            [origin[0] + p[0] * scale, origin[1] + p[1] * scale],
                             (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
                             viewport,
                         ),
@@ -306,6 +269,7 @@ impl Renderer {
         character: &Character,
         time: f32,
         rect: [f32; 4],
+        remote: Option<&sandbox_net::actors::Spawn>,
         draws: &mut Vec<Draw>,
     ) -> Result<()> {
         let viewport = self.logical();
@@ -314,12 +278,25 @@ impl Renderer {
         else {
             return Ok(());
         };
-        let fit = match self.portrait_fit {
-            Some(fit) => fit,
-            None => {
+
+        let fit = if let Some(spawn) = remote {
+            if let Some((cached, fit)) = &self.inspected_fit
+                && cached == spawn
+            {
+                *fit
+            } else {
                 let fit = crate::paperdoll::Fit::new(character)?;
-                self.portrait_fit = Some(fit);
+                self.inspected_fit = Some((spawn.clone(), fit));
                 fit
+            }
+        } else {
+            match self.portrait_fit {
+                Some(fit) => fit,
+                None => {
+                    let fit = crate::paperdoll::Fit::new(character)?;
+                    self.portrait_fit = Some(fit);
+                    fit
+                }
             }
         };
         for batch in crate::paperdoll::sample(character, fit, time) {
@@ -345,7 +322,7 @@ impl Renderer {
                 depth_test: true,
                 depth_write: batch.depth_write,
                 // Outside the complete u32 identity space used by world actors.
-                depth_group: 1_u64 << 32,
+                depth_group: (1_u64 << 32) + u64::from(remote.is_some()),
                 scissor: Some(scissor),
                 blend: batch.blend,
             });

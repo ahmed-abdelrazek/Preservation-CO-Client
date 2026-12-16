@@ -35,6 +35,7 @@ fn fixture() -> Snapshot {
         normal_ko_count: 0,
         revive_started: None,
         broadcasts: Vec::new(),
+        unlocking: Default::default(),
         inspected_equipment: None,
         weather: None,
         social: Default::default(),
@@ -97,6 +98,7 @@ fn native_components_count_equipment_and_doubling_without_bottle_or_arrows() {
             other: 12
         }
     );
+    assert_eq!(equipment(&s.items).total(), 140);
     assert_eq!(calculate(&s).total(), 282);
     s.items[3] = gear(4, 421339); // Native backsword doubles; left slot excluded.
     assert_eq!(calculate(&s).total(), 282);

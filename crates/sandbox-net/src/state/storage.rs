@@ -1,13 +1,15 @@
 use super::*;
 impl State {
-    pub fn storage_begin(&mut self, npc: u32) {
+    pub fn storage_begin(&mut self, npc: u32, sash_slots: Option<usize>) {
         self.warehouse = Some(crate::warehouse::Warehouse {
             npc,
+            sash_slots,
             ..Default::default()
         });
         self.revision = self.revision.wrapping_add(1);
     }
     pub fn storage_clear(&mut self) {
+        self.clear_inspected_equipment();
         if !self.ground.is_empty() {
             self.ground.clear();
             self.revision = self.revision.wrapping_add(1);
@@ -39,9 +41,43 @@ impl State {
         }
         Ok(())
     }
+    pub(crate) fn expire_listings(&mut self, now: std::time::Instant) -> Result<()> {
+        let before = self.booth.pending.len();
+        self.booth
+            .pending
+            .retain(|_, sent| now.saturating_duration_since(*sent).as_secs() < 8);
+        if self.booth.pending.len() != before {
+            self.push_system_notice_at(
+                "No shop confirmation received. Check the item and price.".into(),
+                now,
+            )?;
+        }
+        Ok(())
+    }
     /// Only server acknowledgements change ownership or equipment positions.
     pub fn item_action(&mut self, action: crate::items::Action) -> Result<()> {
+        if self.booth.open
+            && (action.kind == 3 && self.booth.own_booth
+                || matches!(action.kind, 23 | 24) && action.parameter == self.booth.booth_id)
+        {
+            self.booth.pending.remove(&action.identity);
+            self.booth.items.retain(|i| i.item_id != action.identity);
+            self.revision = self.revision.wrapping_add(1);
+        }
         match action.kind {
+            22 | 29 if self.booth.own_booth && self.booth.open && action.parameter > 0 => {
+                if let Some(i) = self.items.get(&action.identity)
+                    && i.slot == 0
+                {
+                    self.booth.upsert_item(crate::booth::BoothItem::listing(
+                        i,
+                        self.booth.booth_id,
+                        action.parameter,
+                        action.kind == 29,
+                    ));
+                    self.revision = self.revision.wrapping_add(1);
+                }
+            }
             9 => {
                 if let Some(w) = &mut self.warehouse
                     && w.npc == action.identity
@@ -52,6 +88,7 @@ impl State {
             }
             3 => {
                 if let Some(item) = self.items.remove(&action.identity) {
+                    self.unlocking.remove(&action.identity);
                     self.revision = self.revision.wrapping_add(1);
                     if [1, 3, 4, 5, 9].contains(&item.slot) {
                         self.appearance_revision = self.appearance_revision.wrapping_add(1);
@@ -109,6 +146,7 @@ impl State {
                     .map(|i| i.identity)
                 {
                     self.items.remove(&id);
+                    self.unlocking.remove(&id);
                     self.revision = self.revision.wrapping_add(1);
                     self.appearance_revision = self.appearance_revision.wrapping_add(1);
                 }

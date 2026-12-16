@@ -32,6 +32,30 @@ pub fn cells(tips: &StatusTips, icons: &[StatusIcon], origin: [f32; 2], now: Ins
             .then(bv.cmp(av))
             .then(a.id.cmp(&b.id))
     });
+    // The clickable rank belongs next to Heaven Blessing, ahead of training.
+    if let Some(index) = shown
+        .iter()
+        .position(|(tip, _)| (36..=43).contains(&tip.id))
+    {
+        let rank = shown.remove(index);
+        let slot = shown.iter().position(|(tip, _)| tip.id == 18).map_or_else(
+            || {
+                shown
+                    .iter()
+                    .position(|(tip, _)| tip.priority <= 1)
+                    .unwrap_or(shown.len())
+            },
+            |i| i + 1,
+        );
+        shown.insert(slot, rank);
+    }
+    if let Some(index) = shown.iter().position(|(tip, _)| tip.id == 44)
+        && let Some(training) = shown.iter().position(|(tip, _)| tip.id == 32)
+        && training < index
+    {
+        let share = shown.remove(index);
+        shown.insert(training, share);
+    }
     shown
         .into_iter()
         .take((place.rows * place.columns) as usize)
@@ -68,7 +92,7 @@ pub fn format_values(format: &str, values: &[u32]) -> String {
             width.push(d);
             chars.next();
         }
-        if chars.peek() == Some(&'u') {
+        if matches!(chars.peek(), Some('u' | 'd')) {
             chars.next();
             let value = values.next().copied().unwrap_or(0);
             let zero = width.starts_with('0');
@@ -118,6 +142,7 @@ pub fn expiry_text(format: &str, date: Calendar) -> String {
 
 pub struct Extra<'a> {
     pub expiry: Option<Calendar>,
+    pub mentor_power: Option<(u32, u32)>,
     pub training_points: u32,
     pub nobility: Option<&'a sandbox_net::battle_power::Nobility>,
 }
@@ -193,7 +218,11 @@ pub fn lines(
     if !tip.name.is_empty() {
         rows.push((tip.name.clone(), WHITE));
     }
-    let value = if tip.format.is_empty() {
+    let value = if tip.id == 44 {
+        extra
+            .mentor_power
+            .map(|(master, shared)| format_values(&tip.format, &[master, shared]))
+    } else if tip.format.is_empty() {
         None
     } else {
         match tip.kind {

@@ -49,6 +49,7 @@ pub struct Preferences {
     pub music: f32,
     pub sound: f32,
     pub show_names: bool,
+    pub full_shadow: bool,
     pub counter: bool,
 }
 struct Allocation {
@@ -73,6 +74,7 @@ impl Default for Preferences {
             music: 1.0,
             sound: 1.0,
             show_names: true,
+            full_shadow: false,
             counter: true,
         }
     }
@@ -100,7 +102,9 @@ impl Preferences {
         };
     }
 }
+mod furniture;
 mod help;
+pub(crate) mod prompt;
 pub struct View {
     help_pages: HashMap<u8, help::Page>,
     xp_dismissed: bool,
@@ -180,6 +184,7 @@ pub struct View {
     art: HashMap<String, Vec<RgbaImage>>,
     cp_shop_width: u32,
     gui: SectionCatalog,
+    no_jump_forms: std::collections::HashSet<u32>,
     font: Arc<fontdue::Font>,
     number_font: Arc<fontdue::Font>,
     count_b: [Option<RgbaImage>; 10],
@@ -212,7 +217,7 @@ impl DragSource {
     fn icon(&self) -> (u32, u16) {
         match self {
             Self::Shortcut { binding, .. } => match binding {
-                crate::hotbar::Binding::Social(_) => (0, 0),
+                crate::hotbar::Binding::Social(_) | crate::hotbar::Binding::Skill(_) => (0, 0),
                 crate::hotbar::Binding::Consumable(kind) => (*kind, 3),
             },
             Self::FooterSkill(_) => unreachable!("footer skills use Magic.Ani"),
@@ -223,6 +228,7 @@ impl DragSource {
     }
 }
 pub struct SlotFrames {
+    pub modal: bool,
     pub rect: [f32; 4],
     pub frames: Vec<RgbaImage>,
 }
@@ -319,6 +325,7 @@ mod button_actions;
 mod crafting;
 mod drag_drop;
 mod input;
+mod inspection;
 mod services;
 mod skills;
 
@@ -327,6 +334,7 @@ mod badges;
 mod confirmation;
 mod draw_controls;
 mod gauges;
+mod item_slots;
 mod panels;
 mod render;
 mod render_compose;
@@ -342,6 +350,14 @@ mod community_actions;
 mod composer;
 mod friends_panel;
 mod guild_panel;
+mod item_lock;
+mod market_checks;
+mod market_dialog;
+pub mod mentor;
+mod mentor_rewards;
+mod nobility;
+mod partner_panel;
+mod social_checks;
 mod social_input;
 mod social_overlays;
 mod social_panels;

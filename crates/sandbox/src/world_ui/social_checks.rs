@@ -1,0 +1,262 @@
+use super::*;
+mod socket_input;
+use sandbox_net::{communication::QueuedBroadcast, friends::MentorEntry, state::mentor::Request};
+impl View {
+    pub(super) fn export_social_checks(&mut self, dir: &std::path::Path) -> Result<()> {
+        let Some(original) = self.status.clone() else {
+            return Ok(());
+        };
+        let ui = std::mem::take(&mut self.social_ui);
+        let panel = self.panel;
+        let old_pointer = (self.hover, self.cursor);
+        let click = |view: &mut Self, a: Action| -> Result<Command> {
+            let (_, rect, _) = view
+                .buttons()
+                .into_iter()
+                .find(|b| b.0 == a)
+                .ok_or_else(|| format!("Missing {a:?}"))?;
+            let [x, y, w, h] = placed_rect(view.panel, view.inventory, view.width, a, rect);
+            let point = [x + w / 2., y + h / 2.];
+            let viewport = [view.width as f32, view.height as f32];
+            if !view.contains(point, viewport) {
+                return Err(format!("World would intercept {a:?}").into());
+            }
+            view.press(point, viewport);
+            if view.hover != Some(a) {
+                return Err(format!("Expected {a:?}, hit {:?}", view.hover).into());
+            }
+            Ok(view.release_at(false))
+        };
+        let open = self.broadcasts_open;
+        let mut s = original.clone();
+        self.panel = None;
+        let inventory = self.inventory;
+        self.inventory = true;
+        self.broadcasts_open = false;
+        s.attributes.insert(4, 100000);
+        self.status = Some(s.clone());
+        self.check_spell_targets()?;
+        self.check_channel_and_socket_input(dir)?;
+        click(self, Action::Silver)?;
+        self.handle_social_text("100");
+        click(self, Action::BoothAgree)?;
+        if !matches!(
+            click(self, Action::BoothAgree)?,
+            Command::DropSilver(_, 100)
+        ) {
+            return Err("Silver drop confirmation".into());
+        }
+        click(self, Action::Credit)?;
+        click(self, Action::BoothPriceCancel)?;
+        self.inventory = false;
+        self.panel = Some(Panel::Settings);
+        let old_shadow = self.preferences.full_shadow;
+        click(self, Action::FullShadow)?;
+        if !self.preferences.full_shadow {
+            return Err("Full shadow selection".into());
+        }
+        click(self, Action::SimpleShadow)?;
+        if self.preferences.full_shadow {
+            return Err("Simple shadow selection".into());
+        }
+        self.preferences.full_shadow = old_shadow;
+        self.panel = Some(Panel::Shortcuts);
+        click(self, Action::Help)?;
+        if self.social_ui.comm.help.as_ref().map(|p| p.id) != Some(25) {
+            return Err("Shortcut Help".into());
+        }
+        click(
+            self,
+            Action::Communication(communication::Control::HelpClose),
+        )?;
+        self.panel = Some(Panel::Settings);
+        click(self, Action::DeleteCharacter)?;
+        click(self, Action::BoothAgree)?;
+        self.handle_social_text("0");
+        click(self, Action::BoothPriceCancel)?;
+        if self.market_modal() || !self.social_ui.digits.0.is_empty() {
+            return Err("Password survived cancel".into());
+        }
+        click(self, Action::Furniture)?;
+        let mut img = RgbaImage::new(self.width, self.height);
+        self.draw_furniture(&mut img);
+        img.save(dir.join("synthetic-furniture.png"))?;
+        click(self, Action::Help)?;
+        if self.social_ui.comm.help.as_ref().map(|p| p.id) != Some(35) {
+            return Err("Furniture Help".into());
+        }
+        click(
+            self,
+            Action::Communication(communication::Control::HelpMore),
+        )?;
+        self.scroll_help(100);
+        click(
+            self,
+            Action::Communication(communication::Control::Help(66)),
+        )?;
+        if self.social_ui.comm.help.as_ref().map(|p| p.id) != Some(66) {
+            return Err("Mining Help index".into());
+        }
+        click(
+            self,
+            Action::Communication(communication::Control::HelpMore),
+        )?;
+        click(self, Action::Communication(communication::Control::Help(8)))?;
+        if self.social_ui.comm.help.as_ref().map(|p| p.id) != Some(8) {
+            return Err("Guild Help index".into());
+        }
+        click(
+            self,
+            Action::Communication(communication::Control::HelpClose),
+        )?;
+        self.panel = Some(Panel::Guild);
+        let mut raw = [0; 40];
+        raw[..5].copy_from_slice(&[40, 0, 82, 4, 7]);
+        raw[20] = 100;
+        raw[21..26].copy_from_slice(b"Owner");
+        let mut guild = sandbox_net::guild::Guild::decode(&raw)?;
+        guild.name = Some("NewGuild".into());
+        guild.members_count = 2;
+        guild.members.push(sandbox_net::guild::GuildMember {
+            name: "Visitor".into(),
+            level: 120,
+            rank: 50,
+            online: true,
+        });
+        s.guild = Some(guild);
+        self.status = Some(s.clone());
+        for (action, title) in [
+            (Action::GuildStatus, "status"),
+            (Action::GuildMembersToggle, "members"),
+            (Action::GuildEdit, "edit"),
+        ] {
+            click(self, action)?;
+            if action == Action::GuildEdit {
+                self.handle_social_text("Meet in Twin City at noon.");
+            }
+            let mut img = RgbaImage::new(260, 465);
+            self.draw_guild_panel(&mut img);
+            img.save(dir.join(format!("synthetic-guild-{title}.png")))?;
+        }
+        if !matches!(
+            click(self, Action::GuildBulletinSave)?,
+            Command::SendChat { channel: 2111, .. }
+        ) {
+            return Err("Guild bulletin channel".into());
+        }
+        click(self, Action::GuildDonateFocus)?;
+        self.handle_social_text("20000");
+        click(self, Action::BoothAgree)?;
+        if !matches!(
+            click(self, Action::BoothAgree)?,
+            Command::GuildAction {
+                action: 11,
+                param: 20000,
+                ..
+            }
+        ) {
+            return Err("Guild donation confirmation".into());
+        }
+        self.panel = None;
+        self.inventory = inventory;
+        self.broadcasts_open = true;
+        s.queue = vec![QueuedBroadcast {
+            page: 0,
+            id: 18,
+            position: 7,
+            sender_id: s.character.identity,
+            sender: "Visitor".into(),
+            points: 5,
+            text: "Meet at the market.".into(),
+        }];
+        self.status = Some(s.clone());
+        let mut img = RgbaImage::new(self.width, self.height);
+        self.draw_communication(&mut img);
+        img.save(dir.join("synthetic-queue.png"))?;
+        for first in [false, true] {
+            click(
+                self,
+                Action::Communication(communication::Control::Promote(0, first)),
+            )?;
+            if !matches!(self.market_agree(),Command::Promote(p) if p.id==18 && p.first==first) {
+                return Err("Missing queue priority confirmation".into());
+            }
+        }
+        self.broadcasts_open = false;
+        self.panel = Some(Panel::Messages);
+        click(self, Action::Communication(communication::Control::Compose))?;
+        let mut img = RgbaImage::new(self.width, self.height);
+        self.draw_communication(&mut img);
+        img.save(dir.join("synthetic-board-compose.png"))?;
+        self.social_ui = Default::default();
+        self.panel = Some(Panel::Friends);
+        if !matches!(
+            click(self, Action::FriendTab(1))?,
+            Command::Guide(Request::List)
+        ) {
+            return Err("Missing mentor list request".into());
+        }
+        for (id, is_mentor, name) in [(777, false, "Visitor"), (778, true, "Teacher")] {
+            s.social.mentors.push(MentorEntry {
+                identity: id,
+                name: name.into(),
+                online: true,
+                is_mentor,
+                lookface: 10421003,
+                level: 122,
+                profession: 15,
+                pk: 0,
+                spouse: String::new(),
+                date: 20261215,
+                shared: 52,
+                contribution: [600, 2, 100],
+            });
+        }
+        s.social.guide.rewards = Some([600, 2, 100]);
+        s.social.guide.today.push(("Visitor".into(), [300, 1, 50]));
+        self.status = Some(s);
+        click(self, Action::Guide(mentor::Control::Select(777)))?;
+        let viewport = [self.width as f32, self.height as f32];
+        if !self.contains([340., 183.], viewport) {
+            return Err("Mentor card click reached ground".into());
+        }
+        let mut img = RgbaImage::new(430, 458);
+        self.draw_guide(&mut img);
+        img.save(dir.join("synthetic-mentor.png"))?;
+        click(self, Action::Guide(mentor::Control::Rewards(false)))?;
+        let mut img = RgbaImage::new(580, 600);
+        if !self.contains([100., 270.], viewport) || self.contains([302., 271.], viewport) {
+            return Err("Mentor reward background or adjacent ground hit incorrectly".into());
+        }
+        self.draw_rewards(&mut img);
+        img.save(dir.join("synthetic-rewards.png"))?;
+        click(self, Action::Guide(mentor::Control::Claim(2)))?;
+        if !matches!(self.market_agree(), Command::Guide(Request::Claim(2))) {
+            return Err("Missing reward confirmation".into());
+        }
+        click(self, Action::Guide(mentor::Control::Rewards(true)))?;
+        click(self, Action::Guide(mentor::Control::Rank(0)))?;
+        click(self, Action::Guide(mentor::Control::ToggleRanking))?;
+        click(self, Action::Guide(mentor::Control::Rank(2)))?;
+        if self.social_ui.guide.choosing_rank || self.ranking().first() != Some(&("Visitor", 50)) {
+            return Err("Incorrect daily mentor contribution ranking".into());
+        }
+        let mut img = RgbaImage::new(580, 600);
+        self.draw_rewards(&mut img);
+        img.save(dir.join("synthetic-today.png"))?;
+        if !self.contains([340., 350.], viewport) {
+            return Err("Ranking background click reached ground".into());
+        }
+        click(self, Action::Guide(mentor::Control::CloseRank))?;
+        click(self, Action::Guide(mentor::Control::CloseRewards))?;
+        if self.contains([100., 270.], viewport) {
+            return Err("Closed rewards still block movement".into());
+        }
+        (self.hover, self.cursor) = old_pointer;
+        self.social_ui = ui;
+        self.panel = panel;
+        self.status = Some(original);
+        self.broadcasts_open = open;
+        Ok(())
+    }
+}

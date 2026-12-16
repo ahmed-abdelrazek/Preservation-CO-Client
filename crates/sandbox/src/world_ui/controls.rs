@@ -102,21 +102,14 @@ impl View {
         self.add_panel_buttons(&mut b);
         if self.inventory {
             b.push((Action::Inventory, [924.0, 447.0, 62.0, 20.0], "Button121"));
+            b.push((Action::InventoryHelp, [799.0, 447.0, 62.0, 20.0], "Button4"));
             b.push((
-                Action::Unavailable("Inventory help"),
-                [799.0, 447.0, 62.0, 20.0],
-                "Button4",
-            ));
-            b.push((
-                Action::Unavailable("Silver transfer"),
-                [825.0, 390.0, 58.0, 20.0],
-                "Button120",
-            ));
-            b.push((
-                Action::Unavailable("CP purchase"),
+                Action::Credit,
                 [814.0, 403.0, 60.0, 36.0],
                 "EmoneyNavigation",
             ));
+            // The top of the CP artwork is transparent. Silver wins the overlap.
+            b.push((Action::Silver, [825.0, 390.0, 58.0, 17.0], "Button120"));
             if let Some(status) = &self.status {
                 for (i, id) in self.bag.0.iter().enumerate() {
                     let Some(item) =
@@ -191,25 +184,7 @@ impl View {
                 }
             }
         }
-        if let Some(inspected) = self
-            .status
-            .as_ref()
-            .and_then(|s| s.inspected_equipment.as_ref())
-        {
-            b.push((Action::CloseInspect, [468.0, 116.0, 13.0, 13.0], ""));
-            for (i, item) in inspected.items.iter().take(16).enumerate() {
-                b.push((
-                    Action::InspectedItem(item.identity),
-                    [
-                        276.0 + (i % 4) as f32 * 48.0,
-                        148.0 + (i / 4) as f32 * 48.0,
-                        40.0,
-                        40.0,
-                    ],
-                    "",
-                ));
-            }
-        }
+        b.extend(self.inspect_controls());
         b.extend(self.tray_buttons());
         b.extend(self.revive_buttons());
         b.extend(self.social_buttons());

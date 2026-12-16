@@ -209,7 +209,8 @@ impl Frontend {
             return Some(Cow::Borrowed(message));
         }
         self.confirmation.as_ref().map(|confirmation|match confirmation {
-            Confirmation::Remember(_)=>Cow::Borrowed("Remember this account? We do not recommend this if you use a public or shared computer."),
+            Confirmation::Training(_,message,_)=>Cow::Borrowed(message.as_str()),
+Confirmation::Remember(_)=>Cow::Borrowed("Remember this account? We do not recommend this if you use a public or shared computer."),
             Confirmation::Clear(name)=>Cow::Owned(format!("Clear the remembered account \"{name}\"?")),
             Confirmation::Exit=>Cow::Borrowed("Are you sure you want to exit?"),
         })

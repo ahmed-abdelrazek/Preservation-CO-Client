@@ -359,6 +359,7 @@ pub(crate) fn run() -> Result<()> {
         spell_stun_until: None,
         online_goal: None,
         pending_pickup: None,
+        pending_booth: None,
         pending_attack: None,
         last_npc_id: None,
         movement_epoch: 0,

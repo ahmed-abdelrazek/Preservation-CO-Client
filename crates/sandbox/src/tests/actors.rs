@@ -53,8 +53,16 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     let mut catalog = sandbox_data::magic::Catalog {
         records: Default::default(),
     };
-    catalog.records.insert((8000, 3), record(1, 0, 800));
+    let mut fire = record(1, 0, 800);
+    fire.raw[1120..1127].copy_from_slice(b"hitstar");
+    fire.raw[1184..1187].copy_from_slice(b"bow");
+    catalog.records.insert((8000, 3), fire);
     catalog.records.insert((1150, 3), record(2, 0, 903));
+    let mut missile = record(2, 0, 903);
+    missile.raw[1508..1512].copy_from_slice(b"bolt");
+    missile.raw[1184..1187].copy_from_slice(b"hit");
+    catalog.records.insert((1160, 3), missile);
+    catalog.records.insert((1230, 3), record(0, 0, 903));
     scene.magic = Some(std::sync::Arc::new(catalog));
     let spell = |skill| sandbox_net::combat::SpellEffect {
         source_position: None,
@@ -65,15 +73,39 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
         targets: vec![(7, 100, 0), (8, 40, 0)],
         raw: Vec::new(),
     };
-    let rapid = scene.spell_numbers(&spell(8000));
+    let mut bolt = spell(1160);
+    bolt.source_position = Some([8, 2]);
+    let delay = scene.spell_numbers((0, Instant::now()), &bolt)[0].2;
+    assert!(delay > 0.);
+    assert_eq!(scene.spell_sounds(&bolt), vec![("hit".into(), delay)]);
+    assert!(
+        scene
+            .spell_numbers((0, Instant::now()), &spell(1230))
+            .is_empty()
+    );
+    let rapid = scene.spell_numbers((0, Instant::now()), &spell(8000));
     assert_eq!(rapid.len(), 5);
     assert!(rapid.iter().all(|n| n.0 == 7));
+    scene.events.push((
+        1,
+        Instant::now(),
+        sandbox_net::combat::Event::Spell(spell(8000)),
+    ));
+    let sounds = scene.spell_sounds(&spell(8000));
+    let impacts = scene.visuals();
+    assert_eq!(sounds.len(), 5);
+    assert_eq!(impacts.len(), 5);
+    for (i, (id, _, time)) in rapid.iter().enumerate() {
+        assert_eq!(sounds[i], ("bow".to_string(), *time));
+        assert_eq!(impacts[i].actor, *id);
+        assert_eq!(impacts[i].delay, *time);
+    }
     assert_eq!(
-        scene.spell_numbers(&spell(1150)),
+        scene.spell_numbers((0, Instant::now()), &spell(1150)),
         vec![(7, 100, 0.), (8, 40, 0.)]
     );
     // Unknown skills fall back to the plain list.
-    assert_eq!(scene.spell_numbers(&spell(9)).len(), 2);
+    assert_eq!(scene.spell_numbers((0, Instant::now()), &spell(9)).len(), 2);
 }
 #[test]
 fn the_active_xp_indicator_is_a_screen_anchored_looping_effect_with_a_steady_clock() {
@@ -188,10 +220,10 @@ fn projectile_spells_fly_from_the_caster_and_hide_after_arrival() {
     // Only playback 2 records produce a missile.
     assert!(
         scene
-            .projectile_visuals(&spell, now, &definition(1))
+            .projectile_visuals(0, &spell, now, &definition(1))
             .is_empty()
     );
-    let flying = scene.projectile_visuals(&spell, now, &definition(2));
+    let flying = scene.projectile_visuals(0, &spell, now, &definition(2));
     assert_eq!(flying.len(), 1);
     let visual = &flying[0];
     assert_eq!(visual.name, "huojian");
@@ -201,6 +233,7 @@ fn projectile_spells_fly_from_the_caster_and_hide_after_arrival() {
     assert!(visual.offset[1] < 0. && visual.offset[1] >= -50.);
     // Well after arrival it is hidden but still reported so its asset loads.
     let landed = scene.projectile_visuals(
+        0,
         &spell,
         now - std::time::Duration::from_secs(30),
         &definition(2),
@@ -217,7 +250,7 @@ fn projectile_spells_fly_from_the_caster_and_hide_after_arrival() {
     };
     assert!(
         scene
-            .projectile_visuals(&unknown, now, &definition(2))
+            .projectile_visuals(0, &unknown, now, &definition(2))
             .is_empty()
     );
 }

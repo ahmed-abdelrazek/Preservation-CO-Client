@@ -121,7 +121,7 @@ fn system_font_weight(
         .ok_or("Font unavailable")??)
 }
 
-fn width_at(font: &fontdue::Font, text: &str, size: f32) -> f32 {
+pub(crate) fn width_at(font: &fontdue::Font, text: &str, size: f32) -> f32 {
     if let Some(width) = crate::unicode_text::width(text, size, crate::unicode_text::Style::Sans) {
         return width;
     }
@@ -220,56 +220,83 @@ pub(crate) fn write_sized(
     text_sized(image, font, &[(value, color)], origin, size);
 }
 
-/// Player label at `scale` physical pixels per logical pixel (see `status_banner_scaled`).
-pub fn image_scaled(character: &Character, scale: f32) -> Result<RgbaImage> {
-    let scale = scale.clamp(1.0, 4.0);
+pub fn player_name_width(name: &str) -> Result<f32> {
+    Ok(width_at(font()?.as_ref(), name, FONT_SIZE))
+}
+pub fn with_guild(
+    base: RgbaImage,
+    guild: &str,
+    rank: &str,
+    hover_name: Option<&str>,
+    scale: f32,
+) -> Result<RgbaImage> {
+    let scale = scale.clamp(1., 4.);
     let size = FONT_SIZE * scale;
     let font = font()?;
-    let mut image = RgbaImage::new(px(256.0, scale), px(40.0, scale));
-    let separator = if character.guild.is_empty() || character.guild_rank.is_empty() {
-        ""
-    } else {
-        " "
-    };
-    let guild_width = width_at(&font, &character.guild, size)
+    let lift = 16.;
+    let rank = if hover_name.is_some() { "" } else { rank };
+    let mut image = RgbaImage::new(base.width(), base.height() + px(lift, scale));
+    image::imageops::overlay(&mut image, &base, 0, i64::from(px(lift, scale)));
+    let separator = if rank.is_empty() { "" } else { " " };
+    let width = width_at(&font, guild, size)
         + width_at(&font, separator, size)
-        + width_at(&font, &character.guild_rank, size);
+        + width_at(&font, rank, size);
     text_sized(
         &mut image,
         &font,
         &[
-            (&character.guild, GUILD_COLOUR),
+            (guild, GUILD_COLOUR),
             (separator, GUILD_COLOUR),
-            (&character.guild_rank, RANK_COLOUR),
+            (rank, RANK_COLOUR),
         ],
-        [(256.0 * scale - guild_width) * 0.5, 0.0],
+        [
+            (256. * scale - hover_name.map_or(width, |name| width_at(&font, name, size))) * 0.5,
+            0.,
+        ],
         size,
     );
+    Ok(image)
+}
+
+pub fn hero_label(character: &Character, scale: f32, hover: bool) -> Result<RgbaImage> {
+    let scale = scale.clamp(1.0, 4.0);
+    let size = FONT_SIZE * scale;
+    let font = font()?;
+    let mut image = RgbaImage::new(px(256., scale), px(27., scale));
     text_sized(
         &mut image,
         &font,
         &[(&character.name, [255, 255, 255])],
         [
             (256.0 * scale - width_at(&font, &character.name, size)) * 0.5,
-            13.0 * scale,
+            0.0,
         ],
         size,
     );
+    let finish = |image| {
+        with_guild(
+            image,
+            &character.guild,
+            &character.guild_rank,
+            hover.then_some(character.name.as_str()),
+            scale,
+        )
+    };
     if character.maximum_health == 0 || character.health == 0 {
-        return Ok(image);
+        return finish(image);
     }
-    fill(&mut image, 102..154, 28..34, scale, Rgba([0, 0, 0, 255]));
+    fill(&mut image, 102..154, 15..21, scale, Rgba([0, 0, 0, 255]));
     let fraction =
         character.health as f32 / character.maximum_health.max(character.health).max(1) as f32;
     let filled_width = (50.0 * fraction).round() as u32;
     fill(
         &mut image,
         103..103 + filled_width,
-        29..33,
+        16..20,
         scale,
         Rgba([34, 190, 62, 255]),
     );
-    Ok(image)
+    finish(image)
 }
 
 pub fn build_banner(server: &str) -> Result<RgbaImage> {

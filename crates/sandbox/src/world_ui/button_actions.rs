@@ -44,11 +44,37 @@ impl View {
         match pressed {
             Some(Action::Entry(Entry::Mall)) => return Command::OpenMall,
             Some(Action::Entry(Entry::Help)) => return self.show_help(20),
-            Some(Action::Entry(entry)) => {
-                return Command::Notice(format!("{} is not available yet.", entry.name()));
+            Some(Action::Entry(Entry::ItemLock)) => return self.toggle_item_lock(),
+            Some(Action::LockSlot) => self.social_ui.lock_item = None,
+            Some(Action::LockSubmit) => self.social_ui.lock_confirm = self.lock_item().cloned(),
+            Some(Action::LockClose) => self.panel = None,
+            Some(Action::Entry(Entry::Mentor)) => {
+                if self.panel == Some(Panel::MentorRewards) {
+                    self.toggle_panel(Panel::MentorRewards);
+                    return Command::None;
+                }
+                return self.open_rewards(false);
             }
-            Some(Action::ShopHelp) => return self.show_help(12),
-            Some(Action::Unavailable("Inventory help")) => return self.show_help(13),
+            Some(Action::ShopHelp) => return self.panel_help(),
+            Some(Action::DeleteCharacter) => return self.open_prompt(prompt::Kind::Delete),
+            Some(Action::Furniture) => self.panel = Some(Panel::Furniture),
+            Some(Action::LayFurniture) => {
+                self.inventory = true;
+                return self.show_help(35);
+            }
+            Some(Action::RemoveFurniture) => {
+                self.panel = None;
+                self.social_ui.removing_furniture = true;
+                return Command::Notice(
+                    "Select furniture to delete. Right-click to cancel.".into(),
+                );
+            }
+            Some(Action::Silver) => return self.open_prompt(prompt::Kind::Silver),
+            Some(Action::Credit) => return self.open_prompt(prompt::Kind::Credit),
+            Some(Action::PromptInput) => {
+                self.social_ui.active_input = Some(social_panels::SocialTextField::Prompt)
+            }
+            Some(Action::InventoryHelp) => return self.show_help(13),
             Some(
                 action @ (Action::CraftMainSlot
                 | Action::CraftMatSlot
@@ -58,6 +84,12 @@ impl View {
                 if let Some(panel) = self.panel {
                     self.craft_ui.click_slot(panel, action);
                 }
+            }
+            Some(Action::CraftPreview) if matches!(self.panel, Some(Panel::Embed(_))) => {
+                return self.submit_embed(true);
+            }
+            Some(Action::CraftSubmit) if matches!(self.panel, Some(Panel::Embed(_))) => {
+                return self.submit_embed(false);
             }
             Some(Action::CraftPreview) if self.panel == Some(Panel::CraftItems) => {
                 if self.craft_ui.fuse_items.is_empty() {
@@ -174,7 +206,7 @@ impl View {
                 return Command::ToggleMinimap(self.minimap_visible);
             }
             Some(Action::InspectEquipment) => {
-                self.inspect_mode = !self.inspect_mode;
+                self.set_inspect_mode(!self.inspect_mode);
                 return Command::ToggleInspect(self.inspect_mode);
             }
             Some(Action::ScreenMoveToggle) => {
@@ -230,6 +262,15 @@ impl View {
                         }
                     }
                 }
+            }
+            Some(Action::InspectHelp) => return self.show_help(4),
+            Some(Action::InspectPowerHelp) => return self.show_help(48),
+            Some(Action::InspectPower) => {
+                self.social_ui.power_target = if self.inspection_power_rect().is_some() {
+                    None
+                } else {
+                    self.inspection().map(|p| p.target)
+                };
             }
             Some(Action::CloseInspect) => {
                 return Command::CloseInspect;
@@ -288,11 +329,7 @@ impl View {
                     && let Some(Panel::Shop(npc)) = self.panel
                     && let Some(s) = &self.status
                 {
-                    return Command::Repair {
-                        revision: s.revision,
-                        npc,
-                        item: id,
-                    };
+                    return self.shop_repair(npc, id, s.revision, false);
                 }
                 let now = std::time::Instant::now();
                 let double = self.last_item_click.is_some_and(|(old, time)| {
@@ -352,18 +389,14 @@ impl View {
             Some(Action::Window800) => return Command::Resize([800, 600]),
             Some(Action::Window1024) => return Command::Resize([1024, 768]),
             Some(Action::Fullscreen | Action::FullscreenAlt) => return Command::Fullscreen,
-            Some(Action::FullShadow) => {
-                return Command::Notice("Full shadows are not available yet.".into());
-            }
+            Some(Action::FullShadow) => self.preferences.full_shadow = true,
+            Some(Action::SimpleShadow) => self.preferences.full_shadow = false,
             Some(Action::Help) => return self.panel_help(),
             Some(Action::BattlePower) => self.battle_power = !self.battle_power,
             Some(Action::CloseBattlePower) => self.battle_power = false,
             Some(Action::BattleHelp) => return self.show_help(48),
             Some(Action::Revive) => return Command::Revive { here: false },
             Some(Action::ReviveHere) => return Command::Revive { here: true },
-            Some(Action::Unavailable(name)) => {
-                return Command::Notice(format!("{name} is not available yet."));
-            }
             Some(other) => {
                 let cmd = self.handle_social_action(other);
                 if !matches!(cmd, Command::None) {

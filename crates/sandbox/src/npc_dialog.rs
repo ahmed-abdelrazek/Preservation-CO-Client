@@ -121,6 +121,7 @@ pub struct View {
     close: [RgbaImage; 2],
     font: std::sync::Arc<fontdue::Font>,
     pub page: Snapshot,
+    progress: String,
     pub input: String,
     pub input_focused: bool,
     pub revision: u64,
@@ -216,6 +217,7 @@ impl View {
                 view.image.save(directory.join("npc-paged-last.png"))?;
             }
         }
+        view.export_progress(assets, directory)?;
         std::fs::write(
             directory.join("npc-layout-checks.json"),
             serde_json::to_vec_pretty(
@@ -273,10 +275,11 @@ impl View {
             pointer: None,
             local_page: 0,
             pages: 1,
+            progress: String::new(),
         })
     }
     pub fn visible(&self) -> bool {
-        self.page.visible || self.page.awaiting
+        self.page.visible
     }
     pub fn hovered(&self) -> bool {
         self.visible() && self.hover.is_some()
@@ -289,6 +292,7 @@ impl View {
             return;
         }
         self.page = page;
+        self.progress.clear();
         self.input.clear();
         self.hover = None;
         self.input_focused = false;
@@ -433,6 +437,7 @@ fn hit(rows: &[(Hit, [f32; 4])], size: (u32, u32), p: [f32; 2], viewport: [f32; 
         .map(|(a, _)| *a)
 }
 
+mod progress;
 mod render;
 use text::*;
 #[cfg(test)]

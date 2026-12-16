@@ -194,6 +194,27 @@ fn take_local_spell_stun_waits_for_spell_impact_and_fires_once() {
             .take_local_spell_stun(&model, now + std::time::Duration::from_millis(300))
             .is_none()
     );
+    if let sandbox_net::combat::Event::Spell(p) = &mut scene.events[0].2 {
+        p.skill = 8000;
+        p.targets.push((42, 1, 0));
+    }
+    scene.spell_stun_triggered.clear();
+    assert!(scene.take_local_spell_stun(&model, now).is_some());
+    assert!(
+        scene
+            .take_local_spell_stun(&model, now + std::time::Duration::from_millis(149))
+            .is_none()
+    );
+    let second = now + std::time::Duration::from_millis(150);
+    assert!(scene.take_local_spell_stun(&model, second).is_some());
+    assert!(scene.take_local_spell_stun(&model, second).is_none());
+    assert_eq!(
+        scene
+            .reaction(400_001, [102., 102.], &model, now)
+            .map(|a| a.0),
+        Some(Action::RapidFire)
+    );
+    assert!(scene.reaction(42, [100., 100.], &model, second).is_none());
 }
 #[test]
 fn msk_map_object_textures_resolve_sibling_dds() {

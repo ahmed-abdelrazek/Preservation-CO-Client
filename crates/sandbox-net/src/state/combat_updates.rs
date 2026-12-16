@@ -123,6 +123,15 @@ impl State {
         }
     }
     pub fn nobility(&mut self, bytes: &[u8]) -> Result<()> {
+        if crate::packet::word(bytes, 4)? != 3 {
+            if self.social.contribution.receive(bytes)? {
+                if crate::packet::word(bytes, 4)? == 1 {
+                    self.push_system_notice("Donation received.".into())?;
+                }
+                self.revision = self.revision.wrapping_add(1);
+            }
+            return Ok(());
+        }
         if let Some(n) = crate::battle_power::Nobility::decode(bytes)?
             && self
                 .character

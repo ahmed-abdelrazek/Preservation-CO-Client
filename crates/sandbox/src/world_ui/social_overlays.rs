@@ -6,7 +6,7 @@ impl View {
         self.draw_composer(image);
 
         // Target-pick banner.
-        if let Some(pick) = self.social_ui.target_pick {
+        if self.social_ui.target_pick == Some(TargetPick::AddPartner) {
             let px = (self.width as f32 - 340.0) * 0.5;
             draw_panel_box(
                 image,
@@ -14,13 +14,7 @@ impl View {
                 PANEL_BORDER,
                 PANEL_BACKGROUND,
             );
-            let label = match pick {
-                TargetPick::AddFriend => "Click a player to add as Friend",
-                TargetPick::TeamInvite => "Click a player to invite to Team",
-                TargetPick::TeamJoin => "Click a player to join their Team",
-                TargetPick::Trade => "Click a player to request Trade",
-                TargetPick::AddPartner => "Click a player to add Trade Partner",
-            };
+            let label = "Click a player to add Trade Partner";
             crate::labels::write_sized(
                 image,
                 &self.font,
@@ -45,109 +39,72 @@ impl View {
             );
         }
 
-        // Incoming prompt banner.
-        if let Some(status) = &self.status
-            && let Some(prompt) = &status.pending_prompt
-        {
-            let px = (self.width as f32 - 320.0) * 0.5;
-            draw_panel_box(
-                image,
-                [px, 42.0, 320.0, 44.0],
-                PANEL_BORDER,
-                PANEL_BACKGROUND,
-            );
-            let text = match prompt {
-                sandbox_net::state::PendingPrompt::FriendRequest { name, .. } => {
-                    format!("{name} wants to add you as Friend")
-                }
-                sandbox_net::state::PendingPrompt::PartnerRequest { name, .. } => {
-                    format!("{name} requests Trade Partner")
-                }
-                sandbox_net::state::PendingPrompt::TeamInvite { name, .. } => {
-                    format!("{name} invites you to join Team")
-                }
-                sandbox_net::state::PendingPrompt::TeamApply { name, .. } => {
-                    format!("{name} applies to join your Team")
-                }
-                sandbox_net::state::PendingPrompt::TradeRequest { name, .. } => {
-                    format!("{name} requests a Trade")
-                }
-            };
-            crate::labels::write_sized(
-                image,
-                &self.font,
-                &text,
-                [px + 12.0, 46.0],
-                12.0,
-                [255, 240, 180],
-            );
-            draw_panel_box(
-                image,
-                [px + 70.0, 62.0, 76.0, 20.0],
-                PANEL_BORDER,
-                BUTTON_BACKGROUND,
-            );
-            crate::labels::write_sized(
-                image,
-                &self.font,
-                "Accept",
-                [px + 86.0, 65.0],
-                12.0,
-                [140, 255, 160],
-            );
-            draw_panel_box(
-                image,
-                [px + 174.0, 62.0, 76.0, 20.0],
-                PANEL_BORDER,
-                BUTTON_BACKGROUND,
-            );
-            crate::labels::write_sized(
-                image,
-                &self.font,
-                "Decline",
-                [px + 190.0, 65.0],
-                12.0,
-                [255, 160, 160],
-            );
-        }
-
-        // Right-edge teammate strip.
-        if let Some(status) = &self.status
-            && status.team.in_team()
-        {
-            let rx = (self.width as f32 - 148.0).max(0.0);
-            for (i, member) in status.team.members.iter().take(5).enumerate() {
-                let ry = 195.0 + i as f32 * 44.0;
-                draw_panel_box(image, [rx, ry, 138.0, 38.0], PANEL_BORDER, PANEL_BACKGROUND);
-                crate::labels::write_sized(
-                    image,
-                    &self.font,
-                    &member.name,
-                    [rx + 8.0, ry + 5.0],
-                    12.0,
-                    [255, 255, 255],
-                );
-                let frac = if member.max_hp > 0 {
-                    (f32::from(member.hp) / f32::from(member.max_hp)).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                fill_rect(image, [rx + 8.0, ry + 24.0, 122.0, 7.0], [35, 10, 10, 240]);
-                fill_rect(
-                    image,
-                    [rx + 8.0, ry + 24.0, 122.0 * frac, 7.0],
-                    [200, 45, 45, 255],
-                );
-            }
-        }
+        self.draw_team_strip(image);
 
         match self.panel {
+            Some(Panel::Furniture) => self.draw_furniture(image),
+            Some(Panel::MentorRewards) => self.draw_rewards(image),
+            Some(Panel::Friends) if self.social_ui.friend_tab == 1 => self.draw_guide(image),
+            Some(Panel::Friends) if self.social_ui.friend_tab == 3 => {
+                self.draw_partner_panel(image)
+            }
             Some(Panel::Friends) => self.draw_friends_panel(image),
+            Some(Panel::Contribution) => self.draw_contribution(image),
             Some(Panel::Team) => self.draw_team_panel(image),
             Some(Panel::Guild) => self.draw_guild_panel(image),
+            Some(Panel::ItemLock) => self.draw_item_lock(image),
             Some(Panel::Trade) => self.draw_trade_panel(image),
             Some(Panel::Booth) => self.draw_booth_panel(image),
             _ => {}
         }
+        if let Some(prompt) = self.status.as_ref().and_then(|s| s.pending_prompt.as_ref()) {
+            use sandbox_net::state::PendingPrompt::*;
+            let text = match prompt {
+                Mentor { name, action, .. } => format!(
+                    "{name} wants to be your {}. OK?",
+                    if *action == 9 { "apprentice" } else { "mentor" }
+                ),
+                Guild { name, invite, .. } => {
+                    if *invite {
+                        format!("Join {name}'s guild?")
+                    } else {
+                        format!("Accept {name} into your guild?")
+                    }
+                }
+                FriendRequest { name, .. } => format!("{name} wants to add you as a friend. OK?"),
+                PartnerRequest { name, .. } => format!("Become trade partners with {name}?"),
+                TradeRequest { name, .. } => format!("{name} wants to trade with you. OK?"),
+                TeamInvite { name, .. } => format!("{name} invites you to join a team. OK?"),
+                TeamApply { name, .. } => format!("{name} wants to join your team. OK?"),
+            };
+            let [x, y, ..] = self.invite_rect();
+            self.art(image, "Dialog15", 0, x as i64, y as i64);
+            self.market_label(image, &text, x + 10., y + 16., [255, 255, 40]);
+            self.market_art(image, self.invite_buttons());
+        }
+    }
+    pub(super) fn invite_rect(&self) -> [f32; 4] {
+        [
+            (self.width as f32 - 290.) * 0.5 + 28.,
+            (self.height as f32 - 110.) * 0.5 - 34.,
+            290.,
+            110.,
+        ]
+    }
+    pub(super) fn invite_buttons(&self) -> trade_panel::Buttons {
+        let [x, y, ..] = self.invite_rect();
+        vec![
+            (Action::MarketBackground, self.invite_rect(), ""),
+            (
+                Action::PromptAccept,
+                [x + 149., y + 72., 39., 22.],
+                "Button150",
+            ),
+            (
+                Action::PromptDecline,
+                [x + 219., y + 72., 39., 22.],
+                "Button151",
+            ),
+        ]
     }
 }

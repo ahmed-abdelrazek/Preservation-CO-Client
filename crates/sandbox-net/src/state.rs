@@ -45,6 +45,8 @@ pub enum OpenDialog {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PendingPrompt {
+    Guild { id: u32, name: String, invite: bool },
+    Mentor { id: u32, name: String, action: u8 },
     FriendRequest { id: u32, name: String },
     PartnerRequest { id: u32, name: String },
     TeamInvite { id: u32, name: String },
@@ -84,6 +86,7 @@ pub struct Snapshot {
     pub broadcasts: Vec<ChatMessage>,
     pub warehouse: Option<crate::warehouse::Warehouse>,
     pub nobility: Option<crate::battle_power::Nobility>,
+    pub unlocking: BTreeMap<u32, u32>,
     pub inspected_equipment: Option<InspectedEquipment>,
     pub weather: Option<packet::Weather>,
     pub social: crate::friends::SocialLists,
@@ -92,7 +95,7 @@ pub struct Snapshot {
     pub booth: crate::booth::BoothState,
     pub pk_mode: u8,
     pub board: crate::communication::Board,
-    pub queue: Vec<(u8, String, String)>,
+    pub queue: Vec<crate::communication::QueuedBroadcast>,
     pub broadcast_rank: Option<(u64, u32)>,
     pub whispers: Vec<WhisperThread>,
     pub blacklist: Vec<String>,
@@ -144,6 +147,9 @@ impl StatusIcon {
 const LUCKY_FLAGS: u64 = 0xC000_0000;
 #[derive(Default)]
 pub struct State {
+    pub(crate) training: crate::session::training::Training,
+    team_scan: Option<std::time::Instant>,
+    team_requests: BTreeMap<(u32, u32), std::time::Instant>,
     status_icons: BTreeMap<u32, StatusIcon>,
     online_training_points: u32,
     system_notices: Vec<SystemNotice>,
@@ -162,7 +168,7 @@ pub struct State {
     proficiencies: BTreeMap<u32, crate::combat::Proficiency>,
     skills: BTreeMap<u16, crate::combat::Skill>,
     guild: Option<crate::guild::Guild>,
-    guild_names: BTreeMap<u32, String>,
+    guild_queries: std::collections::BTreeSet<u32>,
     ground: BTreeMap<u32, crate::ground::Item>,
     messages: Vec<ChatMessage>,
     broadcasts: Vec<ChatMessage>,
@@ -170,6 +176,7 @@ pub struct State {
     sent_chat: Vec<(std::time::Instant, ChatMessage)>,
     warehouse: Option<crate::warehouse::Warehouse>,
     nobility: Option<crate::battle_power::Nobility>,
+    unlocking: BTreeMap<u32, u32>,
     inspected_equipment: Option<InspectedEquipment>,
     pub weather: Option<packet::Weather>,
     social: crate::friends::SocialLists,
@@ -178,7 +185,7 @@ pub struct State {
     pub booth: crate::booth::BoothState,
     pk_mode: Option<u8>,
     board: crate::communication::Board,
-    queue: Vec<(u8, String, String)>,
+    queue: Vec<crate::communication::QueuedBroadcast>,
     broadcast_rank: Option<(u64, u32)>,
     whispers: Vec<WhisperThread>,
     blacklist: Vec<String>,
@@ -249,13 +256,25 @@ impl State {
             }
             return None;
         }
+        if let Some(prev) = self.guild.as_ref().filter(|g| g.identity == guild.identity) {
+            guild.bulletin.clone_from(&prev.bulletin);
+            guild.members.clone_from(&prev.members);
+            guild.allies.clone_from(&prev.allies);
+            guild.enemies.clone_from(&prev.enemies);
+            guild.cursor = prev.cursor;
+        }
         if guild.name.is_none() {
-            guild.name = self.guild_names.get(&guild.identity).cloned().or_else(|| {
-                self.guild
-                    .as_ref()
-                    .filter(|previous| previous.identity == guild.identity)
-                    .and_then(|previous| previous.name.clone())
-            });
+            guild.name = self
+                .social
+                .guild_names
+                .get(&guild.identity)
+                .cloned()
+                .or_else(|| {
+                    self.guild
+                        .as_ref()
+                        .filter(|previous| previous.identity == guild.identity)
+                        .and_then(|previous| previous.name.clone())
+                });
         }
         let missing = guild.name.is_none().then_some(guild.identity);
         if self.guild.as_ref() != Some(&guild) {
@@ -270,8 +289,11 @@ impl State {
         if guild_id == 0 || name.is_empty() {
             return;
         }
-        if self.guild_names.len() < 256 || self.guild_names.contains_key(&guild_id) {
-            self.guild_names.insert(guild_id, name.clone());
+        if (self.social.guild_names.len() < 256 || self.social.guild_names.contains_key(&guild_id))
+            && self.social.guild_names.get(&guild_id) != Some(&name)
+        {
+            self.social.guild_names.insert(guild_id, name.clone());
+            self.revision = self.revision.wrapping_add(1);
         }
         if let Some(guild) = &mut self.guild
             && guild.identity == guild_id
@@ -280,6 +302,12 @@ impl State {
             guild.name = Some(name);
             self.revision = self.revision.wrapping_add(1);
         }
+    }
+    pub(crate) fn request_guild_name(&mut self, id: u32) -> bool {
+        id != 0
+            && !self.social.guild_names.contains_key(&id)
+            && self.guild_queries.len() < 256
+            && self.guild_queries.insert(id)
     }
     pub fn ground(&mut self, item: crate::ground::Item) -> Result<()> {
         match item.action {
@@ -352,6 +380,7 @@ mod character;
 mod chat;
 mod combat_updates;
 mod equipment;
+pub mod mentor;
 mod social;
 mod storage;
 #[cfg(test)]

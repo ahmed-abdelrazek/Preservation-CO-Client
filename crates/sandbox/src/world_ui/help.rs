@@ -1,5 +1,7 @@
 //! Text-only reader for the shipped Help pages. Never run scripts or follow URLs.
 use super::*;
+mod topics;
+use topics::{CHAPTERS, local_topic};
 const HEIGHT: usize = 365;
 const GREY: [u8; 3] = [164, 164, 164];
 #[derive(Clone, Debug, Default)]
@@ -10,12 +12,24 @@ pub(super) struct Page {
 }
 #[derive(Clone, Debug, Default)]
 struct Line {
+    link: Option<u8>,
     text: String,
     color: [u8; 3],
     indent: f32,
     center: bool,
 }
 impl Page {
+    pub(super) fn links(&self) -> impl Iterator<Item = (u8, f32, f32)> + '_ {
+        self.lines.iter().enumerate().filter_map(move |(i, line)| {
+            let top = (i * self.step()) as f32 - self.scroll as f32;
+            let end = (top + self.step() as f32).min(HEIGHT as f32);
+            let start = top.max(0.);
+            if end <= start {
+                return None;
+            }
+            Some((line.link?, start, end - start))
+        })
+    }
     fn step(&self) -> usize {
         if self.id == 50 { 14 } else { 16 }
     }
@@ -31,6 +45,7 @@ impl Page {
         let mut color = GREY;
         let mut center = false;
         let mut indent = 0.;
+        let mut link = None;
         let mut next = true;
         let mut width = 0.;
         for part in html.split('<').take(12000) {
@@ -45,6 +60,21 @@ impl Page {
             }
             if !body {
                 continue;
+            }
+            if element == "a" {
+                // Skip the navigation-only page between account creation and login.
+                link = if tag.contains("help280.htm")
+                    && (id == 68 || id == 69)
+                    && (tag.contains("href='help280.htm'") || tag.contains("href=\"help280.htm\""))
+                {
+                    Some(if id == 68 { 69 } else { 68 })
+                } else {
+                    local_topic(&tag)
+                };
+                next = true;
+            } else if element == "/a" {
+                link = None;
+                next = true;
             }
             if element == "/body" {
                 break;
@@ -90,6 +120,7 @@ impl Page {
                 color = GREY
             }
             let text = raw
+                .replace("&#58853;", " ")
                 .replace("&nbsp;", " ")
                 .replace("&hellip;", "…")
                 .replace("&rdquo;", "”")
@@ -113,8 +144,13 @@ impl Page {
                 let space = advance(' ');
                 if next || width + space + len > 654. || page.lines.is_empty() {
                     page.lines.push(Line {
+                        link,
                         text: word.into(),
-                        color,
+                        color: if link.is_some() {
+                            [100, 224, 255]
+                        } else {
+                            color
+                        },
                         center,
                         indent,
                     });
@@ -152,27 +188,81 @@ pub(super) fn load(
     if let Ok(img) = assets.image("Help/images/index_03.jpg") {
         art.insert("HelpPaper".into(), vec![img]);
     }
-    for id in [
-        0, 3, 4, 5, 6, 8, 10, 11, 12, 13, 14, 17, 19, 20, 22, 26, 28, 30, 31, 32, 40, 41, 44, 48,
-        49, 50, 52, 56, 60,
-    ] {
-        let path = if id == 0 {
-            "Help/Help.html".into()
-        } else {
-            format!("Help/help{id}.htm")
+    let font = crate::labels::chat_row_font().ok();
+
+    let end = 60 + CHAPTERS.len() as u8;
+    for id in 0..=end {
+        let path = match id {
+            0 => "Help/Help.html".into(),
+            1..=60 => format!("Help/help{id}.htm"),
+            _ => format!("Help/help{}.htm", CHAPTERS[usize::from(id - 61)].0),
         };
         if let Ok(bytes) = assets.read(&path) {
-            let font = crate::labels::chat_row_font().ok();
             let page = Page::parse(id, &String::from_utf8_lossy(&bytes), font.as_deref());
             if !page.lines.is_empty() {
                 pages.insert(id, page);
             }
         }
     }
+    let ids: std::collections::HashSet<_> = pages.keys().copied().collect();
+    for page in pages.values_mut() {
+        for line in &mut page.lines {
+            line.link = line.link.filter(|id| ids.contains(id));
+        }
+    }
+    // Build a local topic index without executing scripts or following URLs.
+    let mut topics = Vec::new();
+    for id in 1..=end {
+        if matches!(id, 7 | 9 | 43) {
+            continue; // Duplicate Status and Equipment pages, and an empty page.
+        }
+        if let Some(title) = pages
+            .get(&id)
+            .and_then(|p| p.lines.iter().find(|l| !l.text.trim().is_empty()))
+        {
+            topics.push(Line {
+                text: if id > 60 {
+                    CHAPTERS[usize::from(id - 61)].1.into()
+                } else {
+                    title.text.clone()
+                },
+                color: [100, 224, 255],
+                indent: 16.,
+                center: false,
+                link: Some(id),
+            });
+        }
+    }
+    // Keep the introduction readable as a separate topic so the scrollbar
+    // spans just the directory, even when the introduction wraps heavily.
+    if let Some(mut intro) = pages.remove(&0) {
+        intro.id = end + 1;
+        topics.insert(
+            0,
+            Line {
+                text: "Introduction".into(),
+                color: [100, 224, 255],
+                indent: 16.,
+                link: Some(intro.id),
+                ..Default::default()
+            },
+        );
+        pages.insert(intro.id, intro);
+    }
+    pages.insert(
+        0,
+        Page {
+            lines: topics,
+            ..Default::default()
+        },
+    );
     pages
 }
 impl View {
-    pub(super) fn show_help(&mut self, id: u8) -> Command {
+    pub fn help_open(&self) -> bool {
+        self.social_ui.comm.help.is_some()
+    }
+    pub fn show_help(&mut self, id: u8) -> Command {
         self.revision = self.revision.wrapping_add(1);
         let Some(page) = self
             .help_pages
@@ -187,15 +277,21 @@ impl View {
     }
     pub(super) fn panel_topic(panel: Option<Panel>) -> u8 {
         match panel {
+            Some(Panel::Contribution) => 54,
             Some(Panel::Trade) => 14,
             Some(Panel::Friends) => 5,
             Some(Panel::Team) => 6,
             Some(Panel::Guild) => 8,
             Some(Panel::Settings) => 19,
+            Some(Panel::Furniture) => 35,
+            Some(Panel::Shortcuts) => 25,
+            Some(Panel::Shop(sandbox_net::items::MALL_ID)) => 45,
+            Some(Panel::Shop(_)) => 12,
             Some(Panel::Equipment) => 4,
             Some(Panel::Skills) => 10,
             Some(Panel::Proficiencies) => 11,
             Some(Panel::Warehouse(_)) => 17,
+            Some(Panel::Embed(_)) => 24,
             Some(Panel::Improve) => 22,
             Some(Panel::Enchant) => 44,
             Some(Panel::CraftItems) => 41,
@@ -206,7 +302,12 @@ impl View {
         }
     }
     pub(super) fn panel_help(&mut self) -> Command {
-        self.show_help(Self::panel_topic(self.panel))
+        let id = match self.panel {
+            Some(Panel::Friends) if self.social_ui.friend_tab == 3 => 56,
+            Some(Panel::Booth) if !self.vending() => 29,
+            _ => Self::panel_topic(self.panel),
+        };
+        self.show_help(id)
     }
     pub(super) fn help_origin(&self) -> [f32; 2] {
         [
@@ -315,6 +416,11 @@ mod tests {
         let mut assets = Assets::open(&root).unwrap();
         let pages = load(&mut assets, &mut HashMap::new());
         for (id, title) in [
+            (35, "Furniture"),
+            (45, "Shopping Mall"),
+            (56, "Trade Partner"),
+            (8, "Guild"),
+            (25, "Set Hotkeys"),
             (50, "The Whisper Chat Window"),
             (14, "Trade Window"),
             (31, "Black List"),
@@ -327,5 +433,16 @@ mod tests {
             );
         }
         assert!(pages[&14].max() > 0);
+        assert!(pages[&68].lines.iter().any(|l| l.link == Some(69)));
+        assert!(pages[&69].lines.iter().any(|l| l.link == Some(68)));
+        let mut index = pages[&0].clone();
+        assert!(index.links().any(|(id, _, _)| id == 8));
+        index.scroll = index.max();
+        assert!(index.links().any(|(id, _, _)| {
+            pages[&id]
+                .lines
+                .iter()
+                .any(|line| line.text.starts_with("Mining"))
+        }));
     }
 }

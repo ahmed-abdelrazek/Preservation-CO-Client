@@ -32,6 +32,9 @@ impl View {
         }
         true
     }
+    pub(super) fn broadcast_row_y(&self) -> f32 {
+        self.chat_slider_knob_rect()[1] - 16.
+    }
     pub fn highlight_chat(&mut self, alt: bool) {
         let row = if alt
             && !self.modal()
@@ -39,7 +42,7 @@ impl View {
             && self.cursor[0] >= 0.
             && self.cursor[0] < self.width as f32
         {
-            let y = self.chat_slider_knob_rect()[1] - 16.;
+            let y = self.broadcast_row_y();
             if (y..y + 14.).contains(&self.cursor[1]) {
                 Some(self.chat_lines)
             } else {
@@ -72,7 +75,7 @@ impl View {
         let ceiling = knob[1] + knob[3];
         let font = crate::labels::chat_row_font().unwrap_or_else(|_| self.font.clone());
         if let Some(msg) = s.broadcasts.last() {
-            let y = knob[1] - 16.;
+            let y = self.broadcast_row_y();
             if self.social_ui.highlighted_row == Some(self.chat_lines) {
                 border_rgba(
                     image,

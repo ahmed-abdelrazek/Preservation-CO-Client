@@ -115,12 +115,16 @@ impl View {
         Some(Command::None)
     }
     pub fn modal(&self) -> bool {
-        self.drop_confirmation.is_some()
+        self.market_modal()
+            || self.drop_confirmation.is_some()
             || self.purchase.is_some()
             || self.social_ui.confirming_broadcast
             || self.social_ui.deleting_name.is_some()
     }
     pub fn accept(&mut self) -> Command {
+        if self.market_modal() {
+            return self.handle_social_action(Action::BoothAgree);
+        }
         if self.social_ui.confirming_broadcast || self.social_ui.deleting_name.is_some() {
             self.revision = self.revision.wrapping_add(1);
             return self.handle_social_action(Action::BroadcastAccept);
@@ -183,15 +187,34 @@ impl View {
     pub fn repair_cursor(&self) -> bool {
         Self::repair_cursor_active(self.repair, self.panel)
     }
+    pub(super) fn storage_size(&self, id: u32) -> (f32, f32) {
+        self.sash_rows(id)
+            .map_or((270., 438.), |rows| (164., 98. + 42. * (rows - 1) as f32))
+    }
+    pub(super) fn sash_rows(&self, id: u32) -> Option<usize> {
+        let item = self
+            .status
+            .as_ref()?
+            .items
+            .iter()
+            .find(|i| i.identity == id && i.slot == 0)?;
+        sandbox_net::warehouse::sash_capacity(item.kind).map(|n| n / 3)
+    }
     pub fn service(&self) -> Option<u32> {
-        if self.panel == Some(Panel::Shop(sandbox_net::items::MALL_ID)) {
+        if self.panel == Some(Panel::Shop(sandbox_net::items::MALL_ID))
+            || matches!(self.panel,Some(Panel::Warehouse(id)) if self.sash_rows(id).is_some())
+        {
             return None;
         }
-        if let Some(Panel::Shop(id) | Panel::Warehouse(id)) = self.panel {
+        if let Some(Panel::Shop(id) | Panel::Warehouse(id) | Panel::Embed(id)) = self.panel {
             Some(id)
         } else {
             None
         }
+    }
+    pub fn open_embed(&mut self, npc: u32) {
+        self.open_improve();
+        self.panel = Some(Panel::Embed(npc));
     }
     pub fn open_improve(&mut self) {
         self.repair = false;
@@ -319,6 +342,14 @@ impl View {
                         );
                     }
                     items.extend(gems);
+                }
+                let Some(status) = &self.status else {
+                    return Command::None;
+                };
+                if let Err(reason) =
+                    sandbox_net::items::composition::validate(&status.items, &items)
+                {
+                    return Command::Notice(reason.into());
                 }
                 for slot in &mut self.craft_ui.compose_slots[1..] {
                     *slot = None;

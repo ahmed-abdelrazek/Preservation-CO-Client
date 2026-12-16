@@ -43,6 +43,7 @@ impl Bar {
         if let Some((_, _, path)) = &self.profile {
             let slots = self.slots.map(|slot| match slot {
                 Some(Binding::Social(a)) => serde_json::json!({"action":a.id()}),
+                Some(Binding::Skill(id)) => serde_json::json!({"skill":id}),
                 Some(Binding::Consumable(kind)) => serde_json::json!({"item":kind}),
                 None => serde_json::Value::Null,
             });
@@ -99,6 +100,8 @@ fn decode(bytes: &[u8]) -> Result<[Option<Binding>; 10]> {
             Some(Binding::Social(
                 Social::from_id(id.try_into()?).ok_or("Unknown shortcut action")?,
             ))
+        } else if let Some(id) = slot["skill"].as_u64().filter(|id| *id > 0) {
+            Some(Binding::Skill(id.try_into()?))
         } else if let Some(id) = slot["item"].as_u64().filter(|id| *id > 0) {
             Some(Binding::Consumable(id.try_into()?))
         } else {

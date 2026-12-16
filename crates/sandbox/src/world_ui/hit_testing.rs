@@ -37,6 +37,7 @@ impl View {
             .tray_buttons()
             .into_iter()
             .chain(self.revive_buttons())
+            .chain(self.team_strip_buttons())
             .any(|(a, r, _)| {
                 inside(
                     full,
@@ -47,7 +48,18 @@ impl View {
             return true;
         }
         let width = logical_width(viewport);
-        if inside(full, self.broadcast_button_rect())
+        if self
+            .status_cells()
+            .iter()
+            .any(|cell| inside(full, cell.rect))
+            || self.market_modal()
+            || self.market_contains(full)
+            || self
+                .status
+                .as_ref()
+                .is_some_and(|s| s.pending_prompt.is_some())
+                && inside(full, self.invite_rect())
+            || inside(full, self.broadcast_button_rect())
             || inside(full, self.chat_slider_knob_rect())
             || !self.inventory && inside(full, self.path_button_rect(width))
             || self
@@ -58,11 +70,10 @@ impl View {
             || self
                 .path_sub_menu_rect(width, logical_height(viewport))
                 .is_some_and(|r| inside(full, r))
+            || self.inspection().is_some() && inside(full, self.inspection_rect())
             || self
-                .status
-                .as_ref()
-                .is_some_and(|s| s.inspected_equipment.is_some())
-                && inside(full, [266.0, 110.0, 220.0, 276.0])
+                .inspection_power_rect()
+                .is_some_and(|rect| inside(full, rect))
         {
             return true;
         }
@@ -107,10 +118,13 @@ impl View {
                         | Panel::Shop(_)
                         | Panel::Warehouse(_)
                         | Panel::Improve
+                        | Panel::Embed(_)
                         | Panel::Enchant
                         | Panel::CraftItems
                         | Panel::Compose => {
                             let (w, h) = match panel {
+                                Panel::Warehouse(id) => self.storage_size(id),
+                                Panel::Embed(_) => (192., 226.),
                                 Panel::Improve | Panel::Enchant => (190.0, 186.0),
                                 Panel::CraftItems => (264.0, 306.0),
                                 Panel::Compose => (224.0, 252.0),
@@ -120,35 +134,21 @@ impl View {
                         }
                         Panel::Settings => [327.0, 237.0 + extra * 0.5, 370.0, 294.0],
                         Panel::Shortcuts => [312.0, 239.0 + extra * 0.5, 400.0, 290.0],
-                        Panel::Friends => [
-                            280.0,
-                            120.0,
-                            if self.social_ui.friend_info_open {
-                                500.0
-                            } else {
-                                280.0
-                            },
-                            302.0,
-                        ],
-                        Panel::Team => [300.0, 140.0, 260.0, 240.0],
-                        Panel::Guild => [
-                            260.0,
-                            110.0,
-                            if self.social_ui.guild_members_open {
-                                578.0
-                            } else {
-                                360.0
-                            },
-                            300.0,
-                        ],
-                        Panel::Trade => [250.0, 100.0, 350.0, 330.0],
+                        Panel::Furniture | Panel::Friends | Panel::MentorRewards => [0.; 4],
+                        Panel::Team => [0.; 4],
+                        Panel::Guild => [0.; 4],
+                        Panel::Trade => [0.; 4],
+                        Panel::Contribution => [0.; 4],
                         Panel::Messages => [0.; 4],
-                        Panel::Booth => [250.0, 100.0, 340.0, 286.0],
+                        Panel::ItemLock | Panel::Booth => [0.; 4],
                     },
                 )
             })
     }
     pub(super) fn buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
+        if self.market_modal() {
+            return self.market_dialog_buttons();
+        }
         if self.social_ui.confirming_broadcast || self.social_ui.deleting_name.is_some() {
             return self.broadcast_buttons();
         }

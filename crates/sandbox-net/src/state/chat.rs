@@ -1,5 +1,9 @@
 use super::*;
 impl State {
+    pub(crate) fn invalidate_queue(&mut self) {
+        self.queue.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
     /// Native Conquer.exe CGameMsg (0x47d43b / 0x47c29f / 0x47ac60): 3 top-left
     /// system slots with 15s lifetime; repeating an active notice flashes it
     /// red/black for 3s instead of adding a duplicate entry.
@@ -34,7 +38,29 @@ impl State {
     pub fn push_system_notice(&mut self, text: String) -> Result<()> {
         self.push_system_notice_at(text, std::time::Instant::now())
     }
+    pub(crate) fn blocked_hawk(&self, name: &str) -> bool {
+        self.blacklist.iter().any(|n| n.eq_ignore_ascii_case(name))
+    }
+    // Conquer stores channel 2104 on the actor, outside chat history.
+    pub(crate) fn local_hawk(&mut self, talk: &crate::creation::Talk) -> bool {
+        if self
+            .character
+            .as_ref()
+            .is_none_or(|c| c.name != talk.sender)
+        {
+            return false;
+        }
+        if self.booth.own_booth && self.booth.hawk != talk.message {
+            self.booth.hawk = talk.message.replace('~', " ");
+            self.revision = self.revision.wrapping_add(1);
+        }
+        true
+    }
     pub(crate) fn sent_chat(&mut self, talk: crate::creation::Talk) -> Result<()> {
+        if talk.channel == 2104 {
+            self.local_hawk(&talk);
+            return Ok(());
+        }
         let previous = self.message_sequence;
         self.record_chat(talk)?;
         if previous != self.message_sequence
@@ -108,11 +134,14 @@ impl State {
             }
             2050 => {
                 packet::sized(bytes, 2050, 12)?;
-                if bytes[4] != 3 {
-                    return Ok(());
-                }
-                self.broadcast_rank =
-                    Some((self.revision.wrapping_add(1), packet::dword(bytes, 8)?));
+                let rank = packet::dword(bytes, 8)?;
+                let place = match bytes[4] {
+                    3 | 5 => rank,
+                    4 => 1,
+                    _ => return Ok(()),
+                };
+                self.queue.clear();
+                self.broadcast_rank = Some((self.revision.wrapping_add(1), place));
             }
             2051 => crate::communication::queue(bytes, &mut self.queue)?,
             _ => return Ok(()),
@@ -146,19 +175,17 @@ impl State {
             recipient: talk.recipient,
             text,
         };
-        if talk.channel == 2105
+        if (2201..=2205).contains(&msg.channel) {
+            self.social.board_body = Some(msg);
+            self.revision = self.revision.wrapping_add(1);
+            return Ok(());
+        }
+        if talk.channel == 2111
             && let Some(guild) = &mut self.guild
         {
             guild.bulletin = msg.text.clone();
         }
-        if talk.channel == 2104
-            && self
-                .character
-                .as_ref()
-                .is_some_and(|c| c.name == msg.sender)
-        {
-            self.booth.hawk = msg.text.clone();
-        }
+
         if talk.channel == 2001 {
             let hero_name = self.character.as_ref().map_or("", |c| c.name.as_str());
             let incoming = !msg.sender.is_empty() && msg.sender != hero_name;
@@ -172,6 +199,7 @@ impl State {
             }
         }
         if talk.channel == 2500 {
+            self.queue.clear();
             if self.broadcasts.len() >= 32 {
                 self.broadcasts.remove(0);
             }

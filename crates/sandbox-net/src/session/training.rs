@@ -1,0 +1,179 @@
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offer {
+    Start(u32),
+    Settle {
+        trained: u16,
+        remaining: u16,
+        level: u16,
+        fraction: u32,
+    },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrainingEvent {
+    Offer(Offer),
+    Logout,
+    Denied,
+}
+#[derive(Default)]
+pub(crate) struct Training {
+    event: Option<TrainingEvent>,
+    offered: Option<Offer>,
+    starting: bool,
+}
+
+fn request(action: u16) -> Vec<u8> {
+    let mut b = vec![0; 12];
+    b[..2].copy_from_slice(&12u16.to_le_bytes());
+    b[2..4].copy_from_slice(&2044u16.to_le_bytes());
+    b[4..6].copy_from_slice(&action.to_le_bytes());
+    b
+}
+impl Training {
+    fn receive(&mut self, b: &[u8]) -> Result<Option<Vec<u8>>> {
+        let event = match packet::word(b, 2)? {
+            2044 if b.len() == 12 => {
+                packet::sized(b, 2044, 12)?;
+                match packet::word(b, 4)? {
+                    0 => TrainingEvent::Offer(Offer::Start(packet::dword(b, 8)?)),
+                    1 if self.starting => TrainingEvent::Logout,
+                    2 => {
+                        *self = Self::default();
+                        return Ok(Some(request(3)));
+                    }
+                    5 => TrainingEvent::Denied,
+                    _ => return Ok(None),
+                }
+            }
+            2043 if b.len() == 16 => {
+                packet::sized(b, 2043, 16)?;
+                TrainingEvent::Offer(Offer::Settle {
+                    trained: packet::word(b, 4)?,
+                    remaining: packet::word(b, 6)?,
+                    level: packet::word(b, 8)?,
+                    fraction: packet::dword(b, 12)?,
+                })
+            }
+            _ => return Err("Invalid training response".into()),
+        };
+        self.event = Some(event);
+        self.offered = if let TrainingEvent::Offer(o) = event {
+            Some(o)
+        } else {
+            None
+        };
+        self.starting = false;
+        Ok(None)
+    }
+    fn confirm(&mut self, offer: Offer) -> Result<Vec<u8>> {
+        if self.offered != Some(offer) {
+            return Err("Training information has changed".into());
+        }
+        self.offered = None;
+        self.starting = matches!(offer, Offer::Start(_));
+        Ok(request(if self.starting { 1 } else { 4 }))
+    }
+}
+impl Worker {
+    pub(super) fn training_preview(&self) -> Result<()> {
+        self.state
+            .lock()
+            .map_err(|_| "Character lock failed")?
+            .training = Training::default();
+        self.send(request(3))
+    }
+    pub(super) fn training_response(&self, b: &[u8]) -> Result<()> {
+        let next = self
+            .state
+            .lock()
+            .map_err(|_| "Character lock failed")?
+            .training
+            .receive(b)?;
+        if let Some(bytes) = next {
+            self.send(bytes)?;
+        }
+        Ok(())
+    }
+}
+impl Session {
+    pub fn revisit_training(&self, offer: Offer) {
+        if let Ok(mut s) = self.state.lock()
+            && s.training.offered == Some(offer)
+        {
+            s.training.event = Some(TrainingEvent::Offer(offer));
+        }
+    }
+    pub fn take_training_event(&self) -> Option<TrainingEvent> {
+        self.state.lock().ok()?.training.event.take()
+    }
+    pub fn training_request(&self, offer: Option<Offer>) -> Result<()> {
+        self.require_alive()?;
+        let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let s = state.snapshot().ok_or("Character not ready")?;
+        if s.trade.open || s.booth.own_booth {
+            return Err("Finish trading before training.".into());
+        }
+        if !matches!(offer, Some(Offer::Settle { .. })) && !s.has_heaven_blessing() {
+            return Err("Offline training requires Heaven's Blessing.".into());
+        }
+        let training = &mut state.training;
+        if training.starting {
+            return Err("Waiting for the server to start training.".into());
+        }
+        let bytes = if let Some(o) = offer {
+            training.confirm(o)?
+        } else {
+            *training = Training::default();
+            request(0)
+        };
+        if let Err(err) = self.transaction(bytes) {
+            *training = Training::default();
+            return Err(err);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn start_requires_confirmation_and_acknowledgement() {
+        let mut t = Training::default();
+        t.receive(&request(1)).unwrap();
+        assert_eq!(t.event, None);
+        let mut b = request(0);
+        b[8..12].copy_from_slice(&900u32.to_le_bytes());
+        t.receive(&b).unwrap();
+        let o = Offer::Start(900);
+        assert_eq!(t.event.take(), Some(TrainingEvent::Offer(o)));
+        assert_eq!(
+            t.confirm(o).unwrap(),
+            [12, 0, 252, 7, 1, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert!(t.confirm(o).is_err());
+        t.receive(&request(1)).unwrap();
+        assert_eq!(t.event, Some(TrainingEvent::Logout));
+    }
+    #[test]
+    fn preview_does_not_claim_rewards() {
+        let mut t = Training::default();
+        assert_eq!(t.receive(&request(2)).unwrap(), Some(request(3)));
+        let b = [16, 0, 251, 7, 123, 0, 45, 0, 99, 0, 0, 0, 16, 39, 0, 0];
+        for i in 0..16 {
+            assert!(t.receive(&b[..i]).is_err());
+        }
+        assert!(t.receive(&b).unwrap().is_none());
+        let o = Offer::Settle {
+            trained: 123,
+            remaining: 45,
+            level: 99,
+            fraction: 10000,
+        };
+        assert_eq!(t.event, Some(TrainingEvent::Offer(o)));
+        assert!(t.confirm(Offer::Start(123)).is_err());
+        assert_eq!(t.confirm(o).unwrap(), request(4));
+        assert!(t.confirm(o).is_err());
+    }
+}

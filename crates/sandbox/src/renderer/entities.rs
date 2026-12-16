@@ -7,7 +7,7 @@ impl Renderer {
             .npcs
             .records
             .values()
-            .filter(|npc| npc.lookface % 10 <= 7)
+            .filter(|npc| npc.lookface % 10 <= 7 && !matches!(npc.kind, 25 | 26))
             .filter_map(|npc| {
                 let model = scene.npcs.models.get(&(npc.lookface / 10))?;
                 let ground = scene.map.project([f32::from(npc.x), f32::from(npc.y)]);
@@ -37,10 +37,12 @@ impl Renderer {
     }
     pub fn reset_character(&mut self) {
         self.textures.remove("@label");
+        self.textures.remove("@label-hover");
         self.portrait_fit = None;
     }
     pub fn reset_label(&mut self) {
         self.textures.remove("@label");
+        self.textures.remove("@label-hover");
     }
     /// The floor item under the cursor. Native 0x493a94 draws a floor item's name in
     /// yellow above it; with names disabled that only happens on hover.
@@ -48,7 +50,13 @@ impl Renderer {
         self.ground_hover = hover;
     }
     /// Creature/NPC/player under the cursor: with names disabled only it keeps its label.
-    pub fn set_name_hover(&mut self, npc: Option<u32>, actor: Option<u32>) {
+    pub fn set_name_hover(
+        &mut self,
+        npc: Option<u32>,
+        actor: Option<u32>,
+        cursor: Option<[f32; 2]>,
+    ) {
+        self.world_cursor = cursor;
         self.hover_npc = npc;
         self.hover_actor = actor;
     }
@@ -181,6 +189,7 @@ impl Renderer {
         time: f32,
         objects: &mut Vec<WorldObject>,
         overlays: &mut Vec<Draw>,
+        ground_draws: &mut Vec<Draw>,
     ) -> Result<()> {
         let camera = self.camera(scene.map, scene.player.position);
         let viewport = self.logical();
@@ -195,7 +204,8 @@ impl Renderer {
             self.textures.remove(&format!("@npc-label/{id}"));
         }
         for npc in scene.npcs.records.values() {
-            if u32::from(npc.x) >= scene.map.data.width
+            if matches!(npc.kind, 25 | 26)
+                || u32::from(npc.x) >= scene.map.data.width
                 || u32::from(npc.y) >= scene.map.data.height
                 || npc.lookface % 10 > 7
             {
@@ -215,7 +225,9 @@ impl Renderer {
                 continue;
             }
             let mut npc_draws = Vec::new();
-            if let Some(shadow) = self.textures.get("@shadow") {
+            if npc.kind != 14
+                && let Some(shadow) = self.textures.get("@shadow")
+            {
                 let size = [shadow.size[0] * 1.4, shadow.size[1] * 1.4];
                 npc_draws.push(Draw {
                     texture: "@shadow".into(),
@@ -298,7 +310,9 @@ impl Renderer {
                     });
                 }
             }
-            if !npc_draws.is_empty() {
+            if npc.kind == 14 {
+                ground_draws.extend(npc_draws);
+            } else if !npc_draws.is_empty() {
                 objects.push(WorldObject {
                     tile,
                     base: [1.0, 1.0],
@@ -307,11 +321,18 @@ impl Renderer {
                     children: Vec::new(),
                 });
             }
-            let name = npc
+            let owner = npc
                 .name
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&model.name);
+            let booth_name;
+            let name = if npc.kind == 14 && !owner.ends_with("'s Booth") {
+                booth_name = format!("{owner}'s Booth");
+                &booth_name
+            } else {
+                owner
+            };
             let label = format!("@npc-label/{}", npc.identity);
             if self
                 .npc_labels
@@ -325,7 +346,10 @@ impl Renderer {
                 overlays.push(Draw {
                     texture: label,
                     vertices: quad(
-                        [ground[0] - 128.0, ground[1] + top - 18.0],
+                        [
+                            ground[0] - 128.0,
+                            ground[1] + if npc.kind == 14 { -88.0 } else { top - 18.0 },
+                        ],
                         [256.0, 18.0],
                         viewport,
                     ),

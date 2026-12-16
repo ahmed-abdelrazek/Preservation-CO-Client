@@ -1,6 +1,13 @@
 //! Native Team (`1023` `CMsgTeam` and `1026` `CMsgTeamMember`).
 use crate::{Result, packet};
 
+pub fn auto_invite_packet(enabled: bool) -> Vec<u8> {
+    let mut b = vec![0; 20];
+    b[..4].copy_from_slice(&[20, 0, 0xfd, 7]);
+    b[8] = u8::from(enabled);
+    b
+}
+
 pub const MAX_TEAM_MEMBERS: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,38 +82,83 @@ impl TeamMemberPacket {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TeamLocation {
+    pub identity: u32,
+    pub tile: [u16; 2],
+    pub received: std::time::Instant,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TeamState {
     pub members: Vec<TeamMember>,
     pub leader_id: Option<u32>,
+    pub auto_join: bool,
+    pub auto_invite: bool,
     pub forbid_join: bool,
     pub close_money: bool,
     pub close_item: bool,
+    pub captain_location: Option<TeamLocation>,
+    pub member_location: Option<TeamLocation>,
 }
 
 impl TeamState {
     pub fn clear(&mut self) {
-        self.members.clear();
-        self.leader_id = None;
-        self.forbid_join = false;
-        self.close_money = false;
-        self.close_item = false;
+        *self = Self {
+            auto_join: self.auto_join,
+            ..Self::default()
+        };
     }
 
+    pub fn other_member(&self, hero: u32, id: u32) -> bool {
+        id != 0 && id != hero && self.members.iter().any(|m| m.identity == id)
+    }
+    pub(crate) fn clear_locations(&mut self) {
+        self.member_location = None;
+        self.captain_location = None;
+    }
+    pub(crate) fn locate(&mut self, hero: u32, map: u32, action: packet::Action) -> bool {
+        let id = if action.subtype == 101 {
+            action.identity
+        } else {
+            action.data
+        };
+        if !self.other_member(hero, id) {
+            return false;
+        }
+        let location = TeamLocation {
+            identity: id,
+            tile: [action.x, action.y],
+            received: std::time::Instant::now(),
+        };
+        match action.subtype {
+            101 if self.leader_id == Some(id) && action.data == map => {
+                self.captain_location = Some(location)
+            }
+            106 if action.identity == id || action.identity == hero => {
+                self.member_location = Some(location)
+            }
+            _ => return false,
+        }
+        true
+    }
     pub fn in_team(&self) -> bool {
-        !self.members.is_empty()
+        self.leader_id.is_some() || !self.members.is_empty()
     }
 
     pub fn is_leader(&self, hero_id: u32) -> bool {
-        self.leader_id == Some(hero_id)
-            || self.members.first().is_some_and(|m| m.identity == hero_id)
+        self.leader_id
+            .or_else(|| self.members.first().map(|m| m.identity))
+            == Some(hero_id)
     }
 
     pub fn apply_team_packet(&mut self, pkt: &TeamPacket, hero_id: u32) {
         match pkt.action {
             0 => {
-                // Created team locally.
+                self.clear();
                 self.leader_id = Some(hero_id);
+                // MsgServer 0x45c1df initializes +0x24 to the action-12 value.
+                self.close_item = true;
             }
             2 | 6 => {
                 // Leave / Dismiss.
@@ -137,6 +189,9 @@ impl TeamState {
         match pkt.action {
             0 => {
                 for member in pkt.members {
+                    if member.identity == 0 {
+                        continue;
+                    }
                     if let Some(existing) = self
                         .members
                         .iter_mut()
@@ -147,7 +202,11 @@ impl TeamState {
                         if self.members.is_empty() && self.leader_id.is_none() {
                             self.leader_id = Some(member.identity);
                         }
-                        self.members.push(member);
+                        if self.leader_id == Some(member.identity) {
+                            self.members.insert(0, member);
+                        } else {
+                            self.members.push(member);
+                        }
                     }
                 }
             }
@@ -155,7 +214,10 @@ impl TeamState {
                 for member in pkt.members {
                     self.members.retain(|m| m.identity != member.identity);
                 }
-                if self.members.is_empty() {
+                if self
+                    .leader_id
+                    .is_some_and(|id| !self.members.iter().any(|m| m.identity == id))
+                {
                     self.clear();
                 }
             }

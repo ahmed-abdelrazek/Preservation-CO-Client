@@ -134,6 +134,10 @@ impl App {
         self.move_cursor_or_face(None);
     }
     pub(super) fn move_cursor_or_face(&mut self, peer: Option<[u16; 2]>) {
+        if self.world_ui.vending() && !self.modifiers.shift_key() {
+            self.held = false;
+            return;
+        }
         self.end_attack_intent();
         self.cancel_auto_path();
         self.pending_pickup = None;
@@ -228,7 +232,61 @@ impl App {
             }
         }
     }
+    pub(super) fn update_team_map(&mut self) {
+        let ready =
+            self.focused && self.world_ready && !self.front.has_modal() && !self.world_ui.modal();
+
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        let mut marks = crate::minimap::Markers::default();
+        let mut nearby = [None; 4];
+        if let Some(s) = &self.world_ui.status
+            && self.world_ready
+        {
+            let team = &s.team;
+            if let Some(p) = team.captain_location
+                && team.leader_id == Some(p.identity)
+                && p.received.elapsed().as_millis() < 8000
+            {
+                marks.captain = Some(p.tile);
+            }
+            if let Some(p) = team.member_location {
+                let elapsed = p.received.elapsed().as_millis();
+                if elapsed <= 6000 {
+                    marks.searched = Some((p.tile, (elapsed / 30) as usize));
+                }
+            }
+            for (i, m) in team
+                .members
+                .iter()
+                .filter(|m| m.identity != s.character.identity)
+                .take(4)
+                .enumerate()
+            {
+                let slot = &mut marks.nearby[i];
+                if let Some(actor) = self.npcs.actors.records.get(&m.identity) {
+                    nearby[i] = Some((m.identity, actor.nobility));
+                    if team.leader_id == Some(m.identity) {
+                        // The visible actor can have moved since the last 101 sample.
+                        marks.captain = Some(actor.position);
+                    } else {
+                        *slot = Some(actor.position);
+                    }
+                }
+            }
+        }
+        self.world_ui.visible_teammates(nearby);
+        if let Some(id) = self.world_ui.team_lookup(ready, Instant::now())
+            && let Some(session) = &self.session
+        {
+            let _ = session.query_teammate(id);
+        }
+        renderer.update_team_markers(marks);
+    }
+
     pub(super) fn move_online_to(&mut self, target: [i32; 2], jump: bool) {
+        self.pending_booth = None;
         self.pending_pickup = None;
         if !jump {
             self.queued_jump = None;
@@ -245,7 +303,8 @@ impl App {
         if self.is_dead() && !self.is_ghost() {
             return;
         }
-        if self.is_ghost() && jump {
+        if jump && (self.is_ghost() || !self.world_ui.form_allows_jump()) {
+            self.queued_jump = None;
             return;
         }
         let running = if self.is_ghost() {

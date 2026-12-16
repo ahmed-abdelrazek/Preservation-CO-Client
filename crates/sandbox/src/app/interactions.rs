@@ -84,10 +84,47 @@ impl App {
         if self.front.page != frontend::Page::World {
             return;
         }
+        self.update_team_map();
+        self.update_team_follow();
         self.update_auto_path();
         let Some(session) = &self.session else {
             return;
         };
+        if let Some(intent) = self.pending_booth {
+            let tile = match session.booth_target(intent.identity) {
+                Ok(p) => Some(p),
+                Err(error) => {
+                    self.pending_booth = None;
+                    self.online_goal = None;
+                    session.stop();
+                    let _ = session.push_system_notice(error.to_string());
+                    None
+                }
+            };
+            let ready = session
+                .movement()
+                .map(|m| intent.poll(m, tile, self.player.position));
+            if !self.focused
+                || !self.world_ready
+                || self.front.has_modal()
+                || self.world_ui.modal()
+                || self.is_dead()
+            {
+                self.pending_booth = None;
+            } else if ready == Some(pickup::State::Ready) {
+                self.pending_booth = None;
+                if let Err(e) = session.booth_open(intent.identity) {
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            } else if ready != Some(pickup::State::Waiting)
+                || (self.online_goal.is_none()
+                    && session
+                        .movement()
+                        .is_none_or(|m| Some(m.destination()) != tile))
+            {
+                self.pending_booth = None;
+            }
+        }
         if let Some(intent) = self.pending_pickup {
             let state = session
                 .movement()
@@ -120,6 +157,39 @@ impl App {
                     self.front.edited();
                 }
             }
+        }
+        if !self.front.has_modal()
+            && self.world_ready
+            && !self.world_ui.help_open()
+            && let Some(event) = session.take_training_event()
+        {
+            use sandbox_net::session::training::TrainingEvent;
+            match event {
+                TrainingEvent::Logout => {
+                    self.front.return_login();
+                    self.reset_online_session();
+                    return;
+                }
+                TrainingEvent::Denied => {
+                    self.front.notice = Some("Offline training is unavailable here.".into())
+                }
+                TrainingEvent::Offer(offer) => {
+                    let message = self
+                        .world_ui
+                        .training_level()
+                        .map_or_else(|| "?".into(), |v| format!("{v:.5}"));
+                    self.front.confirmation = Some(frontend::Confirmation::Training(
+                        offer,
+                        message,
+                        self.world_ui
+                            .status
+                            .as_ref()
+                            .and_then(|s| s.attributes.get(&30).copied()),
+                    ));
+                }
+            }
+            self.front.edited();
+            return;
         }
         if let Some(dialog) = session.take_open_dialog() {
             self.npc_pressed = None;
@@ -154,6 +224,7 @@ impl App {
             self.interaction_since = Instant::now();
             self.npc_pressed = None;
             self.npc_dialog.replace(&mut self.assets, page);
+            self.npc_dialog.update_progress(&self.world_ui);
             let pointer = if self.npc_dialog.contains(self.cursor, self.viewport())
                 && !self.world_ui.modal()
             {
@@ -171,8 +242,7 @@ impl App {
             let _ = session.answer(self.npc_dialog.page.revision, 255, "");
             // One notice per timeout window even if the cancel could not be queued.
             self.interaction_since = Instant::now();
-            self.front.notice=Some("The NPC did not return a dialog page. This special service may not be supported yet.".into());
-            self.front.edited();
+            let _ = session.push_system_notice("The NPC did not respond. Please try again.".into());
         }
     }
     pub(super) fn finish_warmup_check(
@@ -270,7 +340,11 @@ impl App {
                 };
                 if let Some(guild) = &status.guild {
                     let gname = guild.name.as_deref().unwrap_or("");
-                    let grank = guild.position();
+                    let grank = if matches!(guild.rank, 0 | 1 | 50) {
+                        String::new()
+                    } else {
+                        guild.position()
+                    };
                     if self.character.guild != gname || self.character.guild_rank != grank {
                         self.character.guild = gname.to_owned();
                         self.character.guild_rank = grank;
@@ -285,13 +359,6 @@ impl App {
                     if let Some(renderer) = &mut self.renderer {
                         renderer.reset_label();
                     }
-                }
-                if status.trade.open && self.world_ui.panel != Some(world_ui::Panel::Trade) {
-                    self.world_ui.panel = Some(world_ui::Panel::Trade);
-                    self.world_ui.inventory = true;
-                } else if !status.trade.open && self.world_ui.panel == Some(world_ui::Panel::Trade)
-                {
-                    self.world_ui.panel = None;
                 }
             }
             let hero = self.player.pose();
@@ -338,6 +405,9 @@ impl App {
             self.npcs
                 .actors
                 .sync_status(self.npcs.local_identity, flags);
+            self.npcs
+                .actors
+                .sync_nobility(self.world_ui.status.as_ref());
             // Native 0x4a8a52: the active-XP indicator and its extra-time hold.
             let fire = self.world_ui.status.as_ref().and_then(|s| {
                 crate::xp_timer::fire_remaining(

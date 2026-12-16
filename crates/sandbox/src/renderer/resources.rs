@@ -146,7 +146,7 @@ impl Renderer {
                         [
                             rect[0]
                                 + (slot.rect[0]
-                                    + if slot.rect[0] >= 754.0 {
+                                    + if !slot.modal && slot.rect[0] >= 754.0 {
                                         image.width().saturating_sub(1024) as f32
                                     } else {
                                         0.0
@@ -158,6 +158,7 @@ impl Renderer {
                             slot.rect[3] * rect[3] / image.height() as f32,
                         ],
                         slot.frames.len(),
+                        slot.modal,
                     )
                 })
                 .collect();
@@ -313,7 +314,7 @@ impl Renderer {
             image.as_raw(),
         );
         let view = texture.create_view(&Default::default());
-        let sampler = if matches!(path, "@label" | "@build") {
+        let sampler = if matches!(path, "@label" | "@label-hover" | "@build") {
             &self.nearest_sampler
         } else {
             &self.linear_sampler

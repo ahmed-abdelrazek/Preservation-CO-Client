@@ -20,6 +20,29 @@ fn front() -> Frontend {
     )
 }
 #[test]
+fn online_training_waits_for_an_explicit_answer() {
+    use sandbox_net::session::training::Offer;
+    let mut f = front();
+    f.online = true;
+    f.page = Page::World;
+    f.escape(Duration::ZERO);
+    assert!(matches!(
+        f.apply(Action::OfflineTraining, Duration::ZERO),
+        Event::Training(None)
+    ));
+    assert_eq!(f.page, Page::World);
+    let o = Offer::Start(500);
+    f.confirmation = Some(Confirmation::Training(o, "Start?".into(), None));
+    assert!(matches!(f.escape(Duration::ZERO), Event::None));
+    assert!(!f.has_modal());
+    f.confirmation = Some(Confirmation::Training(o, "Start?".into(), None));
+    assert!(matches!(
+        f.enter(Duration::ZERO),
+        Event::Training(Some(Offer::Start(500)))
+    ));
+    assert_eq!(f.page, Page::World);
+}
+#[test]
 fn intro_blocks_both_modes_and_does_not_replay_after_return_to_login() {
     for online in [false, true] {
         let mut f = front();

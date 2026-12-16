@@ -4,25 +4,54 @@ impl Worker {
         if self.output.borrow().is_none() {
             return Ok(());
         }
-        let flags = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?
-            .status_flags();
-        self.movement
-            .lock()
-            .map_err(|_| "Movement lock failed")?
-            .set_status_flags(flags);
+        let (flags, booth, facing) = {
+            let s = self
+                .state
+                .lock()
+                .map_err(|_| "Character state lock failed")?;
+            (
+                s.status_flags(),
+                s.booth.own_booth.then_some(s.booth.booth_id),
+                s.booth.facing,
+            )
+        };
+        {
+            let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+            movement.set_status_flags(flags);
+            movement.vending(booth, facing);
+        }
         self.entities
             .lock()
             .map_err(|_| "Entity state lock failed")?
             .set_local_flags(flags);
+        if flags & 0x20 == 0 && booth.is_none() && !self.paused.load(Ordering::Relaxed) {
+            let requests = {
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?;
+                let now = Instant::now();
+                if let Some(scan) = state.team_scan_due(now) {
+                    let entities = self
+                        .entities
+                        .lock()
+                        .map_err(|_| "Entity state lock failed")?;
+                    state.auto_requests(now, scan, entities.team_candidates())
+                } else {
+                    Vec::new()
+                }
+            };
+            for request in requests {
+                self.send(request)?;
+            }
+        }
         let (xp_clear, ghost_request) = {
             let mut state = self
                 .state
                 .lock()
                 .map_err(|_| "Character state lock failed")?;
             let now = Instant::now();
+            state.expire_listings(now)?;
             (state.expire_xp(now), state.due_ghost_request(now))
         };
         if let Some(mut action) = xp_clear {
@@ -42,8 +71,41 @@ impl Worker {
             let Some(mut bytes) = bytes else {
                 break;
             };
-            if packet::word(&bytes, 2)? == 1022 {
+            let kind = packet::word(&bytes, 2)?;
+            if kind == 1022
+                && packet::word(&bytes, 20)? == 21
+                && (booth.is_some() || flags & 0x20 != 0 || self.paused.load(Ordering::Relaxed))
+            {
+                self.movement
+                    .lock()
+                    .map_err(|_| "Movement lock failed")?
+                    .casting
+                    .discard();
+                continue;
+            }
+            if booth.is_some()
+                && (matches!(kind, 1022 | 1101) || kind == 1010 && packet::word(&bytes, 22)? == 85)
+            {
+                continue;
+            }
+            if kind == 1009 && matches!(packet::word(&bytes, 12)?, 21..=24 | 29) {
+                // Conquer 0x4bbf16 uses the sender's UID and the send clock.
+                let uid = self
+                    .movement
+                    .lock()
+                    .map_err(|_| "Movement lock failed")?
+                    .snapshot
+                    .ok_or("Missing booth sender")?
+                    .identity;
+                bytes[16..20].copy_from_slice(&(self.timestamp() ^ uid).to_le_bytes());
+            }
+            if kind == 1022 {
                 crate::combat::stamp_request(&mut bytes, self.timestamp())?;
+            }
+            if packet::word(&bytes, 2)? == 1010
+                && matches!(packet::word(&bytes, 22)?, 79 | 106 | 111 | 114)
+            {
+                bytes[4..8].copy_from_slice(&self.timestamp().to_le_bytes());
             }
             if packet::word(&bytes, 2)? == 1010 && packet::word(&bytes, 22)? == 85 {
                 bytes[4..8].copy_from_slice(&self.timestamp().to_le_bytes());
@@ -95,7 +157,7 @@ impl Worker {
                         let flags = s.attributes.get(&26).copied().unwrap_or(0);
                         flags & 0x20 != 0 || crate::actors::is_ghost(s.character.lookface, flags)
                     });
-                let entrance = if dead_or_ghost {
+                let entrance = if dead_or_ghost || booth.is_some() {
                     None
                 } else {
                     state.snapshot.and_then(|snapshot| {
@@ -131,15 +193,40 @@ impl Worker {
             self.send(packet)?;
         }
         self.prune_out_of_range()?;
-        self.pump_chase()?;
-        self.pump_attack()?;
+        if booth.is_some() {
+            self.chase.lock().map_err(|_| "Chase lock failed")?.take();
+            self.repeat.lock().map_err(|_| "Attack lock failed")?.take();
+        } else {
+            self.pump_chase()?;
+            self.pump_attack()?;
+        }
         let active = self
             .movement
             .lock()
             .map_err(|_| "Movement state lock failed")?
-            .snapshot
-            .is_some();
-        if active {
+            .snapshot;
+        if let Some(hero) = active {
+            if !self.paused.load(Ordering::Relaxed) {
+                let vendor = self
+                    .entities
+                    .lock()
+                    .map_err(|_| "Entity state lock failed")?
+                    .due_hawk(Instant::now());
+                if let Some(data) = vendor.filter(|id| *id != hero.identity) {
+                    self.send(
+                        packet::Action {
+                            identity: hero.identity,
+                            data,
+                            timestamp: self.timestamp(),
+                            x: hero.location.x,
+                            y: hero.location.y,
+                            facing: hero.location.facing,
+                            subtype: 115,
+                        }
+                        .encode(),
+                    )?;
+                }
+            }
             let ping = self
                 .telemetry
                 .lock()

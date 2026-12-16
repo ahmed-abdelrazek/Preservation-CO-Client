@@ -1,4 +1,5 @@
 //! Bounded server-owned NPC state, coalesced independently of UI event delivery.
+mod housing;
 use crate::{Result, packet::NpcInfo};
 use std::collections::{BTreeMap, HashSet};
 
@@ -63,6 +64,7 @@ pub fn direction_towards(start: [u16; 2], target: [u16; 2]) -> Option<u16> {
 }
 
 pub struct Entities {
+    hawks: hawks::Refresh,
     attack_duration: std::time::Duration,
     local_flags: u64,
     local_position: [u16; 2],
@@ -78,6 +80,7 @@ pub struct Entities {
 impl Default for Entities {
     fn default() -> Self {
         Self {
+            hawks: Default::default(),
             attack_duration: std::time::Duration::default(),
             local_flags: 0,
             local_position: [0, 0],
@@ -131,10 +134,34 @@ impl Entities {
     }
     pub fn clear(&mut self) {
         self.attack_until = None;
+        self.hawks = Default::default();
         self.npcs.clear();
         self.actors.clear();
         self.events.clear();
         self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn visible_booth(&self, id: u32) -> bool {
+        self.npcs.get(&id).is_some_and(|n| n.kind == 14)
+    }
+    pub(crate) fn ensure_booth(&mut self, a: crate::packet::Action, owner: String) -> Result<()> {
+        // An acceptance can arrive after another vendor's actual spawn.
+        if self.npcs.values().any(|n| n.x == a.x && n.y == a.y) {
+            return Ok(());
+        }
+        if self.npcs.contains_key(&a.data) || a.data == 0 || a.facing > 7 || (a.x == 0 && a.y == 0)
+        {
+            return Ok(());
+        }
+        self.upsert(NpcInfo {
+            identity: a.data,
+            x: a.x,
+            y: a.y,
+            lookface: 400 + a.facing,
+            kind: 14,
+            sort: 0,
+            name: Some(owner),
+            raw: Vec::new(),
+        })
     }
     pub fn upsert(&mut self, npc: NpcInfo) -> Result<()> {
         if npc.identity == 0 {
@@ -142,6 +169,11 @@ impl Entities {
         }
         if self.npcs.get(&npc.identity) == Some(&npc) {
             return Ok(());
+        }
+        if npc.kind == 14 && !npc.raw.is_empty() {
+            // A wire spawn supersedes a provisional mat, never another wire spawn.
+            self.npcs
+                .retain(|_, n| !(n.kind == 14 && n.raw.is_empty() && n.x == npc.x && n.y == npc.y));
         }
         if self.npcs.len() >= 512 && !self.npcs.contains_key(&npc.identity) {
             // Over the visibility bound: show nothing new rather than end the session.
@@ -155,7 +187,31 @@ impl Entities {
         if self.actors.remove(&identity).is_some() {
             self.revision = self.revision.wrapping_add(1);
         }
-        if self.npcs.remove(&identity).is_some() {
+        self.remove_npc(identity);
+    }
+    pub(crate) fn hawk(&mut self, name: &str, message: String) {
+        if !name.is_empty()
+            && let Some(actor) = self
+                .actors
+                .values_mut()
+                .find(|a| a.spawn.human() && a.spawn.name() == name)
+            && actor.hawk != message
+        {
+            actor.hawk = message;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+    pub(crate) fn remove_npc(&mut self, identity: u32) {
+        self.hawks.forget(identity);
+        if let Some(npc) = self.npcs.remove(&identity) {
+            if npc.kind == 14
+                && let Some(name) = npc.name
+            {
+                self.hawk(
+                    name.strip_suffix("'s Booth").unwrap_or(&name),
+                    String::new(),
+                );
+            }
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -187,6 +243,27 @@ impl Entities {
             actors: self.actors.values().cloned().collect(),
             events: self.events.iter().cloned().collect(),
         })
+    }
+    pub fn peer_rank(&mut self, identity: u32, rank: u32) {
+        if let Some(actor) = self.actors.get_mut(&identity)
+            && actor.spawn.human()
+            && actor.nobility != rank
+        {
+            actor.nobility = rank;
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+    pub(crate) fn actor_team(&mut self, id: u32, leader: u32, count: u32) {
+        if let Some(a) = self.actors.get_mut(&id) {
+            a.team_leader = leader;
+            a.team_size = count;
+        }
+    }
+    pub(crate) fn team_candidates(&self) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+        self.actors
+            .values()
+            .filter(|a| a.spawn.identity >= 1_000_000 && a.spawn.flags & 0x20 == 0)
+            .map(|a| (a.spawn.identity, a.team_leader, a.team_size))
     }
     pub fn actor(&self, identity: u32) -> Option<&crate::actors::Actor> {
         self.actors.get(&identity)
@@ -327,6 +404,13 @@ impl Entities {
             .map_or(spawn.health, |a| a.max_health.max(spawn.health));
         let mut actor = crate::actors::Actor::new(spawn, std::time::Instant::now());
         actor.max_health = max_health;
+        if let Some(previous) = self.actors.get(&actor.spawn.identity)
+            && previous.spawn.name() == actor.spawn.name()
+        {
+            actor.team_leader = previous.team_leader;
+            actor.team_size = previous.team_size;
+            actor.hawk.clone_from(&previous.hawk);
+        }
         self.actors.insert(actor.spawn.identity, actor);
         self.revision = self.revision.wrapping_add(1);
         Ok(())
@@ -408,6 +492,8 @@ impl Entities {
         Ok(())
     }
 }
+mod hawks;
+mod market;
 #[cfg(test)]
 #[path = "tests/entities.rs"]
 mod tests;

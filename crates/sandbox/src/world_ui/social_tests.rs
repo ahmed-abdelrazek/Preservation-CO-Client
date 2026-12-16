@@ -13,10 +13,7 @@ fn footer_social_buttons_select_channels_manage_names_and_confirm_broadcasts() {
         return;
     };
     let buttons = view.buttons();
-    assert!(!buttons.iter().any(|(a, _, _)| matches!(
-        a,
-        Action::Unavailable("Friends" | "Guild" | "Trade" | "Team" | "Messages")
-    )));
+    assert!(buttons.iter().any(|(a, _, _)| *a == Action::Settings));
     assert!(buttons.iter().any(|(a, _, _)| *a == Action::Friends));
     assert!(buttons.iter().any(|(a, _, _)| *a == Action::Guild));
     assert!(buttons.iter().any(|(a, _, _)| *a == Action::Team));

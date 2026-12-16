@@ -13,7 +13,8 @@ impl View {
                 ],
             )
         });
-        let plan = layout(&self.page, &self.input, w, portrait, self.local_page, |c| {
+        let page = self.display_page();
+        let plan = layout(&page, &self.input, w, portrait, self.local_page, |c| {
             self.font.metrics(c, 14.).advance_width
         });
         self.size = plan.size;

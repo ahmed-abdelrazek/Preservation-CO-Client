@@ -6,6 +6,21 @@ use crate::{
 use image::{Pixel, Rgba, RgbaImage};
 use sandbox_data::ini::SectionCatalog;
 
+pub(crate) mod training;
+pub fn bounds(f: &Frontend, viewport: [f32; 2]) -> [f32; 4] {
+    if let Some(t) = training::PageInfo::current(f) {
+        let [w, h] = t.size();
+        let scale = (viewport[0] / 1024.).min(viewport[1] / 768.).min(1.);
+        [
+            (viewport[0] - w * scale) * 0.5,
+            (viewport[1] - h * scale) * 0.5,
+            w * scale,
+            h * scale,
+        ]
+    } else {
+        panel(viewport)
+    }
+}
 const SIZE: [f32; 2] = [290.0, 110.0];
 pub fn panel(viewport: [f32; 2]) -> [f32; 4] {
     let scale = (viewport[0] / 1024.0).min(viewport[1] / 768.0).max(0.0);
@@ -156,11 +171,16 @@ pub fn hit(f: &Frontend, cursor: [f32; 2], viewport: [f32; 2]) -> Option<Action>
     if f.page != Page::World || !f.has_modal() || viewport[0] <= 0.0 || viewport[1] <= 0.0 {
         return None;
     }
-    let p = panel(viewport);
+    let p = bounds(f, viewport);
+    let t = training::PageInfo::current(f);
+    let size = t.as_ref().map_or(SIZE, |v| v.size());
     let point = [
-        (cursor[0] - p[0]) * SIZE[0] / p[2],
-        (cursor[1] - p[1]) * SIZE[1] / p[3],
+        (cursor[0] - p[0]) * size[0] / p[2],
+        (cursor[1] - p[1]) * size[1] / p[3],
     ];
+    if let Some(t) = t {
+        return t.hit(point);
+    }
     buttons(f)
         .into_iter()
         .find(|(_, r)| {
@@ -169,6 +189,7 @@ pub fn hit(f: &Frontend, cursor: [f32; 2], viewport: [f32; 2]) -> Option<Action>
         .map(|(a, _)| a)
 }
 pub struct View {
+    training: training::Art,
     background: RgbaImage,
     buttons: Vec<Vec<RgbaImage>>,
     font: std::sync::Arc<fontdue::Font>,
@@ -210,6 +231,7 @@ impl View {
         let button_font = crate::labels::serif_font().or_else(|_| crate::labels::font())?;
         buttons.push(build_logout_frames(&buttons[1], &button_font));
         Ok(Self {
+            training: training::Art::load(load)?,
             background,
             buttons,
             font: crate::labels::italic_font()?,
@@ -225,6 +247,10 @@ impl View {
             .as_ref()
             .is_none_or(|(rev, _)| *rev != f.revision)
         {
+            if let Some(t) = training::PageInfo::current(f) {
+                self.cache = Some((f.revision, self.training.render(t, f, &self.font)));
+                return self.cache.as_ref().map(|(rev, img)| (img, *rev));
+            }
             let mut image = RgbaImage::new(SIZE[0] as u32, SIZE[1] as u32);
             image::imageops::overlay(&mut image, &self.background, 0, 0);
             let text = f.modal_message().unwrap_or_default();

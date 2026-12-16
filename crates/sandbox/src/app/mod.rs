@@ -100,6 +100,7 @@ struct App {
     spell_stun_until: Option<Instant>,
     online_goal: Option<([i32; 2], bool, bool)>,
     pending_pickup: Option<pickup::Intent>,
+    pending_booth: Option<pickup::Intent>,
     /// Target of the chase the session worker is running (UI mirror only).
     pending_attack: Option<u32>,
     last_npc_id: Option<u32>,
@@ -112,6 +113,7 @@ struct App {
 mod commands;
 mod events;
 mod frontend_events;
+mod housing;
 mod interactions;
 mod keyboard;
 mod mouse;
@@ -121,5 +123,6 @@ mod pathfinding;
 mod redraw;
 mod run;
 mod service_commands;
+mod team_follow;
 mod window_update;
 pub(crate) use run::run;

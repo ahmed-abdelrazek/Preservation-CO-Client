@@ -32,9 +32,8 @@ pub struct MovementAudio {
     windows: Windows,
     interface: HashMap<&'static str, SamplesBuffer>,
     pending_deaths: std::collections::VecDeque<(std::time::Instant, u32)>,
-    pending_sounds: std::collections::VecDeque<(std::time::Instant, String)>,
+    pending_sounds: std::collections::VecDeque<combat::Cue>,
     last_combat: Option<(std::time::Instant, u64)>,
-    last_attack: Option<(u32, std::time::Instant)>,
     volume: f32,
     device: Option<MixerDeviceSink>,
     paths: [Option<String>; Action::ALL.len()],
@@ -57,7 +56,6 @@ impl MovementAudio {
         self.pending_deaths.clear();
         self.pending_sounds.clear();
         self.last_combat = None;
-        self.last_attack = None;
         self.voices.clear();
     }
     pub fn mixer(&self) -> Option<&rodio::mixer::Mixer> {
@@ -94,7 +92,6 @@ impl MovementAudio {
             pending_deaths: Default::default(),
             pending_sounds: Default::default(),
             last_combat: None,
-            last_attack: None,
             volume: 1.0,
             device: None,
             paths: prepared.paths,
@@ -201,12 +198,16 @@ impl MovementAudio {
             if let sandbox_net::combat::Event::Spell(p) = event
                 && received.elapsed() < std::time::Duration::from_secs(1)
             {
-                for (path, delay) in actors.sound_cues(p.skill, p.level) {
+                for (path, delay) in actors.spell_sounds(p) {
                     if self.pending_sounds.len() >= 32 {
                         self.pending_sounds.pop_front();
                     }
-                    self.pending_sounds
-                        .push_back((*received + std::time::Duration::from_secs_f32(delay), path));
+                    self.pending_sounds.push_back(combat::Cue {
+                        due: *received + std::time::Duration::from_secs_f32(delay),
+                        path,
+                        missile: (delay > 0. && actors.tracked_missile((*sequence, *received)))
+                            .then_some((*sequence, *received)),
+                    });
                 }
             }
             if crate::actors::is_local_level_up(event, identity)
@@ -215,8 +216,11 @@ impl MovementAudio {
                 if self.pending_sounds.len() >= 32 {
                     self.pending_sounds.pop_front();
                 }
-                self.pending_sounds
-                    .push_back((*received, sandbox_net::state::LEVEL_UP_SOUND.to_owned()));
+                self.pending_sounds.push_back(combat::Cue {
+                    due: *received,
+                    path: sandbox_net::state::LEVEL_UP_SOUND.to_owned(),
+                    missile: None,
+                });
             }
             if let sandbox_net::combat::Event::Interaction(p) = event
                 && p.kind == 14
@@ -225,58 +229,55 @@ impl MovementAudio {
                 if self.pending_deaths.len() >= 32 {
                     self.pending_deaths.pop_front();
                 }
-                self.pending_deaths
-                    .push_back((*received + std::time::Duration::from_millis(200), p.target));
+                self.pending_deaths.push_back((
+                    *received
+                        + std::time::Duration::from_secs_f32(actors.death_actions(p.target).delay),
+                    p.target,
+                ));
             }
-            let sandbox_net::combat::Event::AttackStarted(p) = event else {
+            if received.elapsed() > std::time::Duration::from_secs(1) {
+                continue;
+            }
+            let Some(id) = combat::swing(event, identity) else {
                 continue;
             };
-            if ![2, 14, 25].contains(&p.kind)
-                || received.elapsed() > std::time::Duration::from_secs(1)
-            {
-                continue;
-            }
-            if p.actor != identity {
-                if remote_played < 4
-                    && let Some(actor) = actors.records.get(&p.actor)
-                    && let Some(sound) = actors.sound(p.actor)
-                {
-                    let gain = Self::remote_gain(
-                        listener_tile,
-                        [
-                            f32::from(actor.spawn.position[0]),
-                            f32::from(actor.spawn.position[1]),
-                        ],
-                        self.volume,
-                    );
-                    if gain > 0.01 {
-                        self.play_prepared_gain(sound, Action::Attack, gain);
-                        remote_played += 1;
-                    }
-                }
-                continue;
-            }
-            let paired_kill = p.kind == 14
-                && self.last_attack.is_some_and(|(target, time)| {
-                    target == p.target
-                        && received.saturating_duration_since(time)
-                            < std::time::Duration::from_secs(1)
-                });
-            if !paired_kill {
+            if id == identity {
                 self.play_action(Action::Attack);
+            } else if remote_played < 4
+                && let Some(actor) = actors.records.get(&id)
+                && let Some(sound) = actors.sound(id)
+            {
+                let gain =
+                    Self::remote_gain(listener_tile, actor.position.map(f32::from), self.volume);
+                if gain > 0.01 {
+                    self.play_prepared_gain(sound, Action::Attack, gain);
+                    remote_played += 1;
+                }
             }
-            self.last_attack = Some((p.target, *received));
         }
         let mut waiting = std::collections::VecDeque::new();
-        while let Some((due, path)) = self.pending_sounds.pop_front() {
+        while let Some(cue) = self.pending_sounds.pop_front() {
+            let due = if let Some(key) = cue.missile {
+                if actors.missile_pending(key) {
+                    waiting.push_back(cue);
+                    continue;
+                }
+                let Some(delay) = actors.missile_delay(key) else {
+                    continue;
+                };
+                key.1 + std::time::Duration::from_secs_f32(delay)
+            } else {
+                cue.due
+            };
             let now = std::time::Instant::now();
             if now < due {
-                waiting.push_back((due, path));
+                waiting.push_back(cue);
                 continue;
             }
             if now.duration_since(due) > std::time::Duration::from_secs(2) {
                 continue;
             }
+            let path = cue.path;
             if let Some(clip) = actors.effect_sounds.get(&path) {
                 if let Some(device) = &self.device {
                     let voice = rodio::Player::connect_new(device.mixer());
@@ -285,7 +286,11 @@ impl MovementAudio {
                     self.voices.insert(path, voice);
                 }
             } else {
-                waiting.push_back((due, path));
+                waiting.push_back(combat::Cue {
+                    due,
+                    path,
+                    missile: None,
+                });
             }
         }
         self.pending_sounds = waiting;
@@ -306,14 +311,7 @@ impl MovementAudio {
                     .records
                     .get(&target)
                     .map_or(0.8 * self.volume, |actor| {
-                        Self::remote_gain(
-                            listener_tile,
-                            [
-                                f32::from(actor.spawn.position[0]),
-                                f32::from(actor.spawn.position[1]),
-                            ],
-                            self.volume,
-                        )
+                        Self::remote_gain(listener_tile, actor.position.map(f32::from), self.volume)
                     });
                 if gain > 0.01 {
                     self.play_prepared_gain(sound, Action::Dead, gain);
@@ -472,6 +470,7 @@ pub(crate) fn decode_audio_bytes(bytes: Vec<u8>) -> Result<SamplesBuffer> {
     Ok(SamplesBuffer::new(channels, sample_rate, samples))
 }
 
+mod combat;
 #[cfg(test)]
 #[path = "tests/audio.rs"]
 mod tests;

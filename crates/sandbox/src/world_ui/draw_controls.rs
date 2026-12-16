@@ -3,6 +3,17 @@ impl View {
     pub(super) fn draw_controls(&self, image: &mut RgbaImage) {
         let shift = i64::from(self.height - 768);
         for (action, rect, art) in self.content_buttons() {
+            if matches!(
+                action,
+                Action::InspectBackground
+                    | Action::InspectPower
+                    | Action::InspectPowerHelp
+                    | Action::InspectHelp
+                    | Action::CloseInspect
+                    | Action::InspectedItem(_)
+            ) {
+                continue;
+            }
             if let Action::Social(social) = action {
                 self.art(
                     image,
@@ -14,6 +25,9 @@ impl View {
             }
             if let Action::Hotbar(index) = action {
                 match self.hotbar.slots[usize::from(index)] {
+                    Some(crate::hotbar::Binding::Skill(id)) => {
+                        self.skill_icon(image, id, [rect[0] + 2., rect[1] + 1., 35., 35.])
+                    }
                     Some(crate::hotbar::Binding::Social(social)) => self.art(
                         image,
                         &format!("ButtonA{}", social.id()),
@@ -69,6 +83,9 @@ impl View {
 
             if let Action::Offer(id) = action {
                 self.item_icon(image, id, 3, rect);
+            }
+            if matches!(self.panel, Some(Panel::Embed(_))) {
+                self.draw_embed_slot(image, action, rect);
             }
             if let Some(panel) = self.panel
                 && let Some(item_id) = self.craft_ui.slot_item_id(panel, action)
@@ -130,6 +147,8 @@ impl View {
                     };
                     tab.category == category
                 }
+                Action::FullShadow => self.preferences.full_shadow,
+                Action::SimpleShadow => !self.preferences.full_shadow,
                 Action::Name => self.preferences.show_names,
                 Action::Counter => self.preferences.counter,
                 Action::WalkRunToggle => self.running,

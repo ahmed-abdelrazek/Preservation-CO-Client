@@ -11,7 +11,7 @@ impl Renderer {
         let camera = self.camera(scene.map, scene.player.position);
         let mut labels = HashSet::new();
         let mut numbers = Vec::new();
-        for (_, received, event) in scene.npcs.actors.events.iter().rev() {
+        for (sequence, received, event) in scene.npcs.actors.events.iter().rev() {
             let elapsed = received.elapsed().as_secs_f32();
             match event {
                 sandbox_net::combat::Event::Interaction(p)
@@ -20,7 +20,9 @@ impl Renderer {
                     numbers.push((p.target, p.value, elapsed))
                 }
                 sandbox_net::combat::Event::Spell(p) if elapsed < 3. => {
-                    for (id, value, delay) in scene.npcs.actors.spell_numbers(p) {
+                    for (id, value, delay) in
+                        scene.npcs.actors.spell_numbers((*sequence, *received), p)
+                    {
                         let shown = elapsed - delay;
                         if (0. ..1.).contains(&shown) {
                             numbers.push((id, value, shown));
@@ -113,6 +115,7 @@ impl Renderer {
                     });
                 }
             }
+
             for batch in batches {
                 self.texture(assets, &batch.texture);
                 visual_draws.push(Draw {
@@ -122,7 +125,10 @@ impl Renderer {
                         .into_iter()
                         .map(|(p, uv, opacity)| Vertex {
                             position: clip(
-                                [ground[0] + p[0], ground[1] + p[1]],
+                                [
+                                    ground[0] + p[0] * visual.scale,
+                                    ground[1] + p[1] * visual.scale,
+                                ],
                                 (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
                                 viewport,
                             ),

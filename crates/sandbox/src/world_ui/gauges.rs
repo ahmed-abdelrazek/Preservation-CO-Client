@@ -5,6 +5,14 @@ impl View {
             .as_ref()
             .map_or([None; 2], |s| self.vitals.maxima(s))
     }
+    pub fn training_level(&self) -> Option<f64> {
+        let level = self.status.as_ref()?.character.level;
+        let fraction = self
+            .experience_values()
+            .filter(|(_, max)| *max != 0)
+            .map_or(0., |(n, d)| n as f64 / d as f64);
+        Some(f64::from(level) + fraction)
+    }
     pub(super) fn experience_values(&self) -> Option<(u64, u64)> {
         let s = self.status.as_ref()?;
         Some((

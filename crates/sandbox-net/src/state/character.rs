@@ -9,13 +9,14 @@ impl State {
         self.xp_ko_bonus = None;
         self.normal_ko_count = 0;
         self.status_icons.clear();
+        self.training = Default::default();
         self.online_training_points = 0;
         self.system_notices.clear();
         self.system_notice_sequence = 0;
         self.proficiencies.clear();
         self.skills.clear();
         self.guild = None;
-        self.guild_names.clear();
+        self.guild_queries.clear();
         self.ground.clear();
         self.messages.clear();
         self.sent_chat.clear();
@@ -23,6 +24,7 @@ impl State {
         self.message_sequence = 0;
         self.warehouse = None;
         self.nobility = None;
+        self.unlocking.clear();
         self.inspected_equipment = None;
         self.dead_since = None;
         self.ghost_sent = false;
@@ -200,6 +202,7 @@ impl State {
             broadcasts: self.broadcasts.clone(),
             warehouse: self.warehouse.clone(),
             nobility: self.nobility.clone(),
+            unlocking: self.unlocking.clone(),
             inspected_equipment: self.inspected_equipment.clone(),
             weather: self.weather,
             social: self.social.clone(),

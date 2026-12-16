@@ -13,6 +13,8 @@ pub struct FriendEntry {
     pub name: String,
     pub online: bool,
     pub lookface: u32,
+    pub rank: Option<u32>,
+    pub gender: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,7 +35,8 @@ pub struct TradePartner {
     pub identity: u32,
     pub name: String,
     pub online: bool,
-    pub hours_left: u16,
+    pub minutes_left: u16,
+    pub lookface: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +45,14 @@ pub struct MentorEntry {
     pub name: String,
     pub online: bool,
     pub is_mentor: bool,
+    pub lookface: u32,
+    pub level: u8,
+    pub profession: u8,
+    pub pk: i16,
+    pub spouse: String,
+    pub date: u32,
+    pub shared: u32,
+    pub contribution: [u64; 3],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +120,7 @@ pub struct TradeBuddyPacket {
     pub identity: u32,
     pub action: u8,
     pub online: bool,
-    pub hours_left: u16,
+    pub minutes_left: u16,
     pub extra: u32,
     pub name: String,
 }
@@ -121,7 +132,7 @@ impl TradeBuddyPacket {
             identity: packet::dword(bytes, 4)?,
             action: bytes[8],
             online: bytes[9] != 0,
-            hours_left: packet::word(bytes, 10)?,
+            minutes_left: packet::word(bytes, 10)?,
             extra: packet::dword(bytes, 12)?,
             name: packet::text(packet::fixed(bytes, 16)?)?,
         })
@@ -198,72 +209,100 @@ impl WhisperProfile {
 }
 #[derive(Clone, Debug, Default)]
 pub struct SocialLists {
+    pub guild_names: BTreeMap<u32, String>,
+    pub mentor_power: Option<(u32, u32)>,
+    pub contribution: crate::nobility::Ranking,
+    pub board_body: Option<crate::state::ChatMessage>,
     pub friends: BTreeMap<u32, FriendEntry>,
     pub enemies: BTreeMap<u32, FriendEntry>,
+    pub partners_loaded: bool,
     pub partners: BTreeMap<u32, TradePartner>,
     pub mentors: Vec<MentorEntry>,
+    pub guide: crate::state::mentor::Guide,
     pub info_cache: BTreeMap<u32, FriendInfo>,
     pub whisper_profiles: BTreeMap<String, WhisperProfile>,
 }
 
 impl SocialLists {
     pub fn clear(&mut self) {
+        self.board_body = None;
+        self.contribution = Default::default();
         self.friends.clear();
         self.enemies.clear();
+        self.partners_loaded = false;
         self.partners.clear();
         self.mentors.clear();
+        self.guide = Default::default();
+        self.guild_names.clear();
+        self.mentor_power = None;
         self.info_cache.clear();
         self.whisper_profiles.clear();
     }
 
     pub fn apply_friend(&mut self, pkt: FriendPacket) {
-        match pkt.action {
-            11 | 12 | 13 | 15 => {
-                if !self.friends.contains_key(&pkt.identity) && self.friends.len() >= MAX_FRIENDS {
-                    return;
-                }
-                let online = match pkt.action {
-                    12 | 15 => true,
-                    13 => false,
-                    _ => pkt.online,
-                };
-                self.friends.insert(
-                    pkt.identity,
-                    FriendEntry {
-                        identity: pkt.identity,
-                        name: pkt.name,
-                        online,
-                        lookface: pkt.lookface,
-                    },
-                );
-            }
-            14 => {
-                self.friends.remove(&pkt.identity);
-            }
-            16 | 17 | 19 => {
-                if !self.enemies.contains_key(&pkt.identity) && self.enemies.len() >= MAX_ENEMIES {
-                    return;
-                }
-                let online = match pkt.action {
-                    16 | 19 => true,
-                    17 => false,
-                    _ => pkt.online,
-                };
-                self.enemies.insert(
-                    pkt.identity,
-                    FriendEntry {
-                        identity: pkt.identity,
-                        name: pkt.name,
-                        online,
-                        lookface: pkt.lookface,
-                    },
-                );
-            }
-            18 => {
-                self.enemies.remove(&pkt.identity);
-            }
-            _ => {}
+        let id = pkt.identity;
+        let (list, max) = match pkt.action {
+            11..=15 => (&mut self.friends, MAX_FRIENDS),
+            16..=19 => (&mut self.enemies, MAX_ENEMIES),
+            _ => return,
+        };
+        if id == 0 {
+            return;
         }
+        if matches!(pkt.action, 14 | 18) {
+            list.remove(&id);
+            self.info_cache.remove(&id);
+            return;
+        }
+        let previous = list.get(&id);
+        if previous.is_none() && list.len() >= max {
+            return;
+        }
+        let name = if pkt.name.is_empty() {
+            let Some(old) = previous else {
+                return;
+            };
+            old.name.clone()
+        } else {
+            pkt.name
+        };
+        // 0x457d7c supplies the peerage and gender pair in the two extra words.
+        let role = matches!(pkt.extra, 1 | 2)
+            && (pkt.lookface == 0 || crate::nobility::RANKS.contains(&pkt.lookface));
+        let rank = if role {
+            Some(pkt.lookface)
+        } else {
+            previous.and_then(|v| v.rank)
+        };
+        let gender = if role {
+            pkt.extra
+        } else {
+            previous.map_or(0, |v| v.gender)
+        };
+        let lookface = if pkt.lookface >= 1000 {
+            pkt.lookface
+        } else {
+            previous.map_or(0, |v| v.lookface)
+        };
+        if !matches!(pkt.action, 12 | 16) {
+            self.info_cache.remove(&id);
+        }
+        let online = match pkt.action {
+            12 | 16 => true,
+            13 | 17 => false,
+            _ => pkt.online,
+        };
+        list.insert(
+            id,
+            FriendEntry {
+                identity: id,
+                name,
+                online,
+                lookface,
+                rank,
+                gender,
+            },
+        );
     }
 
     pub fn apply_friend_info(&mut self, info: FriendInfo) {
@@ -278,6 +317,19 @@ impl SocialLists {
 
     pub fn apply_trade_buddy(&mut self, pkt: TradeBuddyPacket) {
         match pkt.action {
+            8 => self.partners_loaded = true,
+            2 | 3 | 7 => {
+                if let Some(p) = self.partners.get_mut(&pkt.identity) {
+                    if pkt.extra >= 10000 {
+                        p.lookface = pkt.extra;
+                    }
+                    if pkt.action == 7 {
+                        p.minutes_left = pkt.minutes_left;
+                    } else {
+                        p.online = pkt.action == 2;
+                    }
+                }
+            }
             4 => {
                 self.partners.remove(&pkt.identity);
             }
@@ -292,7 +344,8 @@ impl SocialLists {
                         identity: pkt.identity,
                         name: pkt.name,
                         online: pkt.online,
-                        hours_left: pkt.hours_left,
+                        minutes_left: pkt.minutes_left,
+                        lookface: pkt.extra,
                     },
                 );
             }

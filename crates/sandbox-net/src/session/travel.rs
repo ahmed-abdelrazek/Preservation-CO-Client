@@ -10,6 +10,20 @@ impl Session {
         self.end_chase();
         self.cancel_attack();
         plan.validate()?;
+        if !matches!(
+            plan,
+            crate::movement::Plan::Social { .. }
+                | crate::movement::Plan::Stop { .. }
+                | crate::movement::Plan::Face { .. }
+        ) && self
+            .state
+            .lock()
+            .map_err(|_| "Character lock failed")?
+            .booth
+            .own_booth
+        {
+            return Ok(false);
+        }
         if !matches!(plan, crate::movement::Plan::Stop { .. }) {
             let (dead, ghost) = self.local_dead_or_ghost();
             if dead && !ghost {
@@ -58,6 +72,9 @@ impl Session {
             .unwrap_or_default()
     }
     pub(super) fn queue(&self, bytes: Vec<u8>) -> Result<()> {
+        self.queue_batch(vec![bytes])
+    }
+    pub(super) fn queue_batch(&self, packets: Vec<Vec<u8>>) -> Result<()> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("The game session has ended".into());
         }
@@ -65,13 +82,48 @@ impl Session {
             .commands
             .lock()
             .map_err(|_| "Command queue lock failed")?;
-        if queue.len() >= 16 {
+        if queue.len() + packets.len() > 16 {
             return Err("Too many pending interactions".into());
         }
-        queue.push_back(bytes);
+        queue.extend(packets);
+        Ok(())
+    }
+    pub fn placement(&self) -> Option<crate::dialog::Placement> {
+        let m = self.movement()?;
+        let mut d = self.dialog.lock().ok()?;
+        if !d.placement?.current(m) {
+            d.placement = None;
+        }
+        d.placement
+    }
+    pub fn cancel_placement(&self) -> bool {
+        self.dialog
+            .lock()
+            .is_ok_and(|mut d| d.placement.take().is_some())
+    }
+    pub fn furniture_space(&self, tile: [u16; 2]) -> bool {
+        self.placement().is_some_and(|p| p.in_range(tile)) && self.furniture_clear(tile)
+    }
+    fn furniture_clear(&self, tile: [u16; 2]) -> bool {
+        self.entities.lock().is_ok_and(|e| e.furniture_clear(tile))
+    }
+    pub fn place_furniture(&self, token: crate::dialog::Placement, tile: [u16; 2]) -> Result<()> {
+        self.require_alive()?;
+        self.require_mobile()?;
+        let m = self.movement().ok_or("World not ready")?;
+        let mut d = self.dialog.lock().map_err(|_| "Dialog lock failed")?;
+        if d.placement != Some(token) || !token.current(m) {
+            return Err("Placement is no longer active.".into());
+        }
+        if !self.furniture_clear(tile) {
+            return Err("Choose an unoccupied tile.".into());
+        }
+        self.transaction(token.reply(tile)?)?;
+        d.placement = None;
         Ok(())
     }
     pub fn contact(&self, npc: u32) -> Result<()> {
+        self.require_mobile()?;
         self.require_alive()?;
         let state = self.movement().ok_or("World is not ready")?;
         let entities = self.npcs(None).ok_or("NPC state unavailable")?;
@@ -93,6 +145,25 @@ impl Session {
         Ok(())
     }
     pub fn answer(&self, revision: u64, link: u8, text: &str) -> Result<()> {
+        if link != 255 {
+            self.require_alive()?;
+            self.require_mobile()?;
+            let page = self.dialog();
+            let valid = self
+                .movement()
+                .filter(|_| !self.paused.load(Ordering::Relaxed))
+                .zip(self.npcs(None))
+                .is_some_and(|(m, s)| {
+                    s.npcs.iter().any(|n| {
+                        n.identity == page.npc
+                            && n.x.abs_diff(m.location.x) <= 18
+                            && n.y.abs_diff(m.location.y) <= 18
+                    })
+                });
+            if !valid {
+                return Err("Move closer and talk to the NPC again.".into());
+            }
+        }
         let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
         let mut next = dialog.clone();
         let bytes = if link == 255 {
@@ -107,6 +178,7 @@ impl Session {
         Ok(())
     }
     pub fn portal(&self, entrance: [u16; 2]) -> Result<()> {
+        self.require_mobile()?;
         let (dead, _) = self.local_dead_or_ghost();
         if dead {
             return Err("Dead or ghost characters cannot use portals.".into());

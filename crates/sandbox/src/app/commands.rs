@@ -32,18 +32,7 @@ impl App {
             _ => {}
         }
         match command {
-            world_ui::Command::CastSelf(skill) => {
-                if let Some(session) = &self.session
-                    && let Some(m) = session.movement()
-                    && let Some(status) = session.status(None)
-                    && self.world_ui.skill_enabled_for(&status, skill)
-                    && let Err(error) = session.cast(skill, m.identity, m.destination())
-                {
-                    eprintln!("Skill activation: {error}");
-                    self.front.notice = Some(error.to_string());
-                    self.front.edited();
-                }
-            }
+            world_ui::Command::CastSelf(skill) => self.cast_self_skill(skill),
             world_ui::Command::Purchase {
                 revision,
                 npc,
@@ -55,12 +44,14 @@ impl App {
                 revision,
                 npc,
                 item,
-            } => self.handle_repair(revision, npc, item),
+                meteors,
+            } => self.handle_repair(revision, npc, item, meteors),
             world_ui::Command::Improve {
                 equip,
                 material,
                 uplevel,
             } => self.handle_improve(equip, material, uplevel),
+            world_ui::Command::Socket(npc, r) => self.handle_socket(npc, r),
             world_ui::Command::Enchant { equip, gem } => self.handle_enchant(equip, gem),
             world_ui::Command::Fuse { npc, items } => self.handle_fuse(npc, items),
             world_ui::Command::Compose { items } => self.handle_compose(items),
@@ -148,6 +139,13 @@ impl App {
             world_ui::Command::AutoPath(target) => {
                 self.start_auto_path(target);
             }
+            world_ui::Command::Peerage(request) => {
+                if let Some(s) = &self.session
+                    && let Err(error) = s.peerage(request)
+                {
+                    self.world_ui.push_local_notice(error.to_string());
+                }
+            }
             world_ui::Command::Board {
                 channel,
                 index,
@@ -159,6 +157,13 @@ impl App {
                 {
                     self.front.notice = Some(e.to_string());
                     self.front.edited();
+                }
+            }
+            world_ui::Command::Promote(p) => {
+                if let Some(s) = &self.session
+                    && let Err(e) = s.promote_broadcast(p)
+                {
+                    let _ = s.push_system_notice(e.to_string());
                 }
             }
             world_ui::Command::Queue { mine, index } => {
@@ -177,6 +182,10 @@ impl App {
                 if let Some(session) = &self.session
                     && let Err(e) = session.send_chat(channel, &recipient, &message)
                 {
+                    if channel == 2104 {
+                        let _ = session.push_system_notice(e.to_string());
+                        return;
+                    }
                     if self
                         .world_ui
                         .restore_communication(channel, &recipient, &message)
@@ -206,9 +215,11 @@ impl App {
                     self.front.edited();
                 }
             }
-            world_ui::Command::QueryFriendInfo(id) => {
-                if let Some(session) = &self.session {
-                    let _ = session.query_friend_info(id);
+            world_ui::Command::QueryFriendInfo(id, enemy) => {
+                if let Some(session) = &self.session
+                    && let Err(error) = session.query_friend_info(id, enemy)
+                {
+                    let _ = session.push_system_notice(error.to_string());
                 }
             }
             world_ui::Command::TradeBuddyAction {
@@ -223,14 +234,46 @@ impl App {
                     self.front.edited();
                 }
             }
+            world_ui::Command::TeamFollow => {
+                self.cancel_auto_path();
+                self.cancel_attack_intent();
+                self.pending_pickup = None;
+                self.pending_booth = None;
+                self.queued_jump = None;
+                self.held = false;
+                self.online_goal = None;
+                if let Some(session) = &self.session {
+                    session.stop();
+                }
+            }
+            world_ui::Command::TeamAuto(invite, enabled) => {
+                if let Some(session) = &self.session
+                    && let Err(e) = session.set_team_auto(invite, enabled)
+                {
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            }
             world_ui::Command::TeamAction { action, player_id } => {
                 if let Some(session) = &self.session
                     && let Err(e) = session.team_action(action, player_id)
                 {
-                    self.front.notice = Some(e.to_string());
-                    self.front.edited();
+                    let _ = session.push_system_notice(e.to_string());
                 }
             }
+            world_ui::Command::GuildDirector => self.guild_director(),
+            world_ui::Command::GuildLookup(name) => {
+                if let Some(s) = &self.session {
+                    let _ = s.request_whisper_profile(&name);
+                }
+            }
+            world_ui::Command::GuildList(cursor) => {
+                if let Some(s) = &self.session
+                    && let Err(e) = s.guild_members(cursor)
+                {
+                    let _ = s.push_system_notice(e.to_string());
+                }
+            }
+            world_ui::Command::RemoveFurniture(id) => self.handle_furniture(id),
             world_ui::Command::GuildAction {
                 action,
                 param,
@@ -239,8 +282,25 @@ impl App {
                 if let Some(session) = &self.session
                     && let Err(e) = session.guild_action(action, param, name.as_deref())
                 {
-                    self.front.notice = Some(e.to_string());
-                    self.front.edited();
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            }
+            world_ui::Command::AcceptOffer(_)
+            | world_ui::Command::ConfirmFunds(..)
+            | world_ui::Command::BuyListing(_) => {
+                if let Some(session) = &self.session {
+                    let result = match command {
+                        world_ui::Command::AcceptOffer(ref offer) => session.accept_offer(offer),
+                        world_ui::Command::ConfirmFunds(silver, cp) => {
+                            session.trade_funds(silver, cp)
+                        }
+                        world_ui::Command::BuyListing(ref item) => session.buy_listing(item),
+                        _ => unreachable!(),
+                    };
+                    if let Err(e) = result {
+                        self.front.notice = Some(e.to_string());
+                        self.front.edited();
+                    }
                 }
             }
             world_ui::Command::TradeAction { action, param } => {
@@ -251,14 +311,7 @@ impl App {
                     self.front.edited();
                 }
             }
-            world_ui::Command::BoothOpen => {
-                if let Some(session) = &self.session
-                    && let Err(e) = session.booth_open()
-                {
-                    self.front.notice = Some(e.to_string());
-                    self.front.edited();
-                }
-            }
+            world_ui::Command::BoothOpen(id) => self.approach_booth(id),
             world_ui::Command::BoothClose => {
                 if let Some(session) = &self.session
                     && let Err(e) = session.booth_close()
@@ -275,12 +328,46 @@ impl App {
                 if let Some(session) = &self.session
                     && let Err(e) = session.booth_item_action(action, identity, parameter)
                 {
-                    self.front.notice = Some(e.to_string());
-                    self.front.edited();
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            }
+            world_ui::Command::ChangeLock(item) => {
+                if let Some(session) = &self.session
+                    && let Err(e) = session.change_item_lock(&item)
+                {
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            }
+            world_ui::Command::CancelUnlock(id, date) => {
+                if let Some(session) = &self.session
+                    && let Err(err) = session.cancel_unlock(id, date)
+                {
+                    let _ = session.push_system_notice(err.to_string());
                 }
             }
             world_ui::Command::StartTargetPick(pick) => {
                 sandbox_net::trace::line(format_args!("target_pick={pick:?}"));
+                use crate::enums::world_ui::TargetPick;
+                if let Some(prompt) = match pick {
+                    TargetPick::TeamJoin => Some("Click the captain of the team you want to join."),
+                    TargetPick::TeamInvite => Some("Click a player to invite to your team."),
+                    TargetPick::GuildJoin => {
+                        Some("Select the leader of the guild you wish to join.")
+                    }
+                    TargetPick::GuildInvite => Some("Select a player to invite to your guild."),
+                    TargetPick::Trade => Some("Click a player to request Trade."),
+                    TargetPick::Mentor => Some("Click a player to request a mentor."),
+                    TargetPick::Apprentice => Some("Click a player to recruit an apprentice."),
+                    TargetPick::AddFriend => Some("Click a player to add as a friend."),
+                    _ => None,
+                } {
+                    let text = prompt.to_owned();
+                    if let Some(session) = &self.session {
+                        let _ = session.push_system_notice(text);
+                    } else {
+                        self.world_ui.push_local_notice(text);
+                    }
+                }
             }
             world_ui::Command::InspectPeer(id, name) => {
                 if let Some(session) = &self.session
@@ -308,6 +395,13 @@ impl App {
                     session.blacklist_remove(&name);
                 }
             }
+            world_ui::Command::Guide(request) => {
+                if let Some(session) = &self.session
+                    && let Err(e) = session.guide(request)
+                {
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            }
             world_ui::Command::DismissPrompt => {
                 if let Some(session) = &self.session {
                     session.dismiss_prompt();
@@ -332,7 +426,20 @@ impl App {
                 action,
                 item,
             } => self.handle_warehouse(revision, npc, action, item),
-            world_ui::Command::Drop { revision, identity } => self.handle_drop(revision, identity),
+            world_ui::Command::Drop { revision, identity } => {
+                self.handle_drop(revision, identity, false)
+            }
+            world_ui::Command::DropSilver(revision, amount) => {
+                self.handle_drop(revision, amount, true)
+            }
+            world_ui::Command::DeleteCharacter(id, password) => {
+                if let Some(session) = &self.session
+                    && let Err(e) = session.delete_character(id, password)
+                {
+                    let _ = session.push_system_notice(e.to_string());
+                }
+            }
+            world_ui::Command::CreditPage => self.handle_credit_page(),
             world_ui::Command::Shop {
                 revision,
                 npc,

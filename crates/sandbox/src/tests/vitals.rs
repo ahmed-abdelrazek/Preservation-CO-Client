@@ -55,6 +55,7 @@ fn server_maxima_override_catalog_and_unknown_gear_does_not_invent_capacity() {
         normal_ko_count: 0,
         revive_started: None,
         broadcasts: Vec::new(),
+        unlocking: Default::default(),
         inspected_equipment: None,
         weather: None,
         social: Default::default(),

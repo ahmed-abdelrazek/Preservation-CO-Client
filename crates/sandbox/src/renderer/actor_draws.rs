@@ -1,6 +1,17 @@
 use super::*;
 impl Renderer {
     pub fn actor_at(&self, scene: Scene<'_>, point: [f32; 2]) -> Option<u32> {
+        self.pick_actor(scene, point, false)
+    }
+    pub fn hero_at(&self, point: [f32; 2]) -> bool {
+        let [x, y] = self.unzoom_cursor(point);
+        let [l, t, r, b] = self.hero_bounds;
+        (l..=r).contains(&x) && (t..=b).contains(&y)
+    }
+    pub fn skill_actor_at(&self, scene: Scene<'_>, point: [f32; 2], skill: u16) -> Option<u32> {
+        self.pick_actor(scene, point, matches!(skill, 1050 | 1100))
+    }
+    fn pick_actor(&self, scene: Scene<'_>, point: [f32; 2], revive: bool) -> Option<u32> {
         let point = self.zoom.unzoom_about(point, self.zoom_anchor);
         let camera = self.camera(scene.map, scene.player.position);
         scene
@@ -9,9 +20,15 @@ impl Renderer {
             .records
             .values()
             .filter_map(|actor| {
-                if actor.motion == sandbox_net::actors::Motion::Dead
-                    || actor.opacity(std::time::Instant::now()) <= 0.
-                {
+                let excluded = if revive {
+                    !actor.spawn.human()
+                        || !(actor.motion == sandbox_net::actors::Motion::Dead
+                            || actor.is_ghost()
+                            || actor.spawn.flags & 32 != 0)
+                } else {
+                    actor.motion == sandbox_net::actors::Motion::Dead
+                };
+                if excluded || actor.opacity(std::time::Instant::now()) <= 0. {
                     return None;
                 }
                 let model = scene.npcs.actors.model(actor)?;
@@ -87,7 +104,10 @@ impl Renderer {
             let mut actor_draws = Vec::new();
             let ghost = actor.is_ghost();
             let part_opacity_scale = if ghost { 0.55 } else { 1.0 };
-            if !ghost && let Some(shadow) = self.textures.get("@shadow") {
+            if !self.full_shadow
+                && !ghost
+                && let Some(shadow) = self.textures.get("@shadow")
+            {
                 let size = shadow.size.map(|n| n * 1.4 * model.display_scale);
                 let mut vertices = quad(
                     [
@@ -174,6 +194,15 @@ impl Renderer {
                 });
             }
             actor_meshes.sort_by_key(|a| std::cmp::Reverse(a.depth_write));
+            if self.full_shadow && !ghost {
+                self.project_shadow(
+                    &actor_meshes,
+                    ground,
+                    [ground[0], ground[1] + pose.height],
+                    opacity,
+                    &mut actor_draws,
+                );
+            }
             actor_draws.extend(actor_meshes);
             if !actor_draws.is_empty() {
                 objects.push(WorldObject {
@@ -217,8 +246,30 @@ impl Renderer {
                 self.hero_level,
                 blink_on,
             );
+            let hovered = actor.spawn.human() && self.hover_actor == Some(actor.spawn.identity);
+            let guild = scene
+                .npcs
+                .actors
+                .guild_names
+                .get(&actor.spawn.guild)
+                .filter(|_| actor.spawn.human());
+            let rank = match actor.spawn.rank {
+                0 | 1 | 50 => String::new(),
+                value => sandbox_net::guild::Guild::rank_name(value),
+            };
+            let lift = if guild.is_some() { 16. } else { 0. };
+            if hovered {
+                self.draw_player_title(
+                    assets,
+                    scene,
+                    actor.spawn.identity,
+                    name,
+                    [ground[0], ground[1] + top - 36.],
+                    overlays,
+                )?;
+            }
             let label_key = format!(
-                "{name}:{health}:{maximum}:{}:{}:{}",
+                "{name}:{health}:{maximum}:{guild:?}:{rank}:{hovered}:{}:{}:{}",
                 name_color[0], name_color[1], name_color[2]
             );
             if self
@@ -226,19 +277,22 @@ impl Renderer {
                 .get(&actor.spawn.identity)
                 .is_none_or(|old| *old != label_key)
             {
-                self.upload(
-                    &label,
-                    crate::labels::actor_name_scaled(
-                        name, health, maximum, name_color, self.scale,
-                    )?,
-                );
+                let base = crate::labels::actor_name_scaled(
+                    name, health, maximum, name_color, self.scale,
+                )?;
+                let image = if let Some(g) = guild {
+                    crate::labels::with_guild(base, g, &rank, hovered.then_some(name), self.scale)?
+                } else {
+                    base
+                };
+                self.upload(&label, image);
                 self.actor_labels.insert(actor.spawn.identity, label_key);
             }
             overlays.push(Draw {
                 texture: label,
                 vertices: quad(
-                    [ground[0] - 128., ground[1] + top - 36.],
-                    [256., 34.],
+                    [ground[0] - 128., ground[1] + top - 36. - lift],
+                    [256., 34. + lift],
                     viewport,
                 )
                 .into_iter()

@@ -40,6 +40,16 @@ impl View {
             })
             .collect()
     }
+    pub(super) fn footer_eligible(&self, id: u16) -> bool {
+        self.status.as_ref().is_some_and(|s| {
+            self.skill_selectable_for(s, id)
+                && s.skills
+                    .iter()
+                    .find(|m| m.identity == id)
+                    .and_then(|m| self.magic.records.get(&(u32::from(id), u32::from(m.level))))
+                    .is_some_and(|d| d.category() != 1 || d.target_flags() & 2 == 0)
+        })
+    }
     pub fn skill_enabled(&self, id: u16) -> bool {
         self.status
             .as_ref()
@@ -168,6 +178,9 @@ impl View {
         for (action, rect, _) in self.tray_buttons() {
             let rect = placed_rect(self.panel, self.inventory, self.width, action, rect);
             match action {
+                Action::BoothClose => {
+                    self.art(image, "XpSkillType2", 0, rect[0] as i64, rect[1] as i64)
+                }
                 Action::TraySkill(id) => self.skill_icon(image, id, rect),
                 Action::TrayPage(_) => {
                     self.art(image, "Button204", 0, rect[0] as i64, rect[1] as i64)
@@ -236,6 +249,13 @@ impl View {
         ]
     }
     pub(super) fn tray_buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
+        if self.vending() {
+            return vec![(
+                Action::BoothClose,
+                [self.width as f32 - 50., self.height as f32 - 173., 50., 50.],
+                "",
+            )];
+        }
         if self
             .status
             .as_ref()
@@ -274,11 +294,99 @@ impl View {
         }
         buttons
     }
+    pub(super) fn check_spell_targets(&mut self) -> Result<()> {
+        use sandbox_net::actors::{Actor, Spawn};
+        let Some(s) = self.status.as_mut() else {
+            return Err("Need fixture".into());
+        };
+        let skills = std::mem::take(&mut s.skills);
+        s.skills = [1000, 1001, 1002, 1045, 1005, 1100, 1050]
+            .map(|identity| sandbox_net::combat::Skill {
+                identity,
+                level: 0,
+                experience: 0,
+                raw: [0; 12],
+            })
+            .to_vec();
+        let mut raw = vec![0; 92];
+        raw[..5].copy_from_slice(&[92, 0, 246, 3, 42]);
+        let mut target = Actor::new(Spawn::decode(&raw)?, std::time::Instant::now());
+        target.position = [14, 20];
+        let own = (1000001, [12, 21]);
+        for skill in [1000, 1001, 1002] {
+            if self.cast_target(skill, own, Some(&target), false, [13, 21])? != (42, [14, 20]) {
+                return Err("Spell target".into());
+            }
+        }
+        if self.cast_target(1045, own, None, false, [13, 21])? != (0, [13, 21])
+            || self.cast_target(1005, own, None, true, own.1)? != own
+        {
+            return Err("Ground or self spell".into());
+        }
+        target.position = [22, 21];
+        if self
+            .cast_target(1000, own, Some(&target), false, own.1)
+            .is_ok()
+            || self.cast_target(1045, own, None, false, [22, 31]).is_err()
+            || self.cast_target(1045, own, None, false, [23, 21]).is_ok()
+            || self.cast_recovery(1045).as_millis() != 500
+        {
+            return Err("Spell range or recovery".into());
+        }
+        target.position = [14, 20];
+        target.spawn.identity = 1000002;
+        target.spawn.flags = 32;
+        for skill in [1050, 1100] {
+            if self
+                .cast_target(skill, own, Some(&target), false, [13, 21])?
+                .0
+                != 1000002
+            {
+                return Err("Revival target".into());
+            }
+        }
+        self.status.as_mut().unwrap().skills = skills;
+        Ok(())
+    }
+    pub fn portrait_target(&self) -> Option<u32> {
+        let Action::TeamWhisper(id) = self.hover? else {
+            return None;
+        };
+        let s = self.status.as_ref()?;
+        if self.modal()
+            || self.inventory
+            || s.inspected_equipment.is_some()
+            || !s.team.other_member(s.character.identity, id)
+        {
+            return None;
+        }
+        let skill = self.selected_skill?;
+        let learned = s.skills.iter().find(|x| x.identity == skill)?;
+        let spell = self
+            .magic
+            .records
+            .get(&(u32::from(skill), u32::from(learned.level)))?;
+        (spell.sort() == 6 && spell.target_flags() & 1 != 0).then_some(id)
+    }
+    pub fn cast_recovery(&self, skill: u16) -> std::time::Duration {
+        let ms = self
+            .status
+            .as_ref()
+            .and_then(|s| s.skills.iter().find(|s| s.identity == skill))
+            .and_then(|m| {
+                self.magic
+                    .records
+                    .get(&(u32::from(skill), u32::from(m.level)))
+            })
+            .map_or(0, |d| u64::from(d.number(52)) + u64::from(d.number(136)));
+        std::time::Duration::from_millis(ms)
+    }
     pub fn cast_target(
         &self,
         skill: u16,
         own: (u32, [u16; 2]),
-        actor: Option<(u32, [u16; 2])>,
+        actor: Option<&sandbox_net::actors::Actor>,
+        hero_hover: bool,
         cursor: [u16; 2],
     ) -> Result<(u32, [u16; 2])> {
         let learned = self
@@ -292,16 +400,41 @@ impl View {
             .get(&(u32::from(skill), u32::from(learned.level)))
             .ok_or("Unsupported skill definition")?;
         let flags = definition.target_flags();
-        // Original dispatcher 0x478bb2: ground, other actor, then self.
+        // 0x478bb2 falls through to the actor picker for zero flags.
+        if flags & 8 != 0 {
+            return Err("Passive skill".into());
+        }
+        let check_range = |p: [u16; 2]| -> Result<()> {
+            let distance = own.1[0].abs_diff(p[0]).max(own.1[1].abs_diff(p[1]));
+            if u32::from(distance) > definition.number(68) {
+                return Err("The target is not in range!".into());
+            }
+            Ok(())
+        };
         if flags & 4 != 0 {
+            check_range(cursor)?;
             return Ok((0, cursor));
         }
-        let (target, position) = if flags & (1 | 8) != 0 {
-            actor.ok_or("Choose a target for this skill")?
-        } else if flags & 2 != 0 {
+        if flags & 1 == 0 && flags & 2 != 0 {
             return Ok(own);
+        }
+        let (target, position) = if let Some(actor) = actor {
+            let dead = actor.is_ghost()
+                || actor.spawn.flags & 32 != 0
+                || actor.motion == sandbox_net::actors::Motion::Dead;
+            if matches!(skill, 1050 | 1100) {
+                if !dead || !actor.spawn.human() {
+                    return Err("Choose a fallen player.".into());
+                }
+            } else if dead || (definition.number(24) == 1 && !self.attack_target(actor)) {
+                return Err("Choose an eligible target.".into());
+            }
+            check_range(actor.position)?;
+            (actor.spawn.identity, actor.position)
+        } else if flags & 1 != 0 && hero_hover {
+            own
         } else {
-            return Err("This skill's activation path is not supported yet".into());
+            return Err("Choose a target for this skill".into());
         };
         Ok((
             target,

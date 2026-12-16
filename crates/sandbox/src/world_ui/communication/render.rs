@@ -69,7 +69,14 @@ impl View {
                         }
                         for (i, (name, text)) in rows.iter().enumerate() {
                             let top = y + 32. + 36. * i as f32;
-                            label(image, &(i + c.offset + 1).to_string(), x + 30., top, GOLD);
+                            let queued = self.pending_broadcasts().nth(i);
+                            let rank = queued.map_or(i + c.offset + 1, |r| r.position as usize + 1);
+                            label(image, &rank.to_string(), x + 30., top, GOLD);
+                            if let Some(r) = queued
+                                && r.points > 0
+                            {
+                                label(image, &r.points.to_string(), x + 286., top, GOLD);
+                            }
                             label(image, name, x + 54., top, [255, 255, 0]);
                             label(
                                 image,
@@ -83,27 +90,35 @@ impl View {
                     "Dialog37" => {
                         self.art(
                             image,
-                            if c.editing { "Image372" } else { "Image371" },
+                            if c.editing {
+                                "Image372"
+                            } else if c.reading.is_some() {
+                                "Image373"
+                            } else {
+                                "Image371"
+                            },
                             0,
                             x as i64 + 250,
                             y as i64 + 13,
                         );
+                        if c.editing || c.reading.is_some() {
+                            fill_rect(image, [x + 47., y + 50., 546., 163.], [10, 18, 25, 205]);
+                        }
                         if let Some(after) = c.reading {
                             let body = self
                                 .status
                                 .as_ref()
-                                .and_then(|s| {
-                                    s.messages.iter().rev().find(|m| {
-                                        m.id > after
-                                            && m.channel == 2201 + c.category as u16
-                                            && Some(&m.sender) == c.selected.as_ref()
-                                    })
+                                .and_then(|s| s.social.board_body.as_ref())
+                                .filter(|m| {
+                                    m.id > after
+                                        && m.channel == 2201 + c.category as u16
+                                        && Some(&m.sender) == c.selected.as_ref()
                                 })
                                 .map_or("Waiting for the message...", |m| m.text.as_str());
                             for (i, line) in
                                 self.chat_wrap(&font, body, 530.).iter().take(8).enumerate()
                             {
-                                label(image, line, x + 43., y + 53. + i as f32 * 18., WHITE);
+                                label(image, line, x + 49., y + 53. + i as f32 * 18., WHITE);
                             }
                         }
                     }
@@ -255,7 +270,7 @@ impl View {
                 | Add | Unblock | Details | Refresh | Watch | Remove | Cancel | Emotes
                 | Turn(_) | Toggle(_) | FriendsOnly | Category(_) | Tab(_) => {}
                 HelpWindow => self.draw_help(image, x as i64, y as i64),
-                Help(_) if button.art.is_empty() => label(image, "?", x, y, GOLD),
+                Help(_) if button.art.is_empty() && r[2] < 100. => label(image, "?", x, y, GOLD),
                 Palette(i) | Color(i) => {
                     let color = if matches!(a, Palette(_)) {
                         COLORS[c.colors[i].unwrap_or(usize::from(i != 0))]
@@ -312,12 +327,38 @@ impl View {
 
                 Row(i) => {
                     if let Some((name, msg, date)) = self.board_rows().get(i) {
+                        if button.selected || inside(self.cursor, r) {
+                            social_panels::fill_rect(
+                                image,
+                                r,
+                                if button.selected {
+                                    [0, 0, 107, 255]
+                                } else {
+                                    [44, 78, 103, 255]
+                                },
+                            );
+                        }
                         label(image, name, x + 2., y, GOLD);
-                        label(image, msg, x + 106., y, WHITE);
+                        if let Some(first) = self.chat_wrap(&font, msg, 358.).first() {
+                            label(image, first, x + 106., y, WHITE);
+                        }
                         label(image, date, x + 471., y, GOLD);
                     }
                 }
-                Compose if c.editing => self.draw_field(image, Field::Board, &c.draft, r, &font),
+                Compose if c.editing => {
+                    let lines = self.chat_wrap(&font, &c.draft, 530.);
+                    let count = lines.len().max(1);
+                    for (j, line) in lines.iter().take(count - 1).enumerate() {
+                        label(image, line, x, y + 4. + 18. * j as f32, WHITE);
+                    }
+                    self.draw_field(
+                        image,
+                        Field::Board,
+                        lines.last().map_or("", String::as_str),
+                        [x, y + 18. * (count - 1) as f32, r[2], 20.],
+                        &font,
+                    );
+                }
                 Input => self.draw_field(image, Field::Whisper, &ui.whisper_input, r, &font),
                 Emote(id) => self.draw_face(image, id, x, y),
                 BlockName => {

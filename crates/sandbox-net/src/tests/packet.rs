@@ -19,6 +19,27 @@ fn unhex(text: &str) -> Vec<u8> {
         .collect()
 }
 #[test]
+fn named_market_booth_has_a_packed_name_and_one_allocation_byte() {
+    let mut raw = vec![0; 29];
+    raw[0] = 29;
+    raw[2..4].copy_from_slice(&2030_u16.to_le_bytes());
+    raw[4..8].copy_from_slice(&9001_u32.to_le_bytes());
+    raw[12..14].copy_from_slice(&406_u16.to_le_bytes());
+    raw[14] = 14;
+    raw[18..20].copy_from_slice(&[1, 8]);
+    raw[20..28].copy_from_slice(b"Test[PM]");
+    raw[28] = 0xab;
+    let npc = NpcInfo::decode(&raw).unwrap();
+    assert_eq!(npc.name.as_deref(), Some("Test[PM]"));
+    assert_eq!(npc.raw, raw);
+    raw[19] = 9;
+    assert!(NpcInfo::decode(&raw).is_err());
+    raw[19] = 8;
+    raw[14] = 16;
+    assert!(NpcInfo::decode(&raw).is_err());
+}
+
+#[test]
 fn native_npc_strings_begin_at_19_and_require_exact_bounds() {
     let mut raw = vec![0; 25];
     raw[..2].copy_from_slice(&25_u16.to_le_bytes());

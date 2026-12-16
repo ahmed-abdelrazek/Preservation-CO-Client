@@ -49,6 +49,9 @@ pub enum Action {
     DialogAccept,
     DialogCancel,
     OfflineTraining,
+    TrainingHelp,
+    TrainingContinue,
+    TrainingClose,
     Logout,
 }
 
@@ -61,12 +64,16 @@ pub enum Link {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirmation {
+    Training(sandbox_net::session::training::Offer, String, Option<u64>),
     Remember(String),
     Clear(String),
     Exit,
 }
 
 pub enum Event {
+    TrainingHelp(sandbox_net::session::training::Offer),
+    TrainingClose,
+    Training(Option<sandbox_net::session::training::Offer>),
     None,
     Exit,
     Prepare(Created),

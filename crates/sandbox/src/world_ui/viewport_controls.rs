@@ -261,48 +261,6 @@ impl View {
                 }
             }
         }
-        if let Some(inspected) = self
-            .status
-            .as_ref()
-            .and_then(|s| s.inspected_equipment.as_ref())
-        {
-            let mut panel = RgbaImage::from_pixel(220, 276, image::Rgba([18, 20, 26, 230]));
-            border_rgba(
-                &mut panel,
-                [0.0, 0.0, 220.0, 276.0],
-                image::Rgba([196, 175, 118, 255]),
-            );
-            image::imageops::overlay(image, &panel, 266, 110);
-            crate::labels::write(
-                image,
-                &self.font,
-                &format!("Equipment: {}", inspected.target_name),
-                [276.0, 118.0],
-                [255, 225, 120],
-            );
-            self.art(
-                image,
-                "Button5",
-                usize::from(self.pressed == Some(Action::CloseInspect)),
-                468,
-                116,
-            );
-            for (i, item) in inspected.items.iter().take(16).enumerate() {
-                let slot_r = [
-                    276.0 + (i % 4) as f32 * 48.0,
-                    148.0 + (i / 4) as f32 * 48.0,
-                    40.0,
-                    40.0,
-                ];
-                let mut cell = RgbaImage::from_pixel(40, 40, image::Rgba([12, 14, 18, 200]));
-                border_rgba(
-                    &mut cell,
-                    [0.0, 0.0, 40.0, 40.0],
-                    image::Rgba([120, 120, 130, 220]),
-                );
-                image::imageops::overlay(image, &cell, slot_r[0] as i64, slot_r[1] as i64);
-                self.item_icon(image, item.kind, item.color, slot_r);
-            }
-        }
+        self.draw_inspection(image);
     }
 }

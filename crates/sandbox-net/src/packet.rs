@@ -169,6 +169,20 @@ pub struct ItemInfo {
     pub raw: [u8; 44],
 }
 impl ItemInfo {
+    /// MsgServer 0x47dfdd attribute 18 (plunder), distinct from SpecialFlag.
+    pub fn suspicious(&self) -> bool {
+        u16::from_le_bytes([self.raw[36], self.raw[37]]) != 0
+    }
+    /// Native damaged flag requires exactly zero durability, before display rounding.
+    pub fn broken_equipment(&self) -> bool {
+        self.raw[12..14] == [0, 0] && self.raw[14..16] != [0, 0]
+    }
+    pub fn locked(&self) -> bool {
+        self.raw[38] & 3 != 0
+    }
+    pub fn unlocking(&self) -> bool {
+        self.raw[38] & 2 != 0
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         sized(bytes, 1008, 44)?;
         Ok(Self {
@@ -204,11 +218,27 @@ pub struct NpcInfo {
 }
 impl NpcInfo {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
-        sized(bytes, 2030, 20)?;
-        let name = match bytes[19] {
-            0 if bytes.len() == 20 => None,
-            1 if bytes.len() >= 21 && bytes.len() == 21 + usize::from(bytes[20]) => {
-                let raw = &bytes[21..];
+        // The in-view 2030 and the entry 1109 use the same booth fields,
+        // but the latter has two additional u32s after identity (0x484083).
+        let kind = word(bytes, 2)?;
+        let shift = if kind == 1109 { 8 } else { 0 };
+        sized(bytes, if shift == 0 { 2030 } else { 1109 }, 20 + shift)?;
+        let npc_kind = word(bytes, 14 + shift)?;
+        if shift != 0 && !matches!(npc_kind, 14 | 16 | 25 | 26) {
+            return Err("Unsupported extended NPC profile".into());
+        }
+        // Packed 1109 names and booth names have one allocation byte after
+        // the name. Ordinary 2030 packets can have the count one byte later.
+        let packed = (shift != 0 || matches!(npc_kind, 14 | 25 | 26))
+            && bytes[18 + shift] == 1
+            && bytes.len() == 21 + shift + usize::from(bytes[19 + shift]);
+        let count = shift + if packed { 18 } else { 19 };
+        let name = match bytes[count] {
+            0 if bytes.len() == 20 + shift => None,
+            1 if bytes.len() >= 21 + shift
+                && bytes.len() == 21 + shift + usize::from(bytes[count + 1]) =>
+            {
+                let raw = &bytes[count + 2..bytes.len() - usize::from(packed)];
                 if raw.contains(&0) {
                     return Err("Embedded NUL in NPC name".into());
                 }
@@ -222,11 +252,11 @@ impl NpcInfo {
         }
         Ok(Self {
             identity,
-            x: word(bytes, 8)?,
-            y: word(bytes, 10)?,
-            lookface: word(bytes, 12)?,
-            kind: word(bytes, 14)?,
-            sort: word(bytes, 16)?,
+            x: word(bytes, 8 + shift)?,
+            y: word(bytes, 10 + shift)?,
+            lookface: word(bytes, 12 + shift)?,
+            kind: npc_kind,
+            sort: word(bytes, 16 + shift)?,
             name,
             raw: bytes.to_vec(),
         })

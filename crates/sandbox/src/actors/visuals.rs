@@ -1,4 +1,35 @@
 use super::*;
+
+// 1010/81 carries the effect grant independently of the visible equipment.
+fn remote_cool(data: u32) -> Option<&'static str> {
+    if data as u16 != 230 {
+        return None;
+    }
+    let (armor, full) = match ((data >> 16) as u8) / 10 {
+        1 => ("warrior-s", "warrior"),
+        2 => ("fighter-s", "fighter"),
+        4 => ("archer-s", "archer"),
+        10..=15 => ("taoist-s", "taoist"),
+        _ => return None,
+    };
+    Some(if data >> 24 != 0 { full } else { armor })
+}
+
+#[test]
+fn remote_cool_requires_a_packed_grant() {
+    assert_eq!(remote_cool(230), None);
+    assert_eq!(remote_cool(250 | (15 << 16)), None);
+    for (job, name) in [
+        (15, "warrior"),
+        (25, "fighter"),
+        (45, "archer"),
+        (135, "taoist"),
+    ] {
+        let data = 230 | (job << 16);
+        assert_eq!(remote_cool(data | 1 << 24), Some(name));
+        assert_eq!(remote_cool(data).unwrap(), format!("{name}-s"));
+    }
+}
 impl Scene {
     pub fn pose(&self, actor: &Actor, model: &Character, now: Instant) -> Pose {
         let mut result = pose(actor, model, now, self.death_actions(actor.spawn.identity));
@@ -12,6 +43,17 @@ impl Scene {
         result
     }
     pub fn sound_cues(&self, skill: u16, level: u16) -> Vec<(String, f32)> {
+        self.timed_sounds(skill, level, None)
+    }
+    pub fn spell_sounds(&self, spell: &sandbox_net::combat::SpellEffect) -> Vec<(String, f32)> {
+        self.timed_sounds(spell.skill, spell.level, Some(spell))
+    }
+    fn timed_sounds(
+        &self,
+        skill: u16,
+        level: u16,
+        spell: Option<&sandbox_net::combat::SpellEffect>,
+    ) -> Vec<(String, f32)> {
         let Some(d) = self
             .magic
             .as_ref()
@@ -19,16 +61,33 @@ impl Scene {
         else {
             return Vec::new();
         };
-        [
-            (856, 0.),
-            (
-                1184,
-                (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.,
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(offset, delay)| d.asset(offset).map(|s| (s, delay)))
-        .collect()
+        if !shows_presentation(d) {
+            return Vec::new();
+        }
+        let hit = spell.and_then(|p| self.flight(p, d)).map_or_else(
+            || (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.,
+            |(_, _, distance)| crate::projectile::arrival(distance),
+        );
+        let mut sounds = Vec::new();
+        if let Some(name) = d.asset(856) {
+            sounds.push((name, 0.));
+        }
+        if let Some(name) = d.asset(1184) {
+            if d.number(144) == 800
+                && let Some(p) = spell
+            {
+                if let Some(first) = p.targets.first() {
+                    sounds.extend(
+                        volley(first.1, d.level)
+                            .into_iter()
+                            .map(|(delay, _)| (name.clone(), delay + hit)),
+                    );
+                }
+            } else {
+                sounds.push((name, hit));
+            }
+        }
+        sounds
     }
     pub fn visuals(&self) -> Vec<Visual> {
         let mut result = Vec::new();
@@ -45,6 +104,25 @@ impl Scene {
         {
             result.push(Visual::role(*actor, *started, name.clone(), 0., true));
         }
+
+        self.noble_visuals(&mut result);
+        for actor in self.records.values() {
+            let Motion::Social(data) = actor.motion else {
+                continue;
+            };
+            if actor.spawn.human()
+                && actor.spawn.identity != self.local_identity
+                && let Some(name) = remote_cool(data)
+            {
+                result.push(Visual::role(
+                    actor.spawn.identity,
+                    actor.changed,
+                    name.into(),
+                    0.,
+                    false,
+                ));
+            }
+        }
         if let Some((remaining, started)) = self.xp_fire {
             let mut fire = Visual::role(
                 self.local_identity,
@@ -56,7 +134,7 @@ impl Scene {
             fire.xp_fire = Some(remaining);
             result.push(fire);
         }
-        for (_, time, event) in self.events.iter().rev() {
+        for (sequence, time, event) in self.events.iter().rev() {
             if time.elapsed().as_secs() > 60 {
                 continue;
             }
@@ -97,19 +175,47 @@ impl Scene {
                         }
                         if let Some(name) = d.asset(1120) {
                             // Native 0x492b93 applies target effects when the missile arrives.
-                            let delay = self.flight(p, d).map_or_else(
-                                || d.number(1116).min(60000) as f32 / 1000.,
-                                |(_, _, distance)| crate::projectile::arrival(distance),
-                            );
-                            result.extend(
-                                p.targets
-                                    .iter()
-                                    .take(16)
-                                    .map(|t| Visual::role(t.0, *time, name.clone(), delay, false)),
-                            );
+                            let first = result.len();
+                            let delay =
+                                self.missile_delay((*sequence, *time)).unwrap_or_else(|| {
+                                    self.flight(p, d).map_or_else(
+                                        || d.number(1116).min(60000) as f32 / 1000.,
+                                        |(_, _, distance)| crate::projectile::arrival(distance),
+                                    )
+                                });
+                            if d.number(144) == 800 {
+                                if let Some(first) = p.targets.first() {
+                                    result.extend(volley(first.1, d.level).into_iter().map(
+                                        |(offset, _)| {
+                                            Visual::role(
+                                                first.0,
+                                                *time,
+                                                name.clone(),
+                                                delay + offset,
+                                                false,
+                                            )
+                                        },
+                                    ));
+                                }
+                            } else {
+                                result.extend(
+                                    p.targets.iter().take(16).map(|t| {
+                                        Visual::role(t.0, *time, name.clone(), delay, false)
+                                    }),
+                                );
+                            }
+                            if self
+                                .missiles
+                                .get(&(*sequence, *time))
+                                .is_some_and(|m| m.landed.is_none())
+                            {
+                                for effect in &mut result[first..] {
+                                    effect.visible = false;
+                                }
+                            }
                         }
                         result.extend(self.terrain_visuals(p, *time, d));
-                        result.extend(self.projectile_visuals(p, *time, d));
+                        result.extend(self.projectile_visuals(*sequence, p, *time, d));
                     }
                 }
                 _ => {}
@@ -235,21 +341,41 @@ impl Scene {
     }
     pub(super) fn projectile_visuals(
         &self,
+        sequence: u64,
         p: &sandbox_net::combat::SpellEffect,
         started: Instant,
         d: &sandbox_data::magic::Definition,
     ) -> Vec<Visual> {
-        let (Some(name), Some((source, delta, distance))) = (d.projectile(), self.flight(p, d))
-        else {
+        let Some(name) = d.projectile() else {
             return Vec::new();
         };
-        let fraction = crate::projectile::progress(distance, started.elapsed().as_secs_f32());
-        let f = fraction.unwrap_or(1.);
-        let height = crate::projectile::TARGET_HEIGHT;
-        let pixels = [
-            (delta[0] - delta[1]) * 32.,
-            (delta[0] + delta[1]) * 16. + height,
-        ];
+        let (source, offset, rotation, visible) = if let Some(track) =
+            self.missiles.get(&(sequence, started))
+        {
+            (
+                track.source,
+                track.draw_offset(started.elapsed()),
+                track.heading,
+                !track.lost && track.landed.is_none(),
+            )
+        } else {
+            let Some((source, delta, distance)) = self.flight(p, d) else {
+                return Vec::new();
+            };
+            let fraction = crate::projectile::progress(distance, started.elapsed().as_secs_f32());
+            let f = fraction.unwrap_or(1.);
+            let height = crate::projectile::TARGET_HEIGHT;
+            let offset = [
+                (delta[0] - delta[1]) * 32. * f,
+                ((delta[0] + delta[1]) * 16. + height) * f - height,
+            ];
+            (
+                source,
+                offset,
+                crate::projectile::rotation(delta),
+                fraction.is_some(),
+            )
+        };
         vec![Visual {
             actor: p.actor,
             started,
@@ -257,10 +383,10 @@ impl Scene {
             delay: 0.,
             looping: true,
             fixed_position: Some(source),
-            // Stored position is 50 px below the displayed point (0x492b93 draws y - 50).
-            offset: [pixels[0] * f, pixels[1] * f - height],
-            rotation: crate::projectile::rotation(delta),
-            visible: fraction.is_some(),
+            offset,
+            rotation,
+            visible,
+            scale: 1.,
             xp_fire: None,
             trail: Vec::new(),
             trail_texture: None,
@@ -320,6 +446,7 @@ impl Scene {
                         0.
                     },
                     visible: true,
+                    scale: 1.,
                     xp_fire: None,
                     trail: Vec::new(),
                     trail_texture: None,

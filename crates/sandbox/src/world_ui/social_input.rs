@@ -11,27 +11,73 @@ impl View {
         self.revision = self.revision.wrapping_add(1);
     }
 
+    pub fn channel_shortcut(&mut self, index: usize) -> bool {
+        let Some(&(channel, _)) = super::composer::CHANNELS.get(index) else {
+            return false;
+        };
+        if !matches!(
+            self.social_ui.active_input,
+            None | Some(SocialTextField::Chat | SocialTextField::Recipient)
+        ) {
+            return false;
+        }
+        self.social_ui.channels_open = true;
+        self.social_ui.face_page = None;
+        self.social_ui.recipients_open = false;
+        self.pk_menu_open = false;
+        self.handle_social_action(Action::PickChannel(channel));
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
     pub(super) fn handle_social_action(&mut self, action: Action) -> Command {
         let keep_chat = self.social_ui.active_input == Some(SocialTextField::Chat);
         self.social_ui.active_input = None;
         match action {
+            Action::StatusIcon(36..=43) => {
+                self.toggle_panel(Panel::Contribution);
+                self.social_ui.donation.clear();
+                if self.panel.is_some() {
+                    return Command::Peerage(sandbox_net::nobility::Request::Page(0));
+                }
+                Command::None
+            }
+            Action::Contribution(id) if self.panel == Some(Panel::Contribution) => {
+                self.contribution_action(id)
+            }
             Action::Friends => {
                 self.toggle_panel(Panel::Friends);
+                if self.panel.is_some() {
+                    self.social_ui.friend_tab = 0;
+                    self.social_ui.contact_page = 0;
+                    self.social_ui.selected_friend = None;
+                    self.social_ui.friend_info_open = false;
+                }
                 Command::None
             }
             Action::Guild => {
                 self.toggle_panel(Panel::Guild);
+                self.change_guild_tab(guild_panel::Tab::Status);
+                if self.panel.is_some() && self.status.as_ref().is_some_and(|s| s.guild.is_some()) {
+                    return Command::GuildAction {
+                        action: 12,
+                        param: 0,
+                        name: None,
+                    };
+                }
                 Command::None
             }
             Action::Team => {
+                self.social_ui.team_selection = None;
+                self.social_ui.team_options_open = false;
                 self.toggle_panel(Panel::Team);
                 Command::None
             }
             Action::Trade => {
                 if self.status.as_ref().is_some_and(|s| s.trade.open) {
-                    self.toggle_panel(Panel::Trade);
-                    Command::None
+                    self.handle_social_action(Action::TradeClose)
                 } else {
+                    self.set_inspect_mode(false);
+                    self.repair = false;
                     self.social_ui.target_pick = Some(TargetPick::Trade);
                     Command::StartTargetPick(TargetPick::Trade)
                 }
@@ -179,18 +225,19 @@ impl View {
             return false;
         };
         let (target, digits_only, limit) = match field {
+            SocialTextField::Prompt => (&mut self.social_ui.digits.0, true, 10),
             SocialTextField::Recipient => (&mut self.social_ui.chat_recipient, false, 15),
             SocialTextField::Chat => (&mut self.social_ui.chat_input, false, 120),
             SocialTextField::Whisper => (&mut self.social_ui.whisper_input, false, 120),
             SocialTextField::Board => (&mut self.social_ui.comm.draft, false, 120),
             SocialTextField::Blacklist => (&mut self.social_ui.blacklist_input, false, 15),
-            SocialTextField::GuildDonate => (&mut self.social_ui.guild_donate_input, true, 10),
             SocialTextField::GuildBulletin => {
                 (&mut self.social_ui.guild_bulletin_input, false, 120)
             }
             SocialTextField::TradeSilver => (&mut self.social_ui.trade_silver_input, true, 10),
             SocialTextField::TradeEmoney => (&mut self.social_ui.trade_emoney_input, true, 10),
             SocialTextField::BoothHawk => (&mut self.social_ui.booth_hawk_input, false, 64),
+            SocialTextField::Donation => (&mut self.social_ui.donation, true, 10),
             SocialTextField::BoothPrice => (&mut self.social_ui.booth_price_input, true, 10),
         };
         for ch in text.chars() {
@@ -213,16 +260,17 @@ impl View {
             return false;
         };
         let target = match field {
+            SocialTextField::Prompt => &mut self.social_ui.digits.0,
             SocialTextField::Recipient => &mut self.social_ui.chat_recipient,
             SocialTextField::Chat => &mut self.social_ui.chat_input,
             SocialTextField::Whisper => &mut self.social_ui.whisper_input,
             SocialTextField::Board => &mut self.social_ui.comm.draft,
             SocialTextField::Blacklist => &mut self.social_ui.blacklist_input,
-            SocialTextField::GuildDonate => &mut self.social_ui.guild_donate_input,
             SocialTextField::GuildBulletin => &mut self.social_ui.guild_bulletin_input,
             SocialTextField::TradeSilver => &mut self.social_ui.trade_silver_input,
             SocialTextField::TradeEmoney => &mut self.social_ui.trade_emoney_input,
             SocialTextField::BoothHawk => &mut self.social_ui.booth_hawk_input,
+            SocialTextField::Donation => &mut self.social_ui.donation,
             SocialTextField::BoothPrice => &mut self.social_ui.booth_price_input,
         };
         if !target.is_empty() {
@@ -247,43 +295,27 @@ impl View {
             return Command::None;
         };
         let cmd = match field {
+            SocialTextField::Prompt => return self.market_agree(),
             SocialTextField::Recipient => self.handle_social_action(Action::ChatInputFocus),
             SocialTextField::Chat => self.handle_social_action(Action::SendChat),
             SocialTextField::Whisper => self.handle_social_action(Action::WhisperSend),
             SocialTextField::Board => self.communication_action(communication::Control::Publish),
             SocialTextField::Blacklist => self.handle_social_action(Action::BlacklistAdd),
-            SocialTextField::GuildDonate => self.handle_social_action(Action::GuildDonateSubmit),
             SocialTextField::GuildBulletin => self.handle_social_action(Action::GuildBulletinSave),
-            SocialTextField::TradeSilver => {
-                let amount = self
-                    .social_ui
-                    .trade_silver_input
-                    .trim()
-                    .parse::<u32>()
-                    .unwrap_or(0);
-                Command::TradeAction {
-                    action: 7,
-                    param: amount,
-                }
-            }
-            SocialTextField::TradeEmoney => {
-                let amount = self
-                    .social_ui
-                    .trade_emoney_input
-                    .trim()
-                    .parse::<u32>()
-                    .unwrap_or(0);
-                Command::TradeAction {
-                    action: 13,
-                    param: amount,
-                }
+            SocialTextField::TradeSilver | SocialTextField::TradeEmoney => {
+                self.handle_social_action(Action::TradeConfirm)
             }
             SocialTextField::BoothHawk => self.handle_social_action(Action::BoothHawkSubmit),
+            SocialTextField::Donation => self.handle_social_action(Action::Contribution(1603)),
             SocialTextField::BoothPrice => self.handle_social_action(Action::BoothPriceConfirm),
         };
         if !matches!(
             field,
-            SocialTextField::Recipient | SocialTextField::Chat | SocialTextField::Whisper
+            SocialTextField::Recipient
+                | SocialTextField::Chat
+                | SocialTextField::Whisper
+                | SocialTextField::BoothHawk
+                | SocialTextField::BoothPrice
         ) {
             self.social_ui.active_input = None;
         }
@@ -292,6 +324,11 @@ impl View {
     }
 
     pub fn handle_social_escape(&mut self) -> bool {
+        if self.market_modal() {
+            self.cancel_market_dialog();
+            self.revision = self.revision.wrapping_add(1);
+            return true;
+        }
         if self.social_ui.deleting_name.take().is_some()
             || self.social_ui.confirming_broadcast
             || self.social_ui.face_page.is_some()
@@ -300,6 +337,15 @@ impl View {
         {
             self.social_ui.confirming_broadcast = false;
             self.close_pk_menu();
+            self.revision = self.revision.wrapping_add(1);
+            return true;
+        }
+        if self.panel == Some(Panel::Friends)
+            && self.social_ui.friend_info_open
+            && self.social_ui.comm.help.is_none()
+            && self.social_ui.active_input.is_none()
+        {
+            self.social_ui.friend_info_open = false;
             self.revision = self.revision.wrapping_add(1);
             return true;
         }

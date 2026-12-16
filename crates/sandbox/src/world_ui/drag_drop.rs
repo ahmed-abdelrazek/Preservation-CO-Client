@@ -102,6 +102,12 @@ impl View {
             _ => None,
         }
     }
+    pub fn dragging_footer_binding(&self) -> bool {
+        self.dragging_footer_skill()
+            || self.drag.as_ref().is_some_and(|d| {
+                d.active && matches!(d.source, DragSource::Shortcut { from: Some(_), .. })
+            })
+    }
     pub fn dragging_footer_skill(&self) -> bool {
         self.drag
             .as_ref()
@@ -113,6 +119,9 @@ impl View {
             return self.selected_skill == Some(*id);
         }
         if let DragSource::Shortcut { from, binding } = source {
+            if let (None, crate::hotbar::Binding::Skill(id)) = (from, binding) {
+                return self.footer_eligible(*id);
+            }
             return from.map_or(self.actions_open, |index| {
                 self.hotbar.slots.get(index) == Some(&Some(*binding))
             });
@@ -152,6 +161,14 @@ impl View {
         let Some(item) = s.items.iter().find(|i| i.identity == id) else {
             return Command::None;
         };
+        if target.is_none() && self.sash_rows(id).is_some() {
+            return Command::Warehouse {
+                revision: s.revision,
+                npc: id,
+                item: 0,
+                action: 0,
+            };
+        }
         if item.slot == 0 && crate::item_catalog::slot(item.kind) == 0 {
             let recovery = self.catalog.recovery(item.kind);
             let capacity = self.display_capacities();
@@ -218,6 +235,16 @@ impl View {
             self.pressed = None;
             if let DragSource::FooterSkill(id) = drag.source {
                 self.revision = self.revision.wrapping_add(1);
+                if let Some(index) = self.hotbar_target()
+                    && self.selected_skill == Some(id)
+                    && self.footer_eligible(id)
+                {
+                    return self
+                        .hotbar
+                        .drop_binding(None, crate::hotbar::Binding::Skill(id), Some(index))
+                        .err()
+                        .map_or(Command::None, |e| Command::Notice(e.to_string()));
+                }
                 if floor && self.selected_skill == Some(id) {
                     self.selected_skill = None;
                 }
@@ -238,9 +265,13 @@ impl View {
                 if !self.drag_valid(&DragSource::Shortcut { from, binding }) {
                     return Command::None;
                 }
+                let target = self.hotbar_target();
+                if target.is_none() && !floor {
+                    return Command::None;
+                }
                 return self
                     .hotbar
-                    .drop_binding(from, binding, self.hotbar_target())
+                    .drop_binding(from, binding, target)
                     .err()
                     .map_or(Command::None, |e| Command::Notice(e.to_string()));
             }
@@ -289,8 +320,27 @@ impl View {
                     .err()
                     .map_or(Command::None, |e| Command::Notice(e.to_string()));
             }
+            if self.panel == Some(Panel::ItemLock) && self.market_contains(self.cursor) {
+                return self.select_lock_item(item.identity);
+            }
             if item.slot == 0
-                && inside(self.cursor, [0.0, 65.0, 270.0, 438.0])
+                && self.market_contains(self.cursor)
+                && self.panel == Some(Panel::Booth)
+            {
+                return self.price_item(item.identity);
+            }
+            if item.slot == 0
+                && if self.panel == Some(Panel::Trade) {
+                    self.market_contains(self.cursor)
+                } else {
+                    let bounds = match self.panel {
+                        Some(Panel::Warehouse(id)) => {
+                            [0., 65., self.storage_size(id).0, self.storage_size(id).1]
+                        }
+                        _ => [0., 65., 270., 438.],
+                    };
+                    inside(self.cursor, bounds)
+                }
                 && let Some(command) = self.service_command(Action::Item(item.identity))
             {
                 return command;
@@ -338,7 +388,11 @@ impl View {
             if let Some(panel) = self.panel
                 && matches!(
                     panel,
-                    Panel::Improve | Panel::Enchant | Panel::CraftItems | Panel::Compose
+                    Panel::Embed(_)
+                        | Panel::Improve
+                        | Panel::Enchant
+                        | Panel::CraftItems
+                        | Panel::Compose
                 )
                 && let Some(target) = self.hover
                 && matches!(

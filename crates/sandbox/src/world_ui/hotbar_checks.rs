@@ -42,6 +42,50 @@ impl View {
             view.pointer(to, viewport);
             Ok(view.release_at(false))
         }
+        fn check_drop(view: &mut View, index: u8, viewport: [f32; 2]) -> Result<()> {
+            let slot = index as usize;
+            let binding = view.hotbar.slots[slot].ok_or("Missing test binding")?;
+            let selected = view.selected_skill;
+            drag(view, Action::Hotbar(index), Action::Actions, viewport)?;
+            if view.hotbar.slots[slot] != Some(binding) {
+                return Err("UI drop removed a shortcut".into());
+            }
+            let p = point(view, Action::Hotbar(index))?;
+            view.pointer(p, viewport);
+            view.press(p, viewport);
+            view.pointer([viewport[0] * 0.5, viewport[1] * 0.5], viewport);
+            if !view.dragging_footer_binding()
+                || !matches!(view.release_at(true), Command::None)
+                || view.hotbar.slots[slot].is_some()
+                || view.selected_skill != selected
+            {
+                return Err("Floor drop did not clear only the shortcut".into());
+            }
+            Ok(())
+        }
+        let selected = self.selected_skill;
+        let mut fixture = original.clone();
+        fixture.skills = vec![sandbox_net::combat::Skill {
+            identity: 1000,
+            level: 0,
+            experience: 0,
+            raw: [0; 12],
+        }];
+        self.status = Some(fixture);
+        self.selected_skill = Some(1000);
+        drag(self, Action::SkillTray, Action::Hotbar(9), viewport)?;
+        self.selected_skill = None;
+        if !matches!(self.activate_hotbar(9), Command::None) || self.selected_skill != Some(1000) {
+            return Err("Skill shortcut did not select without casting".into());
+        }
+        check_drop(self, 9, viewport)?;
+        self.hotbar.slots[9] = Some(crate::hotbar::Binding::Skill(u16::MAX));
+        if !matches!(self.activate_hotbar(9), Command::None) || self.selected_skill != Some(1000) {
+            return Err("Unavailable shortcut replaced the selection".into());
+        }
+        self.hotbar.slots[9] = None;
+        self.selected_skill = selected;
+        self.status = Some(original.clone());
         let open = point(self, Action::Actions)?;
         self.pointer(open, viewport);
         self.press(open, viewport);
@@ -213,6 +257,9 @@ impl View {
         ) {
             return Err("Shortcut retained the consumed identity".into());
         }
+        check_drop(self, 0, viewport)?;
+        check_drop(self, 1, viewport)?;
+        self.hotbar.slots[1] = Some(crate::hotbar::Binding::Consumable(1000000));
         fixture.items.retain(|i| i.identity != 0x7ffe0002);
         fixture.revision = fixture.revision.wrapping_add(1);
         self.update(fixture);

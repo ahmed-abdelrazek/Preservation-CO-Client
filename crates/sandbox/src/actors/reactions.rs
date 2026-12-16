@@ -218,6 +218,7 @@ impl Scene {
         model: &Character,
         now: Instant,
     ) {
+        self.steer(position, now);
         self.intake_deaths(position, hero_facing, open);
         let identity = self.local_identity;
         self.intake_with(|scene| {
@@ -289,13 +290,13 @@ impl Scene {
     pub fn take_local_spell_stun(&mut self, model: &Character, now: Instant) -> Option<Instant> {
         let live: HashSet<u64> = self.events.iter().map(|e| e.0).collect();
         self.spell_stun_triggered
-            .retain(|sequence| live.contains(sequence));
+            .retain(|sequence, _| live.contains(sequence));
         let identity = self.local_identity;
         let hit_duration =
             sandbox_net::combat::locomotion_duration(model.duration(Action::Hit), self.local_flags);
         let mut until = None;
         for (sequence, received, event) in &self.events {
-            if self.spell_stun_triggered.contains(sequence) {
+            if self.suppressed.contains(sequence) {
                 continue;
             }
             if let sandbox_net::combat::Event::Spell(p) = event
@@ -308,14 +309,21 @@ impl Scene {
                 && shows_presentation(d)
                 && [1, 3, 4, 5].contains(&d.sort())
             {
-                let delay = self.flight(p, d).map_or_else(
-                    || (d.number(1116).min(60_000) + d.number(1580).min(60_000)) as f32 / 1000.,
-                    |(_, _, distance)| crate::projectile::arrival(distance),
-                );
-                let impact = *received + std::time::Duration::from_secs_f32(delay);
+                let Some((hit, impact)) =
+                    self.spell_impact(p, d, identity, (*sequence, *received), now)
+                else {
+                    continue;
+                };
+                if self
+                    .spell_stun_triggered
+                    .get(sequence)
+                    .is_some_and(|prev| *prev >= hit)
+                {
+                    continue;
+                }
                 let end = impact + hit_duration;
                 if now >= impact && now < end {
-                    self.spell_stun_triggered.insert(*sequence);
+                    self.spell_stun_triggered.insert(*sequence, hit);
                     until = Some(until.map_or(end, |prev: Instant| prev.max(end)));
                 }
             }

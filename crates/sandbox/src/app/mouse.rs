@@ -1,7 +1,38 @@
 use super::*;
 impl App {
+    fn npc_under_cursor(&self) -> Option<u32> {
+        self.renderer.as_ref().and_then(|r| {
+            r.npc_at(
+                renderer::Scene {
+                    map: &self.map,
+                    character: &self.character,
+                    portrait_character: None,
+                    player: &self.player.pose(),
+                    npcs: &self.npcs,
+                },
+                self.cursor,
+                self.clock.presentation_seconds(),
+            )
+        })
+    }
     pub(super) fn right_mouse_press(&mut self, event_loop: &ActiveEventLoop) {
-        if self.world_ui.cancel_inspect() {
+        use crate::enums::world_ui::TargetPick;
+        if self.session.as_ref().is_some_and(|s| s.cancel_placement())
+            || std::mem::take(&mut self.world_ui.social_ui.removing_furniture)
+            || self.world_ui.cancel_inspect()
+            || matches!(
+                self.world_ui.social_ui.target_pick,
+                Some(
+                    TargetPick::GuildInvite
+                        | TargetPick::GuildJoin
+                        | TargetPick::Trade
+                        | TargetPick::TeamJoin
+                        | TargetPick::TeamInvite
+                )
+            )
+        {
+            self.world_ui.social_ui.target_pick = None;
+            self.held = false;
             return;
         }
         if self.front.online && self.is_dead() {
@@ -16,12 +47,17 @@ impl App {
             self.world_ui_command(command, event_loop);
             return;
         }
+        let portrait = self.world_ui.portrait_target();
         if self.front.online
-            && !self.world_ui.contains(self.cursor, self.viewport())
+            && !self.world_ui.vending()
+            && (portrait.is_some() || !self.world_ui.contains(self.cursor, self.viewport()))
             && let Some(skill) = self.world_ui.selected_skill
             && let (Some(renderer), Some(session)) = (&self.renderer, &self.session)
             && !renderer.minimap_contains(self.cursor)
         {
+            if !session.cast_ready() {
+                return;
+            }
             if let Some(status) = session.status(None)
                 && !self.world_ui.skill_enabled_for(&status, skill)
             {
@@ -35,20 +71,25 @@ impl App {
                 player: &self.player.pose(),
                 npcs: &self.npcs,
             };
-            let target = renderer.actor_at(scene, self.cursor).unwrap_or(0);
+            let target = portrait.or_else(|| renderer.skill_actor_at(scene, self.cursor, skill));
+            if let Some(id) = portrait
+                && !self.npcs.actors.records.contains_key(&id)
+            {
+                self.front.notice = Some("That teammate is out of sight.".into());
+                self.front.edited();
+                return;
+            }
             let cursor = renderer.unzoom_cursor(self.cursor);
             let camera = renderer.camera(&self.map, self.player.pose().position);
             let p = self
                 .map
                 .unproject([cursor[0] + camera[0], cursor[1] + camera[1]])
                 .map(|n| n.round() as i32);
-            if let (Ok(x), Ok(y)) = (u16::try_from(p[0]), u16::try_from(p[1])) {
-                self.held = false;
-                self.online_goal = None;
-                self.pending_pickup = None;
-                self.queued_jump = None;
-                self.pending_attack = None;
-                session.stop();
+            let tile = portrait
+                .and_then(|id| self.npcs.actors.records.get(&id))
+                .map(|a| a.position)
+                .or_else(|| Some([u16::try_from(p[0]).ok()?, u16::try_from(p[1]).ok()?]));
+            if let Some([x, y]) = tile {
                 let result = session
                     .movement()
                     .ok_or_else(|| -> Box<dyn std::error::Error> { "World is not ready".into() })
@@ -56,15 +97,21 @@ impl App {
                         self.world_ui.cast_target(
                             skill,
                             (movement.identity, movement.destination()),
-                            self.npcs
-                                .actors
-                                .records
-                                .get(&target)
-                                .map(|a| (target, a.position)),
+                            target.and_then(|id| self.npcs.actors.records.get(&id)),
+                            renderer.hero_at(self.cursor),
                             [x, y],
                         )
                     })
-                    .and_then(|(target, position)| session.cast(skill, target, position));
+                    .and_then(|(target, position)| {
+                        self.held = false;
+                        self.online_goal = None;
+                        self.world_ui.social_ui.team_follow = None;
+                        self.pending_pickup = None;
+                        self.queued_jump = None;
+                        self.pending_attack = None;
+                        session.stop();
+                        session.cast(skill, target, position, self.world_ui.cast_recovery(skill))
+                    });
                 if let Err(error) = result {
                     if let Some(status) = session.status(None)
                         && !self.world_ui.skill_enabled_for(&status, skill)
@@ -72,8 +119,7 @@ impl App {
                         self.world_ui.update(status);
                         return;
                     }
-                    self.front.notice = Some(error.to_string());
-                    self.front.edited();
+                    let _ = session.push_system_notice(error.to_string());
                 }
             }
             return;
@@ -127,7 +173,7 @@ impl App {
             return;
         }
         if self.modifiers.alt_key()
-            && !self.world_ui.dragging_footer_skill()
+            && !self.world_ui.dragging_footer_binding()
             && !self.world_ui.contains(self.cursor, self.viewport())
             && !self.npc_dialog.contains(self.cursor, self.viewport())
         {
@@ -154,7 +200,7 @@ impl App {
                         .is_some_and(|r| r.minimap_contains(self.cursor));
                 let [w, h] = self.viewport();
                 let floor = floor
-                    && (!self.world_ui.dragging_footer_skill()
+                    && (!self.world_ui.dragging_footer_binding()
                         || ((0.0..w).contains(&self.cursor[0])
                             && (0.0..h).contains(&self.cursor[1])));
                 if self.world_ui.button_released()
@@ -172,6 +218,20 @@ impl App {
             return;
         }
         self.world_ui.close_pk_menu();
+        if self.furniture_click(state, event_loop) {
+            return;
+        }
+        if self.world_ui.vending() {
+            self.held = false;
+            if state == ElementState::Pressed {
+                if self.modifiers.shift_key() {
+                    self.move_cursor();
+                } else if let Some(id) = self.npc_under_cursor() {
+                    self.world_ui.reopen_booth(id);
+                }
+            }
+            return;
+        }
         if self.npc_dialog.contains(self.cursor, self.viewport()) || self.npc_pressed.is_some() {
             let hit = self.npc_dialog.hit(self.cursor, self.viewport());
             if state == ElementState::Pressed {
@@ -205,6 +265,9 @@ impl App {
             }
             self.held = false;
             return;
+        }
+        if state == ElementState::Pressed {
+            self.world_ui.social_ui.team_follow = None;
         }
         if state == ElementState::Pressed && self.modifiers.shift_key() {
             self.held = false;
@@ -268,6 +331,18 @@ impl App {
                     && actor.spawn.human()
                 {
                     let res = match pick {
+                        crate::enums::world_ui::TargetPick::GuildJoin => {
+                            session.guild_action(1, target, None)
+                        }
+                        crate::enums::world_ui::TargetPick::GuildInvite => {
+                            session.guild_action(2, target, None)
+                        }
+                        crate::enums::world_ui::TargetPick::Mentor => {
+                            session.guide(sandbox_net::state::mentor::Request::Ask(target))
+                        }
+                        crate::enums::world_ui::TargetPick::Apprentice => {
+                            session.guide(sandbox_net::state::mentor::Request::Recruit(target))
+                        }
                         crate::enums::world_ui::TargetPick::AddFriend => {
                             session.friend_action(target, 10, actor.spawn.name())
                         }
@@ -285,8 +360,7 @@ impl App {
                         }
                     };
                     if let Err(e) = res {
-                        self.front.notice = Some(e.to_string());
-                        self.front.edited();
+                        let _ = session.push_system_notice(e.to_string());
                     }
                 }
                 return;
@@ -374,19 +448,7 @@ impl App {
         if state == ElementState::Pressed
             && self.front.online
             && !self.is_dead()
-            && let Some(id) = self.renderer.as_ref().and_then(|r| {
-                r.npc_at(
-                    renderer::Scene {
-                        map: &self.map,
-                        character: &self.character,
-                        portrait_character: None,
-                        player: &self.player.pose(),
-                        npcs: &self.npcs,
-                    },
-                    self.cursor,
-                    self.clock.presentation_seconds(),
-                )
-            })
+            && let Some(id) = self.npc_under_cursor()
         {
             self.held = false;
             self.cancel_auto_path();

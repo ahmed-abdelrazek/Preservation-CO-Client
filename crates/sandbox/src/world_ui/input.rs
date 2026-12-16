@@ -18,7 +18,9 @@ impl View {
                 if drag.active && (!self.gpu_pointer || !was_active) {
                     self.revision = self.revision.wrapping_add(1);
                 }
-            } else if !self.gpu_pointer && matches!(self.hover, Some(Action::Item(_))) {
+            } else if !self.gpu_pointer
+                && matches!(self.hover, Some(Action::Item(_) | Action::UnlockItem(_)))
+            {
                 self.revision = self.revision.wrapping_add(1);
             }
         }
@@ -28,6 +30,7 @@ impl View {
             .rev()
             .find(|(a, r, _)| {
                 if self.battle_power
+                    && !self.market_modal()
                     && self.drop_confirmation.is_none()
                     && inside(p, [262.0, 95.0, 257.0, 408.0])
                     && !matches!(a, Action::CloseBattlePower | Action::BattleHelp)
@@ -126,6 +129,12 @@ impl View {
         }
         let source = match self.pressed {
             Some(Action::SkillTray) => self.selected_skill.map(DragSource::FooterSkill),
+            Some(Action::TraySkill(id) | Action::SelectSkill(id)) if self.footer_eligible(id) => {
+                Some(DragSource::Shortcut {
+                    from: None,
+                    binding: crate::hotbar::Binding::Skill(id),
+                })
+            }
             Some(Action::Social(action)) => Some(DragSource::Shortcut {
                 from: None,
                 binding: crate::hotbar::Binding::Social(action),
@@ -199,7 +208,10 @@ impl View {
             ui.comm.help.is_some(),
             ui.comm.peer.is_some() && !ui.whisper_minimized,
             ui.friend_info_open,
-            ui.guild_members_open,
+            self.panel == Some(Panel::Team) && ui.team_options_open && self.captain(),
+            ui.cancel_unlock.is_some(),
+            ui.trial_page.is_some(),
+            ui.guild_view == guild_panel::Tab::Members && self.panel == Some(Panel::Guild),
             ui.face_page.is_some(),
             self.status
                 .as_ref()
@@ -235,6 +247,10 @@ impl View {
             !matches!(
                 a,
                 Action::Health
+                    | Action::MarketBackground
+                    | Action::InspectBackground
+                    | Action::TradeItem(..)
+                    | Action::BoothListing(_)
                     | Action::Mana
                     | Action::Hotbar(_)
                     | Action::Item(_)
@@ -276,7 +292,7 @@ impl View {
         if let Action::Hotbar(index) = action {
             return matches!(
                 self.hotbar.slots[usize::from(index)],
-                Some(crate::hotbar::Binding::Consumable(_))
+                Some(crate::hotbar::Binding::Consumable(_) | crate::hotbar::Binding::Skill(_))
             );
         }
         if matches!(
@@ -305,6 +321,7 @@ impl View {
                 | Action::CheckBroadcast
                 | Action::PathCategory(_)
                 | Action::PathSub(_)
+                | Action::UnlockItem(_)
                 | Action::InspectedItem(_)
         ) {
             return true;
@@ -336,6 +353,11 @@ impl View {
         if self.drop_confirmation.is_none()
             && let Some(action) = self.hover
         {
+            if let Action::Item(id) = action
+                && self.panel == Some(Panel::ItemLock)
+            {
+                return self.select_lock_item(id);
+            }
             if let Action::Hotbar(index) = action {
                 return self.activate_hotbar(usize::from(index));
             }
@@ -349,7 +371,11 @@ impl View {
                 && let Some(panel) = self.panel
                 && matches!(
                     panel,
-                    Panel::Improve | Panel::Enchant | Panel::CraftItems | Panel::Compose
+                    Panel::Embed(_)
+                        | Panel::Improve
+                        | Panel::Enchant
+                        | Panel::CraftItems
+                        | Panel::Compose
                 )
             {
                 if let Some(item) = self
@@ -367,6 +393,7 @@ impl View {
                 }
                 return Command::None;
             }
+
             // A shop never turns inventory use into a sale. Selling is an
             // explicit drop into the shop; warehouse right-click still stores.
             if let Action::Item(id) = action
@@ -376,16 +403,8 @@ impl View {
             }
             if self.panel == Some(Panel::Booth)
                 && let Action::Item(id) = action
-                && self.status.as_ref().is_some_and(|s| {
-                    s.booth.own_booth && s.items.iter().any(|i| i.identity == id && i.slot == 0)
-                })
             {
-                self.social_ui.booth_price_item = Some(id);
-                self.social_ui.booth_price_input.clear();
-                self.social_ui.active_input =
-                    Some(super::social_panels::SocialTextField::BoothPrice);
-                self.revision = self.revision.wrapping_add(1);
-                return Command::None;
+                return self.price_item(id);
             }
             if let Some(command) = self.service_command(action) {
                 return command;

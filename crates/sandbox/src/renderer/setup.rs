@@ -196,12 +196,17 @@ impl Renderer {
             status_fit: HashMap::new(),
             portrait_rect: None,
             portrait_fit: None,
+            inspected_portrait: None,
+            inspected_fit: None,
             equipment_revision: None,
             equipment_slots: Vec::new(),
             equipment_started: None,
             show_names: true,
+            full_shadow: false,
             hud_above_dialog: false,
             hero_level: 1,
+            hero_bounds: [f32::INFINITY; 4],
+            world_cursor: None,
             minimap_visible: true,
             minimap_region: None,
             region_banner: None,
@@ -287,7 +292,7 @@ impl Renderer {
         if scale != self.scale {
             // World labels are rasterized per scale; rebuild them on the next draw.
             self.textures.retain(|name, _| {
-                !(name == "@label"
+                !(name.starts_with("@label")
                     || name.starts_with("@ground-name/")
                     || name.starts_with("@actor-label/")
                     || name.starts_with("@npc-label/")

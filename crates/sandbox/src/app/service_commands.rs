@@ -1,5 +1,33 @@
 use super::*;
 impl App {
+    pub(super) fn cast_self_skill(&self, skill: u16) {
+        if let Some(session) = &self.session
+            && let Some(m) = session.movement()
+            && let Some(status) = session.status(None)
+            && self.world_ui.skill_enabled_for(&status, skill)
+            && let Err(error) = session.cast(
+                skill,
+                m.identity,
+                m.destination(),
+                self.world_ui.cast_recovery(skill),
+            )
+        {
+            let _ = session.push_system_notice(error.to_string());
+        }
+    }
+    pub(super) fn handle_credit_page(&mut self) {
+        if let Err(err) = world_ui::prompt::open_credit() {
+            self.front.notice = Some(err.to_string());
+            self.front.edited();
+        }
+    }
+    pub(super) fn handle_furniture(&self, id: u32) {
+        if let Some(s) = &self.session
+            && let Err(e) = s.remove_furniture(id)
+        {
+            let _ = s.push_system_notice(e.to_string());
+        }
+    }
     pub(super) fn handle_purchase(&mut self, revision: u64, npc: u32, item: u32, quantity: u32) {
         if let Err(e) = self
             .session
@@ -32,12 +60,12 @@ impl App {
             }
         }
     }
-    pub(super) fn handle_repair(&mut self, revision: u64, npc: u32, item: u32) {
+    pub(super) fn handle_repair(&mut self, revision: u64, npc: u32, item: u32, meteors: bool) {
         let result = self
             .session
             .as_ref()
             .ok_or_else(|| "Repair requires an online character".into())
-            .and_then(|s| s.repair_request(revision, npc, item));
+            .and_then(|s| s.repair_request(revision, npc, item, meteors));
         if let Err(error) = result {
             self.front.notice = Some(error.to_string());
             self.front.edited();
@@ -52,6 +80,19 @@ impl App {
         if let Err(error) = result {
             self.front.notice = Some(error.to_string());
             self.front.edited();
+        }
+    }
+    pub(super) fn handle_socket(&mut self, npc: u32, requests: Vec<sandbox_net::items::Socket>) {
+        if let Err(error) = self
+            .session
+            .as_ref()
+            .ok_or_else(|| "Socketing requires an online character".into())
+            .and_then(|s| s.socket(npc, &requests))
+        {
+            self.front.notice = Some(error.to_string());
+            self.front.edited();
+        } else {
+            self.world_ui.close();
         }
     }
     pub(super) fn handle_enchant(&mut self, equip: u32, gem: u32) {
@@ -107,9 +148,11 @@ impl App {
         if let Err(e) = result {
             self.front.notice = Some(e.to_string());
             self.front.edited();
+        } else if action == 0 {
+            self.world_ui.warehouse(npc);
         }
     }
-    pub(super) fn handle_drop(&mut self, revision: u64, identity: u32) {
+    pub(super) fn handle_drop(&mut self, revision: u64, identity: u32, silver: bool) {
         use std::hash::BuildHasher;
         let seed = std::collections::hash_map::RandomState::new().hash_one(identity);
         let result = self
@@ -126,13 +169,13 @@ impl App {
                         && !npcs.npcs.iter().any(|n| [n.x, n.y] == p)
                         && !snapshot.ground.iter().any(|i| [i.x, i.y] == p)
                 })
-                .ok_or("No empty nearby tile is available for this item")?;
-                s.item_request(
-                    revision,
-                    identity,
-                    3,
-                    sandbox_net::items::drop_position(target[0], target[1]),
-                )
+                .ok_or("No empty nearby tile is available")?;
+                let position = sandbox_net::items::drop_position(target[0], target[1]);
+                if silver {
+                    s.drop_silver(revision, identity, position)
+                } else {
+                    s.item_request(revision, identity, 3, position)
+                }
             });
         if let Err(e) = result {
             self.front.notice = Some(e.to_string());

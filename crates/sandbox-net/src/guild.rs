@@ -1,4 +1,4 @@
-//! Bounded passive guild status. Native client receiver: 0x4e6c39.
+//! Guild status and member snapshots. Native client receiver: 0x4e6c39.
 use crate::{Result, packet};
 pub const MAX_GUILD_MEMBERS: usize = 128;
 
@@ -23,6 +23,7 @@ pub struct Guild {
     pub allies: Vec<String>,
     pub enemies: Vec<String>,
     pub members: Vec<GuildMember>,
+    pub cursor: u32,
     pub raw: Vec<u8>,
 }
 impl Guild {
@@ -44,6 +45,7 @@ impl Guild {
             allies: Vec::new(),
             enemies: Vec::new(),
             members: Vec::new(),
+            cursor: u32::MAX,
             raw: bytes.to_vec(),
         })
     }
@@ -51,7 +53,10 @@ impl Guild {
         if self.identity == 0 {
             return "--".into();
         }
-        match self.rank {
+        Self::rank_name(self.rank)
+    }
+    pub fn rank_name(value: u8) -> String {
+        match value {
             100 => "Guild Leader".into(),
             90 => "Deputy Leader".into(),
             50 => "Member".into(),
@@ -108,6 +113,44 @@ impl SyndicatePacket {
         bytes[..2].copy_from_slice(&len.to_le_bytes());
         Ok(bytes)
     }
+}
+pub(crate) fn member_request(cursor: u32) -> Vec<u8> {
+    let mut b = vec![12, 0, 247, 3, 0, 0, 0, 0, 11, 0, 0, 0];
+    b[4..8].copy_from_slice(&cursor.to_le_bytes());
+    b
+}
+pub(crate) fn member_page(bytes: &[u8]) -> Result<(u32, Vec<GuildMember>)> {
+    packet::sized(bytes, 1015, 12)?;
+    let mut pos = 10;
+    let mut rows = Vec::new();
+    if bytes[8] != 11 || usize::from(bytes[9]) > MAX_GUILD_MEMBERS {
+        return Err("Invalid guild member page".into());
+    }
+    for _ in 0..bytes[9] {
+        let size = usize::from(*bytes.get(pos).ok_or("Missing member row")?);
+        pos += 1;
+        let row = packet::text(bytes.get(pos..pos + size).ok_or("Short member row")?)?;
+        pos += size;
+        let mut fields = row.split_ascii_whitespace();
+        let (Some(name), Some(level), Some(online)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if name.len() > 45 {
+            continue;
+        }
+        let Ok(level) = level.parse() else { continue };
+        rows.push(GuildMember {
+            name: name.into(),
+            level,
+            rank: 0,
+            online: online == "1",
+        });
+    }
+    if pos + 2 != bytes.len() {
+        return Err("Invalid member list length".into());
+    }
+    Ok((packet::dword(bytes, 4)?, rows))
 }
 #[cfg(test)]
 #[path = "tests/guild.rs"]

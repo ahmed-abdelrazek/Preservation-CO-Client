@@ -233,7 +233,7 @@ fn animation<'a>(
         Entry::Vacant(entry) => entry.insert(SectionCatalog::parse(&assets.read(path)?)),
     })
 }
-fn frames(ani: &SectionCatalog, name: &str) -> Result<Vec<String>> {
+pub(crate) fn frames(ani: &SectionCatalog, name: &str) -> Result<Vec<String>> {
     let section = ani
         .section(name)
         .ok_or_else(|| format!("Missing ANI section {name}"))?;

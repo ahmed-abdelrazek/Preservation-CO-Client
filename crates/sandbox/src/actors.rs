@@ -58,6 +58,7 @@ pub struct Visual {
     /// False once a projectile has arrived: it keeps its name so the asset worker
     /// still prepares the effect, but nothing is drawn.
     pub visible: bool,
+    pub scale: f32,
     /// The active-XP indicator (`KOfire01`): its remaining window in milliseconds.
     /// It is drawn at a screen position derived from it, not at a map tile.
     pub xp_fire: Option<u32>,
@@ -76,10 +77,14 @@ impl Visual {
             trail: Vec::new(),
             trail_texture: None,
             visible: true,
+            scale: 1.,
             xp_fire: None,
         }
     }
 }
+// At unit scale the visible King script spans 157 px vs 198 px in the reference.
+pub const NOBLE_SCALE: f32 = 1.25;
+
 #[derive(Default)]
 pub struct Scene {
     terrain: HashMap<String, sandbox_data::terrain_magic::Sequence>,
@@ -93,6 +98,10 @@ pub struct Scene {
     /// Active-XP indicator window and the clock its looping effect started on.
     xp_fire: Option<(u32, Instant)>,
     pub status_catalog: Option<std::sync::Arc<sandbox_data::status_effect::Catalog>>,
+    pub hero_lookface: u32,
+    pub guild_names: BTreeMap<u32, String>,
+    noble_started: BTreeMap<u32, Instant>,
+    pub noble_effects: BTreeMap<u32, (&'static str, Instant)>,
     status_clocks: BTreeMap<(u32, u64), (String, Instant)>,
     recent_sounds: HashMap<u32, (Instant, crate::audio::Prepared)>,
     pub learned: Vec<sandbox_net::combat::Skill>,
@@ -109,7 +118,8 @@ pub struct Scene {
     /// only when the hero is idle); they never appear later when a step ends.
     suppressed: HashSet<u64>,
     intake_seen: u64,
-    spell_stun_triggered: HashSet<u64>,
+    missiles: HashMap<(u64, Instant), missiles::Track>,
+    spell_stun_triggered: HashMap<u64, u32>,
     /// Native 0x4b53fc fall direction (1 behind, 2 front, 3/4 sides) per victim,
     /// fixed when the kill is received.
     deaths: HashMap<u32, Death>,
@@ -118,6 +128,9 @@ pub struct Scene {
     last_damage: HashMap<u32, u32>,
     deaths_seen: u64,
     pub records: BTreeMap<u32, Actor>,
+    // Derived only when the worker publishes an actor snapshot.
+    appearance_keys: BTreeMap<u32, String>,
+    appearances_ready: bool,
     models: HashMap<String, Character>,
     sounds: HashMap<String, crate::audio::Prepared>,
     failed: HashSet<String>,
@@ -242,6 +255,8 @@ pub fn is_local_level_up(event: &sandbox_net::combat::Event, local: u32) -> bool
 }
 
 mod combat_poses;
+mod missiles;
+pub(crate) mod nobility;
 mod preparation;
 mod reactions;
 mod visuals;

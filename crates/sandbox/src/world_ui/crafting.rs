@@ -1,9 +1,11 @@
+mod embed;
 use crate::enums::world_ui::{Action, Panel};
 use sandbox_net::packet::{self, ItemInfo};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]
 pub struct CraftUiState {
+    pub(super) embed: embed::Selection,
     pub improve_main: Option<u32>,
     pub improve_mat: Option<u32>,
     pub enchant_main: Option<u32>,
@@ -123,6 +125,7 @@ pub fn fuse_eligible(item: &ItemInfo, table: &HashMap<u64, u32>) -> bool {
 
 impl CraftUiState {
     pub fn clear_slots(&mut self) {
+        self.embed = Default::default();
         self.improve_main = None;
         self.improve_mat = None;
         self.enchant_main = None;
@@ -140,6 +143,7 @@ impl CraftUiState {
     }
 
     pub fn prune(&mut self, owned: &[ItemInfo]) {
+        self.embed.prune(owned);
         let has = |id: u32| owned.iter().any(|i| i.identity == id && i.slot == 0);
         if self.improve_main.is_some_and(|id| !has(id)) {
             self.improve_main = None;
@@ -171,6 +175,10 @@ impl CraftUiState {
 
     pub fn slot_item_id(&self, panel: Panel, action: Action) -> Option<u32> {
         match (panel, action) {
+            (Panel::Embed(_), Action::CraftMainSlot) => self.embed.gear,
+            (Panel::Embed(_), Action::CraftGridSlot(i)) => {
+                self.embed.gems.get(i).copied().flatten()
+            }
             (Panel::Improve, Action::CraftMainSlot) => self.improve_main,
             (Panel::Improve, Action::CraftMatSlot) => self.improve_mat,
             (Panel::Enchant, Action::CraftMainSlot) => self.enchant_main,
@@ -185,6 +193,7 @@ impl CraftUiState {
 
     pub fn click_slot(&mut self, panel: Panel, action: Action) -> bool {
         match (panel, action) {
+            (Panel::Embed(_), _) => self.embed.click(action),
             (Panel::Improve, Action::CraftMainSlot) if self.improve_main.is_some() => {
                 self.improve_main = None;
                 true
@@ -231,7 +240,14 @@ impl CraftUiState {
         if item.slot != 0 {
             return Ok(false);
         }
+        if item.suspicious() && (!matches!(panel, Panel::Embed(_)) || is_gem(item.kind)) {
+            return Err("Suspicious items cannot be used for crafting.");
+        }
+        if let (Panel::Compose, Action::CraftComposeSlot(index)) = (panel, target) {
+            sandbox_net::items::composition::usable(item, index == 0)?;
+        }
         match (panel, target) {
+            (Panel::Embed(_), _) => self.embed.assign(target, item, owned),
             (Panel::Improve, Action::CraftMainSlot) if is_equipment(item.kind) => {
                 if needs_repair(item) {
                     return Err(IMPROVE_REPAIR_NOTICE);
@@ -299,7 +315,21 @@ impl CraftUiState {
         if item.slot != 0 {
             return Ok(false);
         }
+        if item.suspicious() && (!matches!(panel, Panel::Embed(_)) || is_gem(item.kind)) {
+            return Err("Suspicious items cannot be used for crafting.");
+        }
         match panel {
+            Panel::Embed(_) => {
+                let target = if is_gem(item.kind) {
+                    let i = (0..2)
+                        .find(|&i| self.embed.sockets[i] == 255 && self.embed.gems[i].is_none())
+                        .ok_or("Choose equipment with an empty socket.")?;
+                    Action::CraftGridSlot(i)
+                } else {
+                    Action::CraftMainSlot
+                };
+                self.embed.assign(target, item, owned)
+            }
             Panel::Improve => {
                 if is_equipment(item.kind) {
                     if needs_repair(item) {
@@ -341,6 +371,10 @@ impl CraftUiState {
                 if self.compose_slots.contains(&Some(item.identity)) {
                     return Ok(false);
                 }
+                sandbox_net::items::composition::usable(
+                    item,
+                    self.compose_slots[0].is_none() && is_equipment(item.kind),
+                )?;
                 if self.compose_slots[0].is_none() && is_equipment(item.kind) {
                     self.compose_slots[0] = Some(item.identity);
                     if item.raw.get(28).copied().unwrap_or(0) <= 4 {

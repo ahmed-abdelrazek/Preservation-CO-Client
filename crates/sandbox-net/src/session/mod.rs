@@ -77,6 +77,7 @@ pub struct Login {
     creation: Option<crate::creation::Credentials>,
     realm: [u8; 16],
     after_creation: bool,
+    retried_admission: bool,
 }
 impl Drop for Login {
     fn drop(&mut self) {
@@ -127,9 +128,17 @@ impl Login {
             creation: Some(creation),
             realm: realm_field,
             after_creation: false,
+            retried_admission: false,
         })
     }
-    fn after_registration(&self, credentials: &crate::creation::Credentials) -> Self {
+    fn retry_allowed(&self) -> bool {
+        !self.after_creation && !self.retried_admission
+    }
+    fn fresh_admission(
+        &self,
+        credentials: &crate::creation::Credentials,
+        after_creation: bool,
+    ) -> Self {
         let mut packet = [0; 52];
         packet[..2].copy_from_slice(&52_u16.to_le_bytes());
         packet[2..4].copy_from_slice(&1051_u16.to_le_bytes());
@@ -149,7 +158,8 @@ impl Login {
                 ..Default::default()
             }),
             realm: self.realm,
-            after_creation: true,
+            after_creation,
+            retried_admission: !after_creation || self.retried_admission,
         }
     }
 }
@@ -346,6 +356,8 @@ mod connection;
 mod inventory;
 mod movement_pump;
 mod social_requests;
+mod trading;
+pub mod training;
 mod travel;
 mod worker;
 mod world_packets;

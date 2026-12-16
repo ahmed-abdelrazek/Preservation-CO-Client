@@ -12,8 +12,9 @@ impl Worker {
         };
         let sent_chat = if packet::word(&bytes, 2)? == 1004 {
             Some(crate::creation::Talk::decode(&bytes)?).filter(|t| {
-                matches!(t.channel, 2000 | 2001 | 2003 | 2004 | 2009 | 2014)
-                    && !t.message.starts_with('/')
+                t.channel == 2104
+                    || matches!(t.channel, 2000 | 2001 | 2003 | 2004 | 2009 | 2014)
+                        && !t.message.starts_with('/')
             })
         } else {
             None
@@ -34,6 +35,7 @@ impl Worker {
             if matches!(event, crate::combat::Event::CastStarted { .. })
                 && let Ok(mut movement) = self.movement.lock()
             {
+                movement.casting.sent(Instant::now());
                 movement.clear_social();
             }
             self.entities
@@ -59,18 +61,30 @@ impl Worker {
         let Some(hero) = hero else {
             return Ok(());
         };
-        {
+        let viewing = {
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| "Character state lock failed")?;
+            (state.booth.open && !state.booth.own_booth).then_some(state.booth.booth_id)
+        };
+        let gone = {
             let mut entities = self
                 .entities
                 .lock()
                 .map_err(|_| "Entity state lock failed")?;
             entities.set_local_position(hero);
             entities.prune_out_of_range(hero);
-        }
-        self.state
+            viewing.filter(|id| !entities.visible_booth(*id))
+        };
+        let mut state = self
+            .state
             .lock()
-            .map_err(|_| "Character state lock failed")?
-            .prune_ground_out_of_range(hero);
+            .map_err(|_| "Character state lock failed")?;
+        if gone == Some(state.booth.booth_id) && !state.booth.own_booth {
+            state.set_booth(0, false, String::new());
+        }
+        state.prune_ground_out_of_range(hero);
         Ok(())
     }
     pub(super) fn phase(&self, phase: Phase) -> Result<()> {
@@ -112,10 +126,20 @@ impl Worker {
             self.active()?;
             self.pump_movement()?;
             if Instant::now() >= deadline {
-                return Err("Server response timed out".into());
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Server response timed out",
+                )
+                .into());
             }
             match stream.read(&mut bytes[offset..]) {
-                Ok(0) => return Err("Server closed the connection".into()),
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "Server closed the connection",
+                    )
+                    .into());
+                }
                 Ok(count) => offset += count,
                 Err(e)
                     if matches!(

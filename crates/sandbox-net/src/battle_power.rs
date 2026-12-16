@@ -71,22 +71,28 @@ impl Components {
     }
 }
 pub fn calculate(state: &Snapshot) -> Components {
+    let mut value = equipment(&state.items);
+    value.level = u32::from(state.character.level);
+    value.rebirth = state.attributes.get(&23).copied().unwrap_or(0).min(2) as u32 * 5;
+    value.other = state.nobility.as_ref().map_or(0, |n| n.bonus);
+    value
+}
+/// Item contributions only, safe to use for an inspected character.
+pub fn equipment(items: &[packet::ItemInfo]) -> Components {
     let mut value = Components {
-        level: u32::from(state.character.level),
-        rebirth: state.attributes.get(&23).copied().unwrap_or(0).min(2) as u32 * 5,
+        level: 0,
+        rebirth: 0,
         quality: 0,
         sockets: 0,
         gems: 0,
         upgrades: 0,
-        other: state.nobility.as_ref().map_or(0, |n| n.bonus),
+        other: 0,
     };
     // 0x4152cd: backsword (421xxx); sort 5: two-handed weapons/bows.
-    let double = state
-        .items
+    let double = items
         .iter()
         .any(|i| i.slot == 4 && (i.kind / 1000 == 421 || i.kind / 100000 == 5));
-    for item in state
-        .items
+    for item in items
         .iter()
         .filter(|i| (1..=8).contains(&i.slot) && i.slot != 7)
     {

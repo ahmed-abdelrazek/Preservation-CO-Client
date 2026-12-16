@@ -35,7 +35,7 @@ impl Action {
             _ => (self, Some(progress.fract())),
         }
     }
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::Idle,
         Self::WalkLeft,
         Self::WalkRight,
@@ -77,6 +77,7 @@ impl Action {
         Self::FlightLanded(Flight::Forward),
         Self::FlightAir(Flight::Short),
         Self::FlightLanded(Flight::Short),
+        Self::RapidFire,
     ];
 
     pub const fn index(self) -> usize {
@@ -95,6 +96,7 @@ impl Action {
             Self::Pickup => 20,
             Self::Hit => 21,
             Self::Magic => 22,
+            Self::RapidFire => 41,
             Self::Spin => 23,
             Self::DeadFront => 24,
             Self::CorpseFront => 25,
@@ -124,6 +126,7 @@ impl Action {
             Self::Pickup => 280,
             Self::Hit => 320,
             Self::Magic => 903,
+            Self::RapidFire => 620,
             Self::Spin => 403,
             Self::DeadFront => 336,
             Self::CorpseFront => 337,
@@ -147,6 +150,7 @@ impl Action {
             Self::CorpseFront | Self::CorpseLeft | Self::CorpseRight | Self::FlightLanded(_) => {
                 Some(Self::Corpse)
             }
+            Self::RapidFire => Some(Self::Attack),
             Self::Revive => Some(Self::Idle),
             _ => None,
         }
@@ -170,7 +174,7 @@ impl Action {
 
     /// Native attack actions 401..404 (swing combo); see `reaction_allowed`.
     pub const fn is_attacking(self) -> bool {
-        matches!(self, Self::Attack | Self::Spin)
+        matches!(self, Self::Attack | Self::Spin | Self::RapidFire)
     }
 }
 
@@ -190,7 +194,9 @@ pub fn reaction_allowed(current: Action, reaction: Action) -> bool {
         Action::Hit | Action::Hurt => {
             !(current.is_locomotion() || current == Action::Hit || current.is_attacking())
         }
-        Action::Pickup | Action::Attack | Action::Spin | Action::Magic => !current.is_locomotion(),
+        Action::Pickup | Action::Attack | Action::Spin | Action::Magic | Action::RapidFire => {
+            !current.is_locomotion()
+        }
         _ => true,
     }
 }

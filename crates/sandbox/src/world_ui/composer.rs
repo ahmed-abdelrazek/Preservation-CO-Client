@@ -31,6 +31,10 @@ impl View {
             self.hover,
             Some(
                 Action::RecipientFocus
+                    | Action::Contribution(1602)
+                    | Action::PromptInput
+                    | Action::BoothHawkFocus
+                    | Action::BoothPriceMode(_)
                     | Action::ChatInputFocus
                     | Action::Communication(
                         communication::Control::Input | communication::Control::BlockName

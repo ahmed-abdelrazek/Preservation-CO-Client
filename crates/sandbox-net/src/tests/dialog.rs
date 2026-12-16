@@ -5,6 +5,24 @@ fn message(kind: u8, link: u8, text: &str) -> Message {
     Message::decode(&bytes).unwrap()
 }
 #[test]
+fn reward_only_reply_does_not_require_another_visible_page() {
+    let mut state = Conversation::default();
+    state.begin(30160, 3);
+    assert!(state.view.visible && state.view.awaiting);
+    state.receive(message(2, 4, "Exchange")).unwrap();
+    state.receive(message(100, 255, "")).unwrap();
+    let revision = state.view.revision;
+    state.reply(revision, 4, "").unwrap();
+    assert!(!state.view.visible);
+    assert!(state.reply(revision, 4, "").is_err());
+    state
+        .receive(message(1, 255, "You need more ore."))
+        .unwrap();
+    state.receive(message(100, 255, "")).unwrap();
+    assert!(state.view.visible && !state.view.awaiting);
+    assert_eq!(state.view.text, "You need more ore.");
+}
+#[test]
 fn original_string_table_has_count_at_twelve_and_three_trailing_bytes() {
     let mut bytes = vec![
         0x14, 0, 0xf0, 7, 0, 0, 0, 0, 0, 0, 0xff, 1, 1, 3, b'H', b'i', b'!', 0, 0, 0,

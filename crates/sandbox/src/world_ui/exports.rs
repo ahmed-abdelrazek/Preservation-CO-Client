@@ -290,6 +290,7 @@ impl View {
         raw[23] = 3;
         warehouse.warehouse = Some(sandbox_net::warehouse::Warehouse {
             npc: 8,
+            sash_slots: None,
             balance: Some(0),
             items: vec![sandbox_net::warehouse::Item {
                 identity: 0x7fff_0001,
@@ -330,10 +331,44 @@ impl View {
         self.pointer(point, viewport);
         self.press(point, viewport);
         self.pointer(bag_target, viewport);
+        let mut sash = warehouse.clone();
         warehouse.warehouse.as_mut().unwrap().items.clear();
         self.update(warehouse);
         if self.drag.is_some() || !matches!(self.release_at(false), Command::None) {
             return Err("Removed warehouse item survived a drag".into());
+        }
+        let mut bag_item = owned.clone();
+        bag_item.identity = 0x7fff_0002;
+        bag_item.kind = 1100006;
+        sash.items.push(bag_item.clone());
+        let w = sash.warehouse.as_mut().unwrap();
+        w.npc = bag_item.identity;
+        w.sash_slots = Some(6);
+        self.panel = None;
+        self.update(sash);
+        if !matches!(
+            self.item_command(bag_item.identity, None),
+            Command::Warehouse { action: 0, .. }
+        ) {
+            return Err("Sash query unavailable".into());
+        }
+        self.warehouse(bag_item.identity);
+        if self.service().is_some()
+            || !matches!(
+                drag(self, Action::Item(owned.identity), [35., 121.], viewport)?,
+                Command::Warehouse { action: 1, .. }
+            )
+        {
+            return Err("Sash deposit unavailable".into());
+        }
+        self.render(character)
+            .0
+            .save(directory.join("synthetic-sash.png"))?;
+        if !matches!(
+            drag(self, Action::Stored(0x7fff_0001), bag_target, viewport)?,
+            Command::Warehouse { action: 2, .. }
+        ) {
+            return Err("Sash withdrawal unavailable".into());
         }
         self.update(original);
         self.bag = bag;

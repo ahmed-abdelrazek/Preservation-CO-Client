@@ -107,11 +107,14 @@ impl Session {
             .unwrap_or_default()
     }
     pub(super) fn transaction(&self, bytes: Vec<u8>) -> Result<()> {
+        self.transactions(vec![bytes])
+    }
+    pub(super) fn transactions(&self, packets: Vec<Vec<u8>>) -> Result<()> {
         self.cancel_attack();
-        if self.cancelled.load(Ordering::Relaxed) || self.paused.load(Ordering::Relaxed) {
+        if self.paused.load(Ordering::Relaxed) {
             return Err("Wait for an active world connection".into());
         }
-        self.queue(bytes)
+        self.queue_batch(packets)
     }
     pub fn allocate(&self, revision: u64, points: [u8; 4]) -> Result<()> {
         if self.cancelled.load(Ordering::Relaxed)

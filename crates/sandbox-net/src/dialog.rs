@@ -155,11 +155,28 @@ impl Conversation {
             return Err("NPC dialog exceeds packet bound".into());
         }
         let mut text = message.strings.join("");
-        if self.view.npc == 10022
+        if matches!(self.view.npc, 400 | 10000 | 10001 | 10022)
             && message.kind == 2
-            && text.replace('~', " ").trim() == "I want to take up office."
+            && matches!(
+                text.replace('~', " ").trim(),
+                "I want to take up office." | "I'm taking up the post."
+            )
         {
             text = "Apply for promotion".to_owned();
+        }
+        if matches!(self.view.npc, 300500 | 3600) && message.kind == 2 {
+            text = match text.replace('~', " ").trim() {
+                "Warriors." => "Trojan",
+                "Soldiers." => "Warrior",
+                "Archers." => "Archer",
+                "A watercourser." => "Water Taoist",
+                "A fireman." => "Fire Taoist",
+                "I'd like to pick a small size." => "Small build",
+                "I'd like to pick the broad." => "Large build",
+                "Started a normal rebirth." => "Start ordinary rebirth",
+                _ => &text,
+            }
+            .to_owned();
         }
         if self.view.npc == 10003 && matches!(message.kind, 2 | 3) {
             // Keep the server-issued link and input limit on translated choices.
@@ -271,6 +288,26 @@ impl Conversation {
     }
 }
 
+#[test]
+fn rebirth_choices_preserve_the_offered_link() {
+    for (npc, label) in [(300500, "Trojan"), (3600, "Trojan"), (390, "Warriors.")] {
+        let mut conversation = Conversation::default();
+        conversation.begin(npc, 1);
+        for kind in [2, 100] {
+            conversation
+                .receive(Message {
+                    kind,
+                    link: 42,
+                    id: 0,
+                    data: 0,
+                    strings: vec!["Warriors.".into()],
+                    raw: vec![],
+                })
+                .unwrap();
+        }
+        assert_eq!(conversation.view.options, [(42, label.to_owned())]);
+    }
+}
 #[cfg(test)]
 #[path = "tests/dialog.rs"]
 mod tests;

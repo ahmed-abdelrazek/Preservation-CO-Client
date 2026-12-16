@@ -1,5 +1,23 @@
 # Market NPC and collision map review
 
+## ArtisanCloud deployment correction
+
+The December 16 owner correction restores NPC 35, type 7, look 350
+to the supplied server's original Market position (1036, 261, 220).
+The historical alignment patch moved this NPC to Phoenix Castle
+(1011, 242, 237) based on Redux. Its precondition in the original
+patch records the Market position. The 5065 street.DMap has access 0
+on the destination and its surrounding two cells in each direction.
+
+The interactive Docker entry point corrects the matching row after
+a fresh import. The historical dictionary and verified baseline retain
+their original hashes. Existing databases persist across restarts.
+The working server was backed up and corrected separately, and the
+row was verified after restart. The counts below describe the
+historical patch before this correction.
+
+## Historical alignment
+
 The supplied native server uses an older 360 by 360 Market collision map.
 The frozen 5065 client uses a 384 by 384 Market. Correcting NPC coordinates
 requires aligning the server map too. Original imported inputs remain unchanged.

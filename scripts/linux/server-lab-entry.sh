@@ -55,7 +55,16 @@ if ! "$mysql_ready"; then echo 'Bundled MySQL did not become ready; inspect logs
 echo 'Bundled MySQL answered SELECT VERSION().'
 mysql=(wine /tmp/server/MYSQL/bin/mysql.exe --no-defaults --host=127.0.0.1 --user=root --batch --skip-column-names)
 source /opt/server-db-init.sh
+fresh_market=false
+if [[ "${1:-observe}" = interactive && -f /tmp/server/baseline/cq.sql && ! -e /tmp/server/MYSQL/data/baseline-applied.sha256 ]]; then
+    fresh_market=true
+fi
 initialize_sql_baseline /tmp/server
+if "$fresh_market"; then
+    # Restore the supplied Market artisan after importing the reviewed map
+    # alignment. Preserve the signed input and existing interactive worlds.
+    "${mysql[@]}" --execute='UPDATE cq.cq_npc SET mapid=1036,cellx=261,celly=220 WHERE id=35 AND type=7 AND lookface=350 AND mapid=1011 AND cellx=242 AND celly=237'
+fi
 wine /tmp/server/MYSQL/bin/mysql.exe --no-defaults --host=127.0.0.1 --user=root \
     --batch --skip-column-names --execute='SHOW TABLES FROM cq' > "$logdir/database-tables.txt" 2>"$logdir/database-inspection.log"
 wine /tmp/server/MYSQL/bin/mysqldump.exe --no-defaults --host=127.0.0.1 --user=root \

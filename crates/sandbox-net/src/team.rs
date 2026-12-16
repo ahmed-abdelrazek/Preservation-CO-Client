@@ -132,8 +132,8 @@ impl TeamState {
             received: std::time::Instant::now(),
         };
         match action.subtype {
-            101 if self.leader_id == Some(id) && action.data == map => {
-                self.captain_location = Some(location)
+            101 if self.leader_id == Some(id) => {
+                self.captain_location = (action.data == map).then_some(location)
             }
             106 if action.identity == id || action.identity == hero => {
                 self.member_location = Some(location)
@@ -162,7 +162,11 @@ impl TeamState {
             }
             2 | 6 => {
                 // Leave / Dismiss.
-                if pkt.player_id == 0 || pkt.player_id == hero_id || pkt.action == 6 {
+                if pkt.player_id == 0
+                    || pkt.player_id == hero_id
+                    || pkt.action == 6
+                    || self.leader_id == Some(pkt.player_id)
+                {
                     self.clear();
                 } else {
                     self.members.retain(|m| m.identity != pkt.player_id);

@@ -48,7 +48,7 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     assert!(shows_presentation(&record(3, 0x0f, 401)));
     assert!(!shows_presentation(&record(0, 0, 903)));
     assert!(!shows_presentation(&record(1, 0x10, 630)));
-    // RapidFire numbers use the split schedule; ordinary spells show at once.
+    // Role damage follows the reaction clock. RapidFire splits the total.
     let mut scene = Scene::default();
     let mut catalog = sandbox_data::magic::Catalog {
         records: Default::default(),
@@ -57,6 +57,11 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     fire.raw[1120..1127].copy_from_slice(b"hitstar");
     fire.raw[1184..1187].copy_from_slice(b"bow");
     catalog.records.insert((8000, 3), fire);
+    let mut role = record(1, 0, 903);
+    role.raw[1116..1120].copy_from_slice(&120u32.to_le_bytes());
+    role.raw[1580..1584].copy_from_slice(&130u32.to_le_bytes());
+    role.raw[1184..1187].copy_from_slice(b"hit");
+    catalog.records.insert((1000, 3), role);
     catalog.records.insert((1150, 3), record(2, 0, 903));
     let mut missile = record(2, 0, 903);
     missile.raw[1508..1512].copy_from_slice(b"bolt");
@@ -73,6 +78,12 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
         targets: vec![(7, 100, 0), (8, 40, 0)],
         raw: Vec::new(),
     };
+    let role = spell(1000);
+    assert_eq!(
+        scene.spell_numbers((0, Instant::now()), &role),
+        vec![(7, 100, 0.25), (8, 40, 0.25)]
+    );
+    assert_eq!(scene.spell_sounds(&role), vec![("hit".into(), 0.25)]);
     let mut bolt = spell(1160);
     bolt.source_position = Some([8, 2]);
     let delay = scene.spell_numbers((0, Instant::now()), &bolt)[0].2;

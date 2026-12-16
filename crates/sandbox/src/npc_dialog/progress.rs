@@ -45,6 +45,12 @@ fn offers(npc: u32) -> &'static [Exchange] {
         exchange(722736, 722736, 1, 722740),
     ];
     match npc {
+        30120 => const { &[exchange(721152, 721152, 1, 721153)] },
+        30122 => const { &[exchange(721155, 721155, 1, 721156)] },
+        30124 => const { &[exchange(721153, 721153, 1, 721150)] },
+        30112 => const { &[exchange(721133, 721133, 1, 410057)] },
+        30113 => const { &[exchange(721134, 721134, 1, 721135)] },
+        30114 => const { &[exchange(721134, 721134, 1, 721133)] },
         3610 => FLOWERS,
         30111 => QUARTZ,
         421 => WORMS,
@@ -84,6 +90,21 @@ impl View {
         let mut progress = String::new();
         for stage in offers(npc) {
             let have = count(items, *stage);
+            if matches!(npc, 30120 | 30122 | 30124) && have == 0 {
+                continue;
+            }
+            if npc == 30113 || npc == 30114 {
+                let other = count(items, exchange(721135, 721135, 1, 721133));
+                progress.push_str(&format!(
+                    "\nIn bag: {} {have}/1, {} {other}/1",
+                    name(721134),
+                    name(721135)
+                ));
+                if npc == 30114 {
+                    progress.push_str(&format!("\nBoth for {}", name(stage.reward)));
+                }
+                continue;
+            }
             if npc == 3610 {
                 let flower = stage.first;
                 progress.push_str(&format!("\n{} {have}/1", name(flower)));
@@ -220,6 +241,25 @@ fn counts_only_eligible_bag_items() {
     assert!(text.contains("722726 in bag 1/3 for 722728"));
     assert!(!text.contains("722729"));
     assert!(describe(30111, &bag).contains("721132 in bag 0/5 for 900006"));
+    bag[0].kind = 721134;
+    bag[1].kind = 721135;
+    bag[1].slot = 4;
+    assert!(describe(30113, &bag).contains("721134 1/1, 721135 0/1"));
+    bag[1].slot = 0;
+    assert!(describe(30114, &bag).contains("721135 1/1\nBoth for 721133"));
+    bag[0].kind = 721133;
+    assert!(describe(30112, &bag).contains("721133 in bag 1/1 for 410057"));
+    for (npc, material, reward) in [
+        (30120, 721152, 721153),
+        (30122, 721155, 721156),
+        (30124, 721153, 721150),
+    ] {
+        bag[0].kind = material;
+        assert!(describe(npc, &bag).contains(&format!("{material} in bag 1/1 for {reward}")));
+        bag[0].slot = 1;
+        assert!(describe(npc, &bag).is_empty());
+        bag[0].slot = 0;
+    }
 }
 #[test]
 fn flower_recipe_tracks_parts_and_replaces_them_after_the_server_grants_a_flower() {

@@ -5,6 +5,51 @@ December 16 static checks used the repository's REA tools and these SHA-256 valu
 - Conquer.exe `97CCC3276D46D46BB91AD62E758D1FB622C036F6224EED5EA7C121A80E550A89`
 - MsgServer.exe `38C676E1DB7E9918CA354CD1372D87E77CE0EDD28373A2524E04689A709E8351`
 
+## Follow-up checks
+
+The same binary hashes were rechecked before this work.
+
+- **Remote combat.** As documented in [actor timing](actors-combat.md),
+  Conquer 0x4be685 handles 1022 action 14 as a death command on the
+  victim at wire 12. Preserve the attacker's current animation and
+  clock. Actions 2 and 25 still start swings. MsgServer 0x476bd8
+  handles the attack requests. The regression covers a hit followed by
+  death, without changing damage, XP or server removal.
+- **Enchanting.** For 1009 action 28 the equipment ID is at wire 4 and
+  gem ID at wire 8. MsgServer 0x46c7af resolves both bag items.
+  0x4286c1 accepts categories 1 through 8 from 0x451c30, excluding
+  garments. 0x451fa7 tests category 9 and subtype zero via 0x45134b.
+  Restricting inputs to the eight supported gem families with grades
+  1 through 3 is the existing socket and composition policy. The
+  server's category test alone is broader. The UI and submission path
+  now agree. No local item mutation or live enchantment was performed.
+- **Quest materials.** In the supplied cq_action rows, GeneralChan
+  (30112) gives 721134 at 330125. Private (30113) checks for 721135
+  and 721134 at 330130 and 330133, then offers a path to 330142
+  granting 721135. ChiefWu (30114) checks both at 330161–162 and
+  consumes both at 330152–153 before granting 721133 at 330154.
+  GeneralChan takes 721133 for 410057 at 330115–116. Counts are
+  local hints only, using the existing 2031/2032 dialog flow.
+- **Housing.** The existing [placement evidence](dec16-interactions.md)
+  covers Conquer 0x4e06dd, 0x4a9d29, 0x486d50 and MsgServer
+  0x482e0c. Picking is local. The terrainnpc.ini direction, scene
+  parts and current ANI frame determine the texture. A worker stores
+  one bit per pixel for nonzero alpha, capped at 256 KiB and 256
+  masks per appearance. Unmasked resident frames retain rectangular
+  picking. The exact native alpha threshold remains unverified.
+
+### Disposable two-client check
+
+Two new characters used independent Rust sessions against a fresh
+private MsgServer lab. Four cycles verified receipt of a 2001 whisper,
+team creation, invitation and acceptance, reciprocal membership, removal
+after member disconnect, fresh admission and rejoin, and team dissolution
+after leader disconnect. The probe used 1023 actions 0, 4 and 3, waited
+for the invitation before accepting and checked both snapshots. Both
+lab containers were stopped. These were short network sessions without
+the GUI. They do not establish long-session stability, combat timing,
+crafting outcomes, quest completion or housing visuals.
+
 ## Casting and sound
 
 Conquer 0x4c48e8 and 0x4c4c9e resolve ground and actor targets. The range

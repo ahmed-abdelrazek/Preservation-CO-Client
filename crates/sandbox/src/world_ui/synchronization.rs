@@ -32,6 +32,7 @@ impl View {
             .social_ui
             .team_follow
             .filter(|id| status.team.leader_id == Some(*id));
+        self.sync_guild_view(status.guild.as_ref());
         self.sync_market(&status);
         self.update_whispers(&status);
         if let Some(msg) = status.broadcasts.last()

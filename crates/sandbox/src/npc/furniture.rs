@@ -5,6 +5,7 @@ use sandbox_data::map::MapScene;
 #[derive(Default)]
 pub struct Shape {
     pub sprites: Vec<Sprite>,
+    masks: HashMap<String, Mask>,
     cells: Vec<[i32; 2]>,
 }
 type Batch = Vec<(u16, Shape)>;
@@ -13,9 +14,13 @@ pub struct Furniture {
     pub preview: Option<(u16, [u16; 2])>,
     pub parts: HashMap<u16, Shape>,
     pub requested: Option<u16>,
+    scanned: Option<Option<u16>>,
     job: Option<JoinHandle<Batch>>,
 }
 impl Furniture {
+    pub(super) fn invalidate(&mut self) {
+        self.scanned = None;
+    }
     pub fn clear_at(
         &self,
         face: u16,
@@ -49,6 +54,9 @@ impl Furniture {
     }
 
     pub(super) fn poll(&mut self, root: &Path, records: &BTreeMap<u32, NpcInfo>) {
+        if self.scanned == Some(self.requested) {
+            return;
+        }
         if let Some(job) = self.job.take() {
             if !job.is_finished() {
                 self.job = Some(job);
@@ -73,8 +81,10 @@ impl Furniture {
             .take(128usize.saturating_sub(self.parts.len()).min(16))
             .collect();
         if missing.is_empty() {
+            self.scanned = Some(self.requested);
             return;
         }
+        self.invalidate();
         let root = root.to_owned();
         self.job = Some(std::thread::spawn(move || {
             let mut assets = Assets::open(&root).ok();
@@ -96,7 +106,49 @@ impl Furniture {
         }));
     }
 }
+struct Mask {
+    width: usize,
+    bits: Vec<u64>,
+    height: usize,
+}
+impl Mask {
+    fn new(image: &image::RgbaImage) -> Self {
+        let mut bits = vec![0; image.as_raw().len().div_ceil(256)];
+        for (i, pixel) in image.pixels().enumerate() {
+            if pixel[3] != 0 {
+                bits[i / 64] |= 1 << (i % 64);
+            }
+        }
+        Self {
+            width: image.width() as usize,
+            height: image.height() as usize,
+            bits,
+        }
+    }
+    fn hit(&self, [x, y]: [f32; 2]) -> bool {
+        if !(0.0..self.width as f32).contains(&x) || !(0.0..self.height as f32).contains(&y) {
+            return false;
+        }
+        let i = y as usize * self.width + x as usize;
+        self.bits[i / 64] & (1 << (i % 64)) != 0
+    }
+}
+#[test]
+fn transparent_pixels_and_outside_points_pass_through() {
+    let mut image = image::RgbaImage::new(33, 2);
+    image.put_pixel(31, 1, image::Rgba([0, 0, 0, 1]));
+    let mask = Mask::new(&image);
+    assert!(mask.hit([31.9, 1.1]));
+    for p in [[30., 1.], [31., 0.], [31., 2.], [-2., 2.], [64., 0.]] {
+        assert!(!mask.hit(p));
+    }
+}
 impl Shape {
+    pub fn hit(&self, path: &str, point: [f32; 2], size: [f32; 2]) -> bool {
+        // Keep oversized frames selectable when their mask exceeds the cache budget.
+        (0..2).all(|axis| (0.0..size[axis]).contains(&point[axis]))
+            && self.masks.get(path).is_none_or(|mask| mask.hit(point))
+    }
     fn overlaps(&self, other: &Self, relative: [i32; 2]) -> bool {
         other.cells.iter().any(|[x, y]| {
             self.cells
@@ -161,7 +213,30 @@ fn load(assets: &mut Assets, ini: &SectionCatalog, id: u16) -> Result<Shape> {
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(Shape { sprites, cells })
+    let mut masks = HashMap::new();
+    let mut budget = 256 * 1024usize;
+    for path in sprites.iter().flat_map(|part| &part.frames) {
+        if masks.contains_key(path) {
+            continue;
+        }
+        if budget == 0 || masks.len() >= 256 {
+            break;
+        }
+        let Ok(image) = assets.image(path) else {
+            continue;
+        };
+        let bytes = image.as_raw().len().div_ceil(256) * 8;
+        if bytes > budget {
+            break;
+        }
+        budget -= bytes;
+        masks.insert(path.to_string(), Mask::new(&image));
+    }
+    Ok(Shape {
+        sprites,
+        cells,
+        masks,
+    })
 }
 #[test]
 fn multi_cell_placement_respects_open_gaps_and_negative_offsets() {
@@ -192,7 +267,7 @@ fn supplied_furniture_scene() {
         assert!(!parts.sprites.is_empty());
         assert!(parts.cells.contains(&[0, 0]));
         for part in parts.sprites {
-            a.image(&part.frames[0]).unwrap();
+            assert!(parts.masks.contains_key(&part.frames[0]));
         }
     }
 }

@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn kill_preserves_attackers_motion_and_clock() {
+    use crate::combat::{Event, Interaction};
+    let (actor, target) = (1_000_123, 1_000_124);
+    let mut scene = Entities::default();
+    for id in [actor, target] {
+        scene
+            .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap())
+            .unwrap();
+    }
+    let mut hit =
+        Interaction::decode(&crate::combat::attack(actor, target, [200, 200]).unwrap()).unwrap();
+    scene.combat(Event::Interaction(hit.clone()));
+    let motion = |scene: &Entities| {
+        let a = scene.actor(actor).unwrap();
+        (a.motion, a.sequence, a.changed)
+    };
+    let before = motion(&scene);
+    hit.kind = 14;
+    scene.combat(Event::Interaction(hit));
+    assert_eq!(motion(&scene), before);
+    assert_eq!(
+        scene.actor(target).unwrap().motion,
+        crate::actors::Motion::Dead
+    );
+}
+#[test]
 fn hawk_refresh_uses_visible_seller_and_stops_on_close() {
     use std::time::{Duration, Instant};
     let now = Instant::now();

@@ -36,8 +36,9 @@ impl Renderer {
                     .any(|part| {
                         let (_, xy, i) =
                             self.furniture_part(scene.map, [p.x, p.y], part, time, camera);
-                        self.textures.get(&part.frames[i]).is_some_and(|t| {
-                            (0..2).all(|a| (0.0..t.size[a]).contains(&(point[a] - xy[a])))
+                        let path = &part.frames[i];
+                        self.textures.get(path).is_some_and(|texture| {
+                            parts.hit(path, [point[0] - xy[0], point[1] - xy[1]], texture.size)
                         })
                     })
                     .then_some((u32::from(p.x) + u32::from(p.y), p.identity))

@@ -174,7 +174,19 @@ impl Session {
         self.transaction(bytes)
     }
     pub fn enchant_item(&self, equip: u32, gem: u32) -> Result<()> {
-        self.crafting_inputs(&[equip, gem], false)?;
+        let bag = self.crafting_inputs(&[equip, gem], false)?;
+        if !bag
+            .iter()
+            .any(|i| i.identity == equip && crate::items::composition::enchantable(i.kind))
+        {
+            return Err("Choose equipment to enchant.".into());
+        }
+        if !bag
+            .iter()
+            .any(|i| i.identity == gem && crate::items::is_gem(i.kind))
+        {
+            return Err("Choose a gem to enchant equipment.".into());
+        }
         self.transaction(crate::items::enchant(equip, gem))
     }
     pub fn fuse_items(&self, npc: u32, items: &[u32]) -> Result<()> {

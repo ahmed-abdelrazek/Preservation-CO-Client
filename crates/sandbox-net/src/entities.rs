@@ -287,7 +287,8 @@ impl Entities {
                 Some(now + crate::combat::attack_duration(self.attack_duration, self.local_flags));
         }
         if let crate::combat::Event::Interaction(p) = &event {
-            if [2, 14, 25].contains(&p.kind) {
+            // Action 14 posts a death on the target, even after a spell.
+            if [2, 25].contains(&p.kind) {
                 let target_pos = self.target_position(p.target, p.position);
                 if let Some(a) = self.actors.get_mut(&p.actor) {
                     if let Some(pos) = target_pos

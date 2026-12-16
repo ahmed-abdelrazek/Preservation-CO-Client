@@ -67,7 +67,11 @@ impl App {
         let preferences = &self.world_ui.preferences;
         if let Some(audio) = &mut self.audio {
             audio.set_volume(preferences.sound);
-            audio.update_windows(self.world_ui.audible_windows());
+            let training = matches!(
+                self.front.confirmation,
+                Some(frontend::Confirmation::Training(..))
+            );
+            audio.update_windows(self.world_ui.audible_windows().with_training(training));
         }
         self.frontend_audio
             .set_levels(preferences.music, preferences.sound);

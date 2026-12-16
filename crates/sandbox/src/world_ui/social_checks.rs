@@ -117,6 +117,8 @@ impl View {
         let mut guild = sandbox_net::guild::Guild::decode(&raw)?;
         guild.name = Some("NewGuild".into());
         guild.members_count = 2;
+        guild.allies = (1..=6).map(|n| format!("Ally{n}")).collect();
+        guild.enemies = (1..=11).map(|n| format!("Enemy{n}")).collect();
         guild.members.push(sandbox_net::guild::GuildMember {
             name: "Visitor".into(),
             level: 120,
@@ -125,6 +127,19 @@ impl View {
         });
         s.guild = Some(guild);
         self.status = Some(s.clone());
+        for (tab, last) in [(Action::GuildAllies, 1), (Action::GuildEnemies, 2)] {
+            click(self, tab)?;
+            for _ in 0..3 {
+                click(self, Action::GuildPage(true))?;
+            }
+            if self.social_ui.guild_page != last {
+                return Err("Guild relation page bounds".into());
+            }
+            click(self, Action::GuildPage(false))?;
+            if self.social_ui.guild_page != last - 1 {
+                return Err("Previous guild relation page".into());
+            }
+        }
         for (action, title) in [
             (Action::GuildStatus, "status"),
             (Action::GuildMembersToggle, "members"),

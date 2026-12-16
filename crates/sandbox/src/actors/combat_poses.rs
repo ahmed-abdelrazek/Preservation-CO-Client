@@ -1,5 +1,22 @@
 use super::*;
 impl Scene {
+    fn impact_delay(
+        &self,
+        key: (u64, Instant),
+        p: &sandbox_net::combat::SpellEffect,
+        d: &sandbox_data::magic::Definition,
+    ) -> Option<f32> {
+        if let Some(track) = self.missiles.get(&key) {
+            return track.landed;
+        }
+        Some(self.flight(p, d).map_or_else(
+            || Self::role_delay(d),
+            |(_, _, distance)| crate::projectile::arrival(distance),
+        ))
+    }
+    pub(super) fn role_delay(d: &sandbox_data::magic::Definition) -> f32 {
+        (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.
+    }
     // Choose the latest impact that has actually arrived, even on a late frame.
     pub(super) fn spell_impact(
         &self,
@@ -10,14 +27,7 @@ impl Scene {
         now: Instant,
     ) -> Option<(u32, Instant)> {
         let received = key.1;
-        let delay = if let Some(track) = self.missiles.get(&key) {
-            track.landed?
-        } else {
-            self.flight(p, d).map_or_else(
-                || (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.,
-                |(_, _, distance)| crate::projectile::arrival(distance),
-            )
-        };
+        let delay = self.impact_delay(key, p, d)?;
         let first = received + std::time::Duration::from_secs_f32(delay);
         let elapsed = now.checked_duration_since(first)?;
         if d.number(144) != 800 {
@@ -266,24 +276,23 @@ impl Scene {
         if record.is_some_and(|d| !shows_presentation(d)) {
             return Vec::new();
         }
+        let delay = match record {
+            Some(d) if matches!(d.number(140), 1 | 2) => {
+                let Some(delay) = self.impact_delay(key, p, d) else {
+                    return Vec::new();
+                };
+                delay
+            }
+            _ => 0.,
+        };
         if let (Some(d), Some(first)) = (record, p.targets.first())
             && d.number(144) == 800
         {
             return volley(first.1, d.level)
                 .into_iter()
-                .map(|(delay, value)| (first.0, value, delay))
+                .map(|(offset, value)| (first.0, value, delay + offset))
                 .collect();
         }
-        let delay = if let Some(track) = self.missiles.get(&key) {
-            let Some(delay) = track.landed else {
-                return Vec::new();
-            };
-            delay
-        } else {
-            record
-                .and_then(|d| self.flight(p, d))
-                .map_or(0., |(_, _, distance)| crate::projectile::arrival(distance))
-        };
         p.targets
             .iter()
             .take(16)

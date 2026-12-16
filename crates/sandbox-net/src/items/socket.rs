@@ -33,10 +33,7 @@ impl Socket {
             if stone.suspicious() {
                 return Err("Suspicious gems cannot be socketed.".into());
             }
-            if id == equip
-                || !(700_001..=700_073).contains(&stone.kind)
-                || !(1..=3).contains(&(stone.kind % 10))
-            {
+            if id == equip || !super::is_gem(stone.kind) {
                 return Err("Select a gem.".into());
             }
             if value != 255 {

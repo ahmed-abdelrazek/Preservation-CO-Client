@@ -60,9 +60,7 @@ pub fn is_equipment(kind: u32) -> bool {
     (100_000..1_000_000).contains(&kind) && !(700_000..800_000).contains(&kind)
 }
 
-pub fn is_gem(kind: u32) -> bool {
-    (700_001..=700_073).contains(&kind)
-}
+pub use sandbox_net::items::is_gem;
 
 pub fn is_compose_stone(kind: u32) -> bool {
     (730_001..=730_008).contains(&kind)
@@ -259,7 +257,9 @@ impl CraftUiState {
                 self.improve_mat = Some(item.identity);
                 Ok(true)
             }
-            (Panel::Enchant, Action::CraftMainSlot) if is_equipment(item.kind) => {
+            (Panel::Enchant, Action::CraftMainSlot)
+                if sandbox_net::items::composition::enchantable(item.kind) =>
+            {
                 self.enchant_main = Some(item.identity);
                 Ok(true)
             }
@@ -345,7 +345,7 @@ impl CraftUiState {
                 }
             }
             Panel::Enchant => {
-                if is_equipment(item.kind) {
+                if sandbox_net::items::composition::enchantable(item.kind) {
                     self.enchant_main = Some(item.identity);
                     Ok(true)
                 } else if is_gem(item.kind) {

@@ -17,6 +17,10 @@ fn window_events_only_fire_on_transitions() {
     assert_eq!(visible.changes(nested), [false, true]);
     assert_eq!(nested.changes(nested), [false, false]);
     assert_eq!(nested.changes(visible), [true, false]);
+    let training = nested.with_training(true);
+    assert_eq!(nested.changes(training), [false, true]);
+    assert_eq!(training.changes(training), [false, false]);
+    assert_eq!(training.changes(nested), [true, false]);
     let c = ActionSoundCatalog::parse_action_sound(b"3.999.110=sound/walk.wav\n");
     assert_eq!(
         action_sound(&c, 3, 410, Action::WalkRight),

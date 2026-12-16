@@ -65,7 +65,7 @@ impl Scene {
             return Vec::new();
         }
         let hit = spell.and_then(|p| self.flight(p, d)).map_or_else(
-            || (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.,
+            || Self::role_delay(d),
             |(_, _, distance)| crate::projectile::arrival(distance),
         );
         let mut sounds = Vec::new();

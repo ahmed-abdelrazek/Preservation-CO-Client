@@ -213,6 +213,8 @@ pub struct Scene {
     pub records: BTreeMap<u32, NpcInfo>,
     pub models: HashMap<u16, Model>,
     pub furniture: furniture::Furniture,
+    // Invalidate only when a server snapshot replaces the NPC records.
+    scanned: bool,
     failed: HashSet<u16>,
     job: Option<JoinHandle<Vec<ModelResult>>>,
 }
@@ -223,7 +225,12 @@ impl Scene {
         if self.models.len() + self.failed.len() < 256 {
             return;
         }
-        let needed: HashSet<u16> = self.records.values().map(|npc| npc.lookface / 10).collect();
+        let needed: HashSet<u16> = self
+            .records
+            .values()
+            .filter(|p| !matches!(p.kind, 25 | 26))
+            .map(|npc| npc.lookface / 10)
+            .collect();
         self.models.retain(|id, _| needed.contains(id));
         self.failed.retain(|id| needed.contains(id));
     }
@@ -243,6 +250,8 @@ impl Scene {
         self.actors.events = snapshot.events;
         self.actors.replace(snapshot.actors);
         self.revision = Some(snapshot.revision);
+        self.scanned = false;
+        self.furniture.invalidate();
         self.records = snapshot
             .npcs
             .into_iter()
@@ -271,7 +280,7 @@ impl Scene {
                     .extend(self.records.values().map(|npc| npc.lookface / 10));
             }
         }
-        if self.job.is_some() {
+        if self.job.is_some() || self.scanned {
             return;
         }
         self.evict_unneeded();
@@ -287,6 +296,7 @@ impl Scene {
             .take(capacity)
             .collect();
         if missing.is_empty() {
+            self.scanned = true;
             return;
         }
         let root: PathBuf = root.to_owned();

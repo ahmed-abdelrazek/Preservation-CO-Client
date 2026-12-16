@@ -91,3 +91,59 @@ the anchor for neighbors still loading. The map supplies walkability and
 the server checks ownership, house level and furnishing limits via
 action 410480. Failed local checks retain the offer. Placement and
 deletion still wait for server entity updates.
+
+## December 16 follow-up
+
+Both executable hashes above and the [Training.dll hash](sash-training-combat.md)
+were rechecked. The following changes use the same supplied server and client.
+
+* **Combat.** A fresh REA 7.1.0 decompilation of Conquer 0x4921e2 shows
+  the target effect after MagicType +1116. The calls to 0x4d47b6 that
+  display numbers follow the second timer check at +1116 plus +1580.
+  Role damage now shares the reaction delay. Projectile tracks still
+  wait for arrival and the volley offsets are relative to impact.
+  [Server damage and target rows](actors-combat.md) still come from 1105.
+  This is a presentation change. No damage is calculated locally.
+* **Quest exchanges.** The supplied cq_npc and cq_action rows connect
+  Tinker (30120) to 406025–026, YourMajesty (30122) to 406133–134 and
+  Rain (30124) to 406230–231. The paired 0502 and 0501 actions exchange
+  721152 for 721153, 721155 for 721156 and 721153 for 721150 respectively.
+  These local bag hints appear only while the input is carried.
+  [Dialog choice validation](dec16-combat-crafting-quests.md) is unchanged.
+* **Map rendering.** NPC model discovery can stop once a scan schedules
+  no work. Replacing the snapshot invalidates that result. The furniture
+  scan also tracks the requested preview. Kinds 25 and 26 have their own
+  scene loader and no longer pin unrelated models at the 256-entry limit.
+  Actor polling and active workers still run. This only changes local
+  scheduling for the [existing NPC lifecycle](online-client.md).
+* **Guild.** See [roster and diplomacy evidence](inventory-settings-guild.md).
+  The five-row ally and enemy views now page over received 1015/21 and
+  /22 names using Button382 and Button383. This navigation is a local
+  extension. Only roster paging uses 1015/11. A smaller list clamps the
+  page. A guild change clears the previous selection and lost officer
+  permission closes bulletin editing. Guild Director actions stay with
+  the server scripts.
+* **Team.** A 1023 leave identifying the current captain clears the
+  team. A conflicting map in a captain's 1010/101 invalidates the old
+  location. These are defensive state checks. MsgServer 0x42bd10
+  normally sends only to same-map members. See [team evidence](item-lock-team.md).
+* **Training.** As detailed in [training](sash-training-combat.md),
+  2044/0 supplies available time and 2044/1 acknowledges a start.
+  Late time replies no longer supersede a pending start. A local queue
+  failure restores the explicit confirmation and never resends it.
+  Both training panels use the shared DlgOpen and DlgClose transition
+  cues. This is a local audio choice pending original playback comparison.
+* **Live lab.** With two disposable characters, both sessions opened
+  an empty 1056 trade and observed cancellation. Both received the
+  trial partner entry and removal after reciprocal 2046 requests.
+  The trial query was sent without measuring the returned duration.
+  Two separate team runs checked whispers every 20 seconds for two
+  minutes and one minute respectively, followed by member disconnect,
+  readmission, rejoin and leader disconnect. A third run sent subtype
+  106 in each direction and checked that each client received the
+  other character's identity in its location sample. Both characters
+  were on the same map. The probe called the session API directly,
+  so it did not exercise portrait hovering or marker drawing.
+  No currency or items were
+  offered. These short sessions do not measure crowded maps, extended
+  uptime, live training settlement, guild war or quest completion.

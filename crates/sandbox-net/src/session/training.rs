@@ -36,7 +36,7 @@ impl Training {
             2044 if b.len() == 12 => {
                 packet::sized(b, 2044, 12)?;
                 match packet::word(b, 4)? {
-                    0 => TrainingEvent::Offer(Offer::Start(packet::dword(b, 8)?)),
+                    0 if !self.starting => TrainingEvent::Offer(Offer::Start(packet::dword(b, 8)?)),
                     1 if self.starting => TrainingEvent::Logout,
                     2 => {
                         *self = Self::default();
@@ -66,11 +66,34 @@ impl Training {
         self.starting = false;
         Ok(None)
     }
+    fn submit(
+        &mut self,
+        offer: Option<Offer>,
+        enqueue: impl FnOnce(Vec<u8>) -> Result<()>,
+    ) -> Result<()> {
+        if self.starting {
+            return Err("Waiting for the server to start training.".into());
+        }
+        let Some(o) = offer else {
+            enqueue(request(0))?;
+            *self = Self::default();
+            return Ok(());
+        };
+        let bytes = self.confirm(o)?;
+        if let Err(err) = enqueue(bytes) {
+            self.starting = false;
+            self.offered = Some(o);
+            self.event = Some(TrainingEvent::Offer(o));
+            return Err(err);
+        }
+        Ok(())
+    }
     fn confirm(&mut self, offer: Offer) -> Result<Vec<u8>> {
         if self.offered != Some(offer) {
             return Err("Training information has changed".into());
         }
         self.offered = None;
+        self.event = None;
         self.starting = matches!(offer, Offer::Start(_));
         Ok(request(if self.starting { 1 } else { 4 }))
     }
@@ -117,21 +140,9 @@ impl Session {
         if !matches!(offer, Some(Offer::Settle { .. })) && !s.has_heaven_blessing() {
             return Err("Offline training requires Heaven's Blessing.".into());
         }
-        let training = &mut state.training;
-        if training.starting {
-            return Err("Waiting for the server to start training.".into());
-        }
-        let bytes = if let Some(o) = offer {
-            training.confirm(o)?
-        } else {
-            *training = Training::default();
-            request(0)
-        };
-        if let Err(err) = self.transaction(bytes) {
-            *training = Training::default();
-            return Err(err);
-        }
-        Ok(())
+        state
+            .training
+            .submit(offer, |bytes| self.transaction(bytes))
     }
 }
 
@@ -153,6 +164,21 @@ mod tests {
             [12, 0, 252, 7, 1, 0, 0, 0, 0, 0, 0, 0]
         );
         assert!(t.confirm(o).is_err());
+        t.receive(&request(1)).unwrap();
+        assert_eq!(t.event, Some(TrainingEvent::Logout));
+    }
+    #[test]
+    fn failed_admission_keeps_confirmation_and_late_time_does_not_cancel_start() {
+        let mut t = Training::default();
+        t.receive(&request(0)).unwrap();
+        let offer = Offer::Start(0);
+        t.event.take();
+        assert!(t.submit(Some(offer), |_| Err("queue full".into())).is_err());
+        assert_eq!(t.event.take(), Some(TrainingEvent::Offer(offer)));
+        t.submit(Some(offer), |_| Ok(())).unwrap();
+        t.receive(&request(0)).unwrap();
+        assert!(t.event.is_none());
+        assert!(t.submit(None, |_| panic!("duplicate request")).is_err());
         t.receive(&request(1)).unwrap();
         assert_eq!(t.event, Some(TrainingEvent::Logout));
     }

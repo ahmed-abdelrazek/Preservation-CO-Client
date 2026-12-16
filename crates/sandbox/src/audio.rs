@@ -19,6 +19,12 @@ pub struct Windows {
     pub overlays: u32,
 }
 impl Windows {
+    pub fn with_training(mut self, visible: bool) -> Self {
+        if visible {
+            self.overlays |= 1 << 31;
+        }
+        self
+    }
     fn changes(self, next: Self) -> [bool; 2] {
         let switched = self.panel != next.panel;
         [

@@ -13,7 +13,48 @@ pub(super) enum Tab {
 }
 const Y: f32 = 65.;
 const PAGE: usize = 10;
+const RELATIONS: usize = 5;
+fn relations(g: &Guild, tab: Tab) -> &[String] {
+    match tab {
+        Tab::Allies => &g.allies,
+        Tab::Enemies => &g.enemies,
+        _ => &[],
+    }
+}
 impl View {
+    pub(super) fn sync_guild_view(&mut self, guild: Option<&Guild>) {
+        let old = self.guild();
+        if old.map(|g| g.identity) != guild.map(|g| g.identity)
+            || (self.social_ui.guild_view == Tab::Edit && guild.is_none_or(|g| g.rank < 90))
+        {
+            if self.panel == Some(Panel::Guild) {
+                self.change_guild_tab(Tab::Status);
+            } else {
+                self.social_ui.guild_view = Tab::Status;
+                self.social_ui.guild_selected = None;
+                self.social_ui.guild_history.clear();
+                self.social_ui.guild_page = 0;
+            }
+            return;
+        }
+        let Some(g) = guild else {
+            return;
+        };
+        let u = &mut self.social_ui;
+        if matches!(u.guild_view, Tab::Allies | Tab::Enemies) {
+            u.guild_page = u
+                .guild_page
+                .min(relations(g, u.guild_view).len().saturating_sub(1) / RELATIONS);
+        } else if u.guild_view == Tab::Members {
+            u.guild_page = u.guild_page.min(g.members.len().saturating_sub(1) / PAGE);
+            if u.guild_selected
+                .as_ref()
+                .is_some_and(|name| !g.members.iter().any(|m| &m.name == name))
+            {
+                u.guild_selected = None;
+            }
+        }
+    }
     fn guild(&self) -> Option<&Guild> {
         self.status.as_ref()?.guild.as_ref()
     }
@@ -100,6 +141,14 @@ impl View {
                     b.push((GuildKick, [92., Y + 223., 62., 21.], "Button810"));
                 }
             }
+            Tab::Allies | Tab::Enemies
+                if self
+                    .guild()
+                    .is_some_and(|g| relations(g, u.guild_view).len() > RELATIONS) =>
+            {
+                b.push((GuildPage(false), [52., Y + 227., 26., 18.], "Button382"));
+                b.push((GuildPage(true), [169., Y + 227., 26., 18.], "Button383"));
+            }
             _ => {}
         }
         b
@@ -181,12 +230,21 @@ impl View {
             }
             Tab::Allies | Tab::Enemies => {
                 if let Some(g) = g {
-                    let list = if u.guild_view == Tab::Allies {
-                        &g.allies
-                    } else {
-                        &g.enemies
-                    };
-                    for (i, name) in list.iter().take(5).enumerate() {
+                    let list = relations(g, u.guild_view);
+                    if list.len() > RELATIONS {
+                        label(
+                            img,
+                            &format!("{}/{}", u.guild_page + 1, list.len().div_ceil(RELATIONS)),
+                            100.,
+                            228.,
+                        );
+                    }
+                    for (i, name) in list
+                        .iter()
+                        .skip(u.guild_page * RELATIONS)
+                        .take(RELATIONS)
+                        .enumerate()
+                    {
                         label(img, name, 32., 66. + 36. * i as f32)
                     }
                 }
@@ -262,6 +320,18 @@ impl View {
             GuildMembersToggle => {
                 self.change_guild_tab(Tab::Members);
                 return Command::GuildList(u32::MAX);
+            }
+            GuildPage(next) if matches!(self.social_ui.guild_view, Tab::Allies | Tab::Enemies) => {
+                let last = relations(g, self.social_ui.guild_view)
+                    .len()
+                    .saturating_sub(1)
+                    / RELATIONS;
+                let page = &mut self.social_ui.guild_page;
+                *page = if next {
+                    (*page + 1).min(last)
+                } else {
+                    page.saturating_sub(1)
+                };
             }
             GuildPage(next) => {
                 let (len, cursor) = (g.members.len(), g.cursor);

@@ -32,6 +32,16 @@ fn market_mat_loads_with_a_visible_footprint() {
 }
 
 #[test]
+fn furniture_does_not_pin_unrelated_npc_appearance() {
+    let mut scene = Scene::default();
+    scene.failed.extend(0..256);
+    let mut table = npc(1, 7);
+    table.kind = 25;
+    scene.records.insert(1, table);
+    scene.evict_unneeded();
+    assert!(scene.failed.is_empty());
+}
+#[test]
 fn full_cache_frees_appearances_no_visible_npc_uses() {
     let mut scene = Scene::default();
     scene.failed.extend(0..256);

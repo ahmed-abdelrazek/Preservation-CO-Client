@@ -17,6 +17,21 @@ fn category(kind: u32) -> Option<u8> {
     })
 }
 
+/// MsgServer 0x4286c1 admits equipment categories 1 through 8.
+pub fn enchantable(kind: u32) -> bool {
+    matches!(category(kind), Some(1..=8))
+}
+#[test]
+fn enchantment_excludes_garments_and_materials() {
+    for kind in [
+        110009, 120009, 130009, 420239, 500009, 900009, 150009, 160009,
+    ] {
+        assert!(enchantable(kind));
+    }
+    for kind in [180009, 190009, 700013, 730001, 1000000] {
+        assert!(!enchantable(kind));
+    }
+}
 pub fn usable(item: &ItemInfo, main: bool) -> Check {
     if item.suspicious() {
         return Err("Suspicious items cannot be composed.");
@@ -61,7 +76,7 @@ pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
         let item = find(id)?;
         usable(item, false)?;
         if n > 2 {
-            if !(700_001..=700_073).contains(&item.kind) || !matches!(item.kind % 10, 1..=3) {
+            if !super::is_gem(item.kind) {
                 return Err("The minor elements must be gems!");
             }
             continue;

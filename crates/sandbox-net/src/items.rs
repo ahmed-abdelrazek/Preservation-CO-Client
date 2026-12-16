@@ -1,6 +1,24 @@
 //! Native 5065 item transactions (1009). These requests never mutate local items.
 use crate::{Result, packet};
 pub mod composition;
+
+/// Supported 5065 gem families and their three grades.
+pub fn is_gem(kind: u32) -> bool {
+    (700_001..=700_073).contains(&kind) && matches!(kind % 10, 1..=3)
+}
+#[test]
+fn gem_families_exclude_grade_gaps_and_stones() {
+    for family in 0..8 {
+        for grade in 0..10 {
+            assert_eq!(
+                is_gem(700_000 + family * 10 + grade),
+                (1..=3).contains(&grade)
+            );
+        }
+    }
+    assert!(!is_gem(700_081));
+    assert!(!is_gem(730_001));
+}
 /// Native Shopping Mall catalog, opened without contacting a world NPC.
 pub const MALL_ID: u32 = 2888;
 /// Original 0x4bbf7d writes the purchase count at wire offset 20.

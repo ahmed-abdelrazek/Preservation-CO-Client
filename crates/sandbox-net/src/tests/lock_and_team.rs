@@ -381,6 +381,9 @@ fn team_requests_wait_for_membership_and_recheck_prompts() {
                 .identity,
             12
         );
+        action.data = 1002;
+        state.team_location(1015, action);
+        assert!(state.snapshot().unwrap().team.captain_location.is_none());
         state.clear_team_locations();
         assert!(state.snapshot().unwrap().team.member_location.is_none());
     }
@@ -393,6 +396,15 @@ fn team_requests_wait_for_membership_and_recheck_prompts() {
     s.state.lock().unwrap().receive(&hp).unwrap();
     let snapshot = s.status(None).unwrap();
     assert_eq!(snapshot.team.members[0].hp, 90);
+    let mut left = snapshot.team.clone();
+    left.apply_team_packet(
+        &TeamPacket {
+            action: 2,
+            player_id: 12,
+        },
+        42,
+    );
+    assert!(!left.in_team());
     assert_eq!(snapshot.character.health, 100);
     assert!(s.team_action(6, 0).is_err());
     assert!(s.team_action(10, 0).is_err());

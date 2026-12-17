@@ -35,8 +35,9 @@ offensive magic reuses range and learned-skill checks. Ground,
 self and resurrection handling remain separate. The session checks
 the latest visibility before queuing a targeted cast. Training does
 not locally grant skill experience, proficiency or rewards.
-The [disposable entry check](dec17-online-followup.md) confirmed the
-stake profile. Attack combinations, reset timing and awards remain open.
+The [second disposable character](dec17-online-followup.md#second-disposable-character)
+confirmed physical stake damage, repeated Thunder hits against a magic
+target and Boxing level 1. Reset timing and experience rates remain open.
 No physical versus magic exclusion was inferred from the two names.
 
 ## Projectile timing and audio

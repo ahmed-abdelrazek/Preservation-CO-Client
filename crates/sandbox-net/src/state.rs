@@ -203,6 +203,12 @@ pub struct State {
     level_up: bool,
 }
 impl State {
+    pub(crate) fn life(&self) -> crate::movement::Life {
+        crate::movement::Life::received(
+            self.character.as_ref().map_or(0, |c| c.lookface),
+            self.status_flags(),
+        )
+    }
     pub fn status_flags(&self) -> u64 {
         self.attributes.get(&26).copied().unwrap_or(0)
     }

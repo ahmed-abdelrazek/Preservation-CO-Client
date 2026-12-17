@@ -58,7 +58,7 @@ impl Renderer {
                 .get(&actor_id)
                 .filter(|n| n.siege_health().is_some())
             {
-                ([n.x as f32, n.y as f32], 0.)
+                (n.combat_aim().map(f32::from), 0.)
             } else {
                 let Some(actor) = scene.npcs.actors.records.get(&actor_id) else {
                     continue;
@@ -171,7 +171,7 @@ impl Renderer {
                 .get(&target)
                 .filter(|n| n.siege_health().is_some())
             {
-                [n.x as f32, n.y as f32]
+                n.combat_aim().map(f32::from)
             } else {
                 let Some(actor) = scene.npcs.actors.records.get(&target) else {
                     continue;

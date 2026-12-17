@@ -27,6 +27,9 @@ impl Scene {
         now: Instant,
     ) -> Option<(u32, Instant)> {
         let received = key.1;
+        if identity == self.local_identity && !self.life.can_react(self.local_flags, received) {
+            return None;
+        }
         let delay = self.impact_delay(key, p, d)?;
         let first = received + std::time::Duration::from_secs_f32(delay);
         let elapsed = now.checked_duration_since(first)?;
@@ -186,23 +189,12 @@ impl Scene {
         health: u32,
         now: Instant,
     ) -> (Action, Option<f32>, f32) {
+        if !local_ghost && let Some((clip, t)) = self.life_pose(now, health, action, model) {
+            return (clip, Some(t), player_facing);
+        }
         let mut attack_facing = player_facing;
         let mut attack_started: Option<Instant> = None;
         for (_, received, event) in self.events.iter().rev() {
-            if let sandbox_net::combat::Event::Interaction(p) = event
-                && p.target == self.local_identity
-                && p.kind == 14
-                && health == 0
-                && !local_ghost
-            {
-                action = self.death_actions(self.local_identity).air;
-                progress = Some(
-                    (now.saturating_duration_since(*received).as_secs_f32()
-                        / model.duration(action).as_secs_f32())
-                    .min(1.),
-                );
-                break;
-            }
             if let sandbox_net::combat::Event::AttackStarted(p) = event
                 && p.actor == self.local_identity
             {
@@ -218,11 +210,14 @@ impl Scene {
                     action = attack;
                     progress = Some(elapsed / duration);
                     attack_started = Some(*received);
-                    if let Some(target) = self.records.get(&p.target) {
-                        let direction = crate::motion_math::direction_towards(
-                            position,
-                            target.position.map(f32::from),
-                        );
+                    if let Some(target) = self
+                        .records
+                        .get(&p.target)
+                        .map(|a| a.position)
+                        .or_else(|| self.siege_tiles.get(&p.target).copied())
+                    {
+                        let direction =
+                            crate::motion_math::direction_towards(position, target.map(f32::from));
                         attack_facing = -(f32::from(direction) + 1.) * std::f32::consts::FRAC_PI_4;
                     }
                 }

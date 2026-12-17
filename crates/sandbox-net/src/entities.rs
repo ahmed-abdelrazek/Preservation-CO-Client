@@ -66,6 +66,7 @@ pub fn direction_towards(start: [u16; 2], target: [u16; 2]) -> Option<u16> {
 
 pub struct Entities {
     hawks: hawks::Refresh,
+    left_gate: Option<siege::LeftGate>,
     attack_duration: std::time::Duration,
     local_flags: u64,
     local_position: [u16; 2],
@@ -82,6 +83,7 @@ impl Default for Entities {
     fn default() -> Self {
         Self {
             hawks: Default::default(),
+            left_gate: None,
             attack_duration: std::time::Duration::default(),
             local_flags: 0,
             local_position: [0, 0],
@@ -125,14 +127,13 @@ impl Entities {
     pub fn clear(&mut self) {
         self.attack_until = None;
         self.hawks = Default::default();
+        self.left_gate = None;
         self.npcs.clear();
         self.actors.clear();
         self.events.clear();
         self.revision = self.revision.wrapping_add(1);
     }
-    pub(crate) fn visible_booth(&self, id: u32) -> bool {
-        self.npcs.get(&id).is_some_and(|n| n.kind == 14)
-    }
+
     pub(crate) fn ensure_booth(&mut self, a: crate::packet::Action, owner: String) -> Result<()> {
         // An acceptance can arrive after another vendor's actual spawn.
         if self.npcs.values().any(|n| n.x == a.x && n.y == a.y) {
@@ -144,6 +145,7 @@ impl Entities {
         }
         self.upsert(NpcInfo {
             siege_hp: None,
+            impacts: Default::default(),
             identity: a.data,
             x: a.x,
             y: a.y,
@@ -262,7 +264,7 @@ impl Entities {
     }
     pub fn combat(&mut self, event: crate::combat::Event) {
         let now = std::time::Instant::now();
-        self.siege_damage(&event);
+        self.siege_damage(&event, now);
         if let crate::combat::Event::Pickup { actor, position } = &event
             && let Some(a) = self.actors.get_mut(actor)
             && a.motion != crate::actors::Motion::Dead
@@ -283,7 +285,9 @@ impl Entities {
             // Action 14 posts a death on the target, even after a spell.
             if [2, 25].contains(&p.kind) {
                 let target_pos = self.target_position(p.target, p.position);
-                if let Some(a) = self.actors.get_mut(&p.actor) {
+                if let Some(a) = self.actors.get_mut(&p.actor)
+                    && a.motion != crate::actors::Motion::Dead
+                {
                     if let Some(pos) = target_pos
                         && let Some(facing) = direction_towards(a.position, pos)
                     {
@@ -297,11 +301,14 @@ impl Entities {
             if p.kind == 14
                 && let Some(a) = self.actors.get_mut(&p.target)
             {
-                a.motion = crate::actors::Motion::Dead;
+                if a.motion != crate::actors::Motion::Dead && !a.is_ghost() {
+                    a.motion = crate::actors::Motion::Dead;
+                    a.changed = now;
+                    a.sequence = a.sequence.wrapping_add(1);
+                }
+                a.reset_spell_changes();
                 a.spawn.health = 0;
                 a.attributes.insert(0, 0);
-                a.changed = now;
-                a.sequence = a.sequence.wrapping_add(1);
             } else if [2, 25].contains(&p.kind)
                 && let Some(a) = self.actors.get_mut(&p.target)
             {
@@ -318,6 +325,7 @@ impl Entities {
             let first_target = p.targets.first().map(|t| t.0).unwrap_or(0);
             let target_pos = self.target_position(first_target, p.position);
             if let Some(a) = self.actors.get_mut(&p.actor)
+                && a.motion != crate::actors::Motion::Dead
                 && (first_target == 0 || first_target != p.actor)
                 && let Some(pos) = target_pos
                 && let Some(facing) = direction_towards(a.position, pos)
@@ -330,22 +338,11 @@ impl Entities {
                     && let Some(a) = self.actors.get_mut(target_id)
                     && a.motion != crate::actors::Motion::Dead
                 {
-                    let health = a
-                        .attributes
-                        .get(&0)
-                        .copied()
-                        .unwrap_or(u64::from(a.spawn.health));
-                    let updated = if is_heal {
-                        let sum = health.saturating_add(u64::from(*value));
-                        if a.max_health > 0 {
-                            sum.min(u64::from(a.max_health))
-                        } else {
-                            sum
-                        }
-                    } else {
-                        health.saturating_sub(u64::from(*value))
-                    };
-                    a.attributes.insert(0, updated);
+                    a.apply_spell_health(
+                        (self.event_sequence.wrapping_add(1), now),
+                        *value,
+                        is_heal,
+                    );
                 }
             }
         }
@@ -388,13 +385,19 @@ impl Entities {
         if self
             .actors
             .get(&spawn.identity)
-            .is_some_and(|a| a.spawn == spawn)
+            .is_some_and(|a| a.matches_spawn(&spawn))
         {
             return Ok(());
         }
         let max_health = self
             .actors
             .get(&spawn.identity)
+            .filter(|a| {
+                spawn.human()
+                    || (a.spawn.name() == spawn.name()
+                        && a.spawn.lookface == spawn.lookface
+                        && a.spawn.level == spawn.level)
+            })
             .map_or(spawn.health, |a| a.max_health.max(spawn.health));
         let mut actor = crate::actors::Actor::new(spawn, std::time::Instant::now());
         actor.max_health = max_health;
@@ -431,6 +434,7 @@ impl Entities {
                 .iter()
                 .find(|(kind, _)| *kind == 26)
                 .map(|(_, value)| *value);
+            let replaces_hp = batch.updates.iter().any(|(k, _)| *k == 0);
             let mut attributes = a.attributes.clone();
             for (kind, value) in batch.updates {
                 if kind == 0 {
@@ -451,6 +455,9 @@ impl Entities {
                 .map(|value| u16::try_from(*value))
                 .transpose()
                 .map_err(|_| "Invalid actor hair")?;
+            if replaces_hp {
+                a.reset_spell_changes();
+            }
             a.attributes = attributes;
             a.attribute_trailer = batch.trailer;
             if let Some(flags) = flags {

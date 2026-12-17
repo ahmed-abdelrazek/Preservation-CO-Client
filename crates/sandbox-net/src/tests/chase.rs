@@ -17,11 +17,41 @@ fn chase(now: Instant) -> Chase {
 fn target(position: [u16; 2]) -> Target {
     Target {
         position,
+        aim: position,
         alive: true,
     }
 }
 fn open_grid() -> Grid {
     Grid::new(64, 64, |_, _| true).unwrap()
+}
+
+#[test]
+fn gate_attack_faces_the_seam_while_range_uses_the_server_anchor() {
+    let now = Instant::now();
+    let mut c = chase(now);
+    c.map = 1038;
+    c.reach = 3;
+    let mut hero = me([165, 211]);
+    hero.map = c.map;
+    let gate = Target {
+        position: [163, 210],
+        aim: [165, 210],
+        alive: true,
+    };
+    hero.facing = u16::from(facing_towards(hero.position, gate.position).unwrap());
+    let facing = u16::from(facing_towards(hero.position, gate.aim).unwrap());
+    assert_ne!(hero.facing, facing);
+    assert_eq!(
+        decide(&c, now, &hero, Some(&gate), None),
+        Decision::Engage {
+            facing: Some(facing)
+        }
+    );
+    hero.position = [167, 211];
+    assert!(!matches!(
+        decide(&c, now, &hero, Some(&gate), None),
+        Decision::Engage { .. }
+    ));
 }
 
 #[test]

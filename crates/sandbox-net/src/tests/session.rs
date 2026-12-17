@@ -356,17 +356,7 @@ fn shop_confirmation_hawk_and_price_round_trip() {
 #[test]
 fn arriving_buyer_sees_the_stall_and_cannot_reuse_its_flag() {
     let s = fixture_session([300, 400]);
-    let flag = packet::NpcInfo {
-        siege_hp: None,
-        identity: 88,
-        x: 298,
-        y: 400,
-        lookface: 1086,
-        kind: 16,
-        sort: 0,
-        name: None,
-        raw: vec![],
-    };
+    let flag = packet::NpcInfo::fixture(88, 298, 400, 1086, 16);
     s.entities.lock().unwrap().upsert(flag).unwrap();
     assert_eq!(s.booth_target(88).unwrap(), [300, 400]);
     let mut bytes = vec![0; 35];

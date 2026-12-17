@@ -102,6 +102,7 @@ pub struct Me {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub position: [u16; 2],
+    pub aim: [u16; 2],
     pub alive: bool,
 }
 
@@ -152,6 +153,16 @@ pub fn decide(
     target: Option<&Target>,
     grid: Option<&Grid>,
 ) -> Decision {
+    decide_with_gates(chase, now, me, target, grid, Default::default())
+}
+pub(crate) fn decide_with_gates(
+    chase: &Chase,
+    now: Instant,
+    me: &Me,
+    target: Option<&Target>,
+    grid: Option<&Grid>,
+    gates: crate::pathing::Gates,
+) -> Decision {
     let Some(target) = target.filter(|t| t.alive) else {
         return Decision::Cancel;
     };
@@ -169,7 +180,7 @@ pub fn decide(
         if me.attacking {
             return Decision::Wait;
         }
-        let facing = facing_towards(me.position, target.position)
+        let facing = facing_towards(me.position, target.aim)
             .map(u16::from)
             .filter(|facing| *facing != me.facing);
         return Decision::Engage { facing };
@@ -194,10 +205,10 @@ pub fn decide(
     // spend eight full A* budgets on the network worker.
     let mut failed_searches = 0;
     for goal in candidates {
-        if !grid.open(goal) {
+        if !grid.open(goal) || gates.blocks(goal) {
             continue;
         }
-        if let Some(cells) = network_route(from, goal, |p| grid.open(p)) {
+        if let Some(cells) = network_route(from, goal, |p| grid.open(p) && !gates.blocks(p)) {
             return Decision::Approach { goal, cells };
         }
         failed_searches += 1;

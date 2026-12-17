@@ -5,6 +5,7 @@ impl Worker {
         packet: &[u8],
         character_info: &mut Option<packet::UserInfo>,
         items: &mut std::collections::BTreeMap<u32, packet::ItemInfo>,
+        map: u32,
     ) -> Result<()> {
         if matches!(packet::word(packet, 2)?, 2043 | 2044) {
             return self.training_response(packet);
@@ -73,15 +74,17 @@ impl Worker {
                     interaction.actor, interaction.target
                 ));
             }
-            if interaction.kind == 14
-                && self
-                    .movement
-                    .lock()
-                    .map_err(|_| "Movement lock failed")?
+            if interaction.kind == 14 {
+                let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+                if movement
                     .snapshot
                     .is_some_and(|s| s.identity == interaction.target)
-            {
-                cancel_attacks(&self.repeat, &self.commands);
+                {
+                    movement.invalidate_input();
+                    drop(movement);
+                    cancel_attacks(&self.repeat, &self.commands);
+                    self.chase.lock().map_err(|_| "Chase lock failed")?.take();
+                }
             }
             self.state
                 .lock()
@@ -274,12 +277,12 @@ impl Worker {
             self.prune_out_of_range()?;
         } else if packet::word(packet, 2)? == 2030
             || (packet::word(packet, 2)? == 1109
-                && matches!(packet::word(packet, 22).ok(), Some(10 | 14 | 16 | 25 | 26)))
+                && packet::NpcInfo::extended_kind(packet::word(packet, 22)?))
         {
             self.entities
                 .lock()
                 .map_err(|_| "Entity state lock failed")?
-                .upsert(packet::NpcInfo::decode(packet)?)?;
+                .world_npc(map, packet::NpcInfo::decode(packet)?)?;
         } else if packet::word(packet, 2)? == 1106 {
             let query = self
                 .state

@@ -44,17 +44,7 @@ fn improve_checks_material_service_and_range_before_spending() {
             })
             .unwrap();
     }
-    let mut npc = packet::NpcInfo {
-        siege_hp: None,
-        identity: 10019,
-        x: 320,
-        y: 380,
-        lookface: 150,
-        kind: 7,
-        sort: 0,
-        name: None,
-        raw: vec![],
-    };
+    let mut npc = packet::NpcInfo::fixture(10019, 320, 380, 150, 7);
     for (kind, x) in [(7, 320), (6, 321), (6, 320)] {
         npc.kind = kind;
         npc.x = x;
@@ -75,17 +65,7 @@ fn improve_checks_material_service_and_range_before_spending() {
 #[test]
 fn warehouse_open_reserves_the_balance_query_before_setting_pending_state() {
     let s = fixture_session([300, 400]);
-    let npc = packet::NpcInfo {
-        siege_hp: None,
-        identity: 44,
-        x: 300,
-        y: 400,
-        lookface: 350,
-        kind: 3,
-        sort: 0,
-        name: None,
-        raw: vec![],
-    };
+    let npc = packet::NpcInfo::fixture(44, 300, 400, 350, 3);
     s.entities.lock().unwrap().upsert(npc).unwrap();
     s.commands
         .lock()

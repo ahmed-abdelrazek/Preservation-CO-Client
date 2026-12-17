@@ -70,7 +70,12 @@ impl View {
         let xp = |s: &sandbox_net::state::Snapshot| {
             s.attributes.get(&26).is_some_and(|flags| flags & 16 != 0)
         };
-        if !xp(&status) || self.status.as_ref().is_none_or(|old| !xp(old)) {
+        if !xp(&status)
+            || self
+                .status
+                .as_ref()
+                .is_none_or(|old| !xp(old) || old.xp_started != status.xp_started)
+        {
             self.xp_dismissed = false;
         }
         if self

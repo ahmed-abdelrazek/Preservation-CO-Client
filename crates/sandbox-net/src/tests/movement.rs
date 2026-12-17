@@ -1,5 +1,47 @@
 use super::*;
 #[test]
+fn death_invalidates_unsent_steps_and_ghost_walks_only_until_revived() {
+    let mut m = state();
+    let now = Instant::now();
+    m.plan(route()).unwrap();
+    m.advance(now, 1).unwrap();
+    let sent = m.snapshot.unwrap().step.unwrap();
+    m.update_life(Life::received(1003, 0x20));
+    assert_eq!(m.snapshot.unwrap().step.unwrap().to, sent.to);
+    let end = sent.started + sent.duration;
+    assert!(m.advance(end, 2).unwrap().is_none());
+    m.update_life(Life::received(980_001_003, 0x20));
+    let epoch = m.snapshot.unwrap().epoch;
+    m.plan(Plan::Jump {
+        epoch,
+        from: sent.to,
+        to: [104, 100],
+        duration: Duration::from_millis(200),
+        facing: 1,
+    })
+    .unwrap();
+    assert!(m.advance(end, 3).unwrap().is_none());
+    m.plan(Plan::Route {
+        epoch,
+        from: sent.to,
+        cells: vec![[102, 100], [103, 100]],
+        running: true,
+        durations: [Duration::from_millis(200); 4],
+    })
+    .unwrap();
+    m.update_life(Life::received(980_001_003, 0x420));
+    m.advance(end, 4).unwrap();
+    let walk = m.snapshot.unwrap().step.unwrap();
+    assert!(matches!(walk.kind, Kind::Walk { running: false, .. }));
+    m.update_life(Life::received(1003, 0));
+    assert!(
+        m.advance(walk.started + walk.duration, 5)
+            .unwrap()
+            .is_none()
+    );
+    assert_ne!(m.snapshot.unwrap().epoch, epoch);
+}
+#[test]
 fn booth_acceptance_stops_routes_and_sits_once() {
     let mut m = state();
     let now = Instant::now();

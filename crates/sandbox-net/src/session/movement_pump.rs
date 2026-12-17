@@ -4,13 +4,14 @@ impl Worker {
         if self.output.borrow().is_none() {
             return Ok(());
         }
-        let (flags, booth, facing) = {
+        let (flags, life, booth, facing) = {
             let s = self
                 .state
                 .lock()
                 .map_err(|_| "Character state lock failed")?;
             (
                 s.status_flags(),
+                s.life(),
                 s.booth.own_booth.then_some(s.booth.booth_id),
                 s.booth.facing,
             )
@@ -18,13 +19,15 @@ impl Worker {
         {
             let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
             movement.set_status_flags(flags);
+            movement.update_life(life);
             movement.vending(booth, facing);
         }
         self.entities
             .lock()
             .map_err(|_| "Entity state lock failed")?
             .set_local_flags(flags);
-        if flags & 0x20 == 0 && booth.is_none() && !self.paused.load(Ordering::Relaxed) {
+        let inactive = life != crate::movement::Life::Alive;
+        if !inactive && booth.is_none() && !self.paused.load(Ordering::Relaxed) {
             let requests = {
                 let mut state = self
                     .state
@@ -44,6 +47,19 @@ impl Worker {
             for request in requests {
                 self.send(request)?;
             }
+        }
+        if self
+            .dialog
+            .lock()
+            .map_err(|_| "Dialog lock failed")?
+            .gate_unanswered(Instant::now())
+        {
+            self.state
+                .lock()
+                .map_err(|_| "Character state lock failed")?
+                .push_system_notice(
+                    "No gate controls were offered. Use PK or Team mode to attack the gate.".into(),
+                )?;
         }
         let (xp_clear, ghost_request) = {
             let mut state = self
@@ -73,18 +89,27 @@ impl Worker {
                 break;
             };
             let kind = packet::word(&bytes, 2)?;
-            if kind == 1022
-                && packet::word(&bytes, 20)? == 21
-                && (booth.is_some() || flags & 0x20 != 0 || self.paused.load(Ordering::Relaxed))
-            {
-                self.movement
+            if kind == 1022 && packet::word(&bytes, 20)? == 21 {
+                let status = self
+                    .state
                     .lock()
-                    .map_err(|_| "Movement lock failed")?
-                    .casting
-                    .discard();
-                continue;
+                    .map_err(|_| "Character state lock failed")?
+                    .snapshot();
+                let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+                if booth.is_some()
+                    || inactive
+                    || self.paused.load(Ordering::Relaxed)
+                    || status.as_ref().is_none_or(|s| {
+                        !movement
+                            .casting
+                            .valid(movement.snapshot.map(|m| m.epoch), s)
+                    })
+                {
+                    movement.casting.discard();
+                    continue;
+                }
             }
-            if booth.is_some()
+            if (inactive || booth.is_some())
                 && (matches!(kind, 1022 | 1101) || kind == 1010 && packet::word(&bytes, 22)? == 85)
             {
                 continue;
@@ -149,16 +174,7 @@ impl Worker {
             if self.paused.load(Ordering::Relaxed) {
                 None
             } else {
-                let dead_or_ghost = self
-                    .state
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.snapshot())
-                    .is_some_and(|s| {
-                        let flags = s.attributes.get(&26).copied().unwrap_or(0);
-                        flags & 0x20 != 0 || crate::actors::is_ghost(s.character.lookface, flags)
-                    });
-                let entrance = if dead_or_ghost || booth.is_some() {
+                let entrance = if inactive || booth.is_some() {
                     None
                 } else {
                     state.snapshot.and_then(|snapshot| {
@@ -186,6 +202,13 @@ impl Worker {
                         .encode(),
                     )
                 } else {
+                    if state.snapshot.is_some_and(|s| s.location.map == 1038) {
+                        let entities = self
+                            .entities
+                            .lock()
+                            .map_err(|_| "Entity state lock failed")?;
+                        state.check_gate(&entities);
+                    }
                     state.advance(Instant::now(), self.timestamp())?
                 }
             }
@@ -194,7 +217,7 @@ impl Worker {
             self.send(packet)?;
         }
         self.prune_out_of_range()?;
-        if booth.is_some() {
+        if inactive || booth.is_some() {
             self.chase.lock().map_err(|_| "Chase lock failed")?.take();
             self.repeat.lock().map_err(|_| "Attack lock failed")?.take();
         } else {

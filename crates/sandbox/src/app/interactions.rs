@@ -327,6 +327,8 @@ impl App {
             self.npcs.local_identity = session.movement().map_or(0, |s| s.identity);
             if let Some(snapshot) = session.npcs(self.npcs.revision) {
                 self.npcs.replace(snapshot);
+                self.map.gates =
+                    sandbox_net::pathing::Gates::visible(self.map.id, self.npcs.records.values());
             }
             if self.npcs.actors.action_delay.is_none() {
                 self.npcs.actors.action_delay = Some(self.world_ui.action_delay.clone());

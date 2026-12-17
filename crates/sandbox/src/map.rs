@@ -21,6 +21,7 @@ pub struct ParallaxLayer {
     pub sprites: Vec<Sprite>,
 }
 pub struct Map {
+    pub gates: sandbox_net::pathing::Gates,
     pub id: u32,
     pub data: DMap,
     pub sprites: Vec<Sprite>,
@@ -47,8 +48,16 @@ pub fn camera_origin(player: [f32; 2], extent: [f32; 2], viewport: [f32; 2]) -> 
 impl Map {
     pub fn load(assets: &mut Assets, id: u32) -> Result<Self> {
         let catalog = GameMapCatalog::parse(&assets.read("ini/GameMap.dat")?)?;
-        let record = catalog.get(id).ok_or("Map is not in GameMap.dat")?;
-        let mut data = DMap::parse(&assets.read(record.dmap_path.as_str())?)?;
+        let record = catalog
+            .get(id)
+            .ok_or_else(|| format!("Map {id} is not in GameMap.dat"))?;
+        let path = record.dmap_path.as_str();
+        let bytes = assets
+            .read(path)
+            .map_err(|err| format!("Unable to load map {id} ({path}): {err}"))?;
+        let mut data =
+            DMap::parse(&bytes).map_err(|err| format!("Invalid map {id} ({path}): {err}"))?;
+        drop(bytes);
         let puzzle = PuzzleLayout::parse(&assets.read(data.puzzle_path.as_str())?)?;
         let tile = record.tile_size as f32;
         if tile <= 0.0 {
@@ -126,6 +135,7 @@ impl Map {
 
         sprites.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         Ok(Self {
+            gates: Default::default(),
             id,
             data,
             sprites,
@@ -145,6 +155,9 @@ impl Map {
         [(s + d) * 0.5, (s - d) * 0.5]
     }
     pub fn walkable(&self, p: [i32; 2]) -> bool {
+        !self.gates.blocks(p) && self.base_walkable(p)
+    }
+    pub fn base_walkable(&self, p: [i32; 2]) -> bool {
         p[0] >= 0
             && p[1] >= 0
             && self

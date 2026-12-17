@@ -209,6 +209,7 @@ pub struct World {
 pub struct NpcInfo {
     /// Current and maximum HP, separate from the original 1109 bytes.
     pub siege_hp: Option<(u32, u32)>,
+    pub(crate) impacts: std::collections::VecDeque<((u64, std::time::Instant), u32)>,
     pub identity: u32,
     pub x: u16,
     pub y: u16,
@@ -219,7 +220,47 @@ pub struct NpcInfo {
     pub raw: Vec<u8>,
 }
 impl NpcInfo {
-    /// Guild pole or gate. The same words in a booth are listing data.
+    #[cfg(test)]
+    pub(crate) fn fixture(identity: u32, x: u16, y: u16, lookface: u16, kind: u16) -> Self {
+        Self {
+            identity,
+            x,
+            y,
+            lookface,
+            kind,
+            sort: 0,
+            name: None,
+            raw: vec![],
+            siege_hp: None,
+            impacts: Default::default(),
+        }
+    }
+    pub fn extended_kind(kind: u16) -> bool {
+        matches!(kind, 10 | 14 | 16 | 21 | 22 | 25 | 26)
+    }
+    pub fn combat_object(&self, map: u32, pk_mode: u8) -> bool {
+        self.training_target(map)
+            || (map == 1038
+                && matches!(pk_mode, 0 | 2)
+                && matches!(self.kind, 10 | 26)
+                && self.siege_hp.is_some_and(|(hp, _)| hp > 0))
+    }
+    pub fn training_target(&self, map: u32) -> bool {
+        map == 1039 && matches!(self.kind, 21 | 22) && self.siege_hp.is_some_and(|(hp, _)| hp > 0)
+    }
+    /// Dynamic object health for poles, gates and training targets. Booth fields are listing data.
+    pub fn display_health(
+        &self,
+        pending: impl Fn((u64, std::time::Instant)) -> bool,
+    ) -> Option<(u32, u32)> {
+        let (hp, max) = self.siege_hp?;
+        let shown = self
+            .impacts
+            .iter()
+            .filter(|(key, _)| pending(*key))
+            .fold(hp, |sum, (_, delta)| sum.saturating_add(*delta));
+        Some((shown.min(max), max))
+    }
     pub fn siege_health(&self) -> Option<(u32, u32)> {
         self.siege_hp
     }
@@ -231,7 +272,7 @@ impl NpcInfo {
         let shift = if kind == 1109 { 8 } else { 0 };
         sized(bytes, if shift == 0 { 2030 } else { 1109 }, 20 + shift)?;
         let npc_kind = word(bytes, 14 + shift)?;
-        if shift != 0 && !matches!(npc_kind, 10 | 14 | 16 | 25 | 26) {
+        if shift != 0 && !Self::extended_kind(npc_kind) {
             return Err("Unsupported extended NPC profile".into());
         }
         // Packed 1109 names and booth names have one allocation byte after
@@ -258,7 +299,7 @@ impl NpcInfo {
             return Err("Invalid NPC identity".into());
         }
         let sort = word(bytes, 16 + shift)?;
-        let siege_hp = if shift != 0 && matches!((npc_kind, sort), (10, 17) | (26, 21)) {
+        let siege_hp = if shift != 0 && matches!((npc_kind, sort), (10 | 21 | 22, 17) | (26, 21)) {
             let maximum = dword(bytes, 8)?;
             let current = dword(bytes, 12)?;
             (maximum > 0 && current <= maximum).then_some((current, maximum))
@@ -268,6 +309,7 @@ impl NpcInfo {
         Ok(Self {
             identity,
             siege_hp,
+            impacts: Default::default(),
             x: word(bytes, 8 + shift)?,
             y: word(bytes, 10 + shift)?,
             lookface: word(bytes, 12 + shift)?,

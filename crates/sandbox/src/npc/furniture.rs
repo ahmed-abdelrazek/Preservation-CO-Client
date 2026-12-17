@@ -112,6 +112,23 @@ struct Mask {
     height: usize,
 }
 impl Mask {
+    // wall12/13/16/17.MSK store one bit per pixel, low bit first.
+    fn gate(bytes: &[u8], (w, h): (u32, u32)) -> Option<Self> {
+        if (w, h) != (256, 512) || bytes.len() != 16384 {
+            return None;
+        }
+        Some(Self {
+            width: w as usize,
+            height: h as usize,
+            bits: bytes
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .copied()
+                .map(u64::from_le_bytes)
+                .collect(),
+        })
+    }
     fn new(image: &image::RgbaImage) -> Self {
         let mut bits = vec![0; image.as_raw().len().div_ceil(256)];
         for (i, pixel) in image.pixels().enumerate() {
@@ -230,7 +247,15 @@ fn load(assets: &mut Assets, ini: &SectionCatalog, id: u16) -> Result<Shape> {
             break;
         }
         budget -= bytes;
-        masks.insert(path.to_string(), Mask::new(&image));
+        let mask = if matches!(id, 241 | 251 | 277 | 287) {
+            assets
+                .read(path)
+                .ok()
+                .and_then(|raw| Mask::gate(&raw, image.dimensions()))
+        } else {
+            None
+        };
+        masks.insert(path.to_string(), mask.unwrap_or_else(|| Mask::new(&image)));
     }
     Ok(Shape {
         sprites,
@@ -267,6 +292,61 @@ fn supplied_furniture_scene() {
         let parts = load(&mut a, &ini, look).unwrap_or_else(|e| panic!("Furniture {look}: {e}"));
         assert!(!parts.sprites.is_empty());
         assert!(parts.cells.contains(&[0, 0]));
+        if matches!(look, 241 | 251 | 277 | 287) {
+            let (x, y) = if look < 270 { (163, 210) } else { (223, 177) };
+            let mut bytes = [0u8; 28];
+            bytes[..8].copy_from_slice(&[28, 0, 85, 4, 1, 0, 0, 0]);
+            bytes[8] = 100;
+            bytes[12] = 100;
+            bytes[16] = x;
+            bytes[18] = y;
+            bytes[22] = 26;
+            bytes[24] = 21;
+            bytes[20..22].copy_from_slice(&look.to_le_bytes());
+            let npc = NpcInfo::decode(&bytes).unwrap();
+            let part = &parts.sprites[0];
+            let frame = &part.frames[0];
+            let mask = Mask::gate(
+                &a.read(frame).unwrap(),
+                a.image(frame).unwrap().dimensions(),
+            )
+            .unwrap();
+            assert_eq!(mask.bits, parts.masks[frame].bits);
+            let [tx, ty] = npc.combat_aim();
+            let dx = f32::from(tx) - f32::from(x) - part.tile[0];
+            let dy = f32::from(ty) - f32::from(y) - part.tile[1];
+            let px = (dx - dy) * 32. - part.origin[0];
+            assert!(mask.hit([px, 120.]), "gate {look} aim at {px}");
+            assert!(!mask.hit([px, 490.]));
+            let gates = sandbox_net::pathing::Gates::visible(1038, std::iter::once(&npc));
+            let path = ini
+                .section(&format!("NpcType{}", look / 10))
+                .unwrap()
+                .first(&format!("Dir{}", look % 10))
+                .unwrap();
+            let scene = MapScene::parse(&a.read(path).unwrap()).unwrap();
+            let mut occupied = Vec::new();
+            for p in scene.parts {
+                for (i, cell) in p.cells.iter().enumerate() {
+                    if cell.mask != 0 {
+                        assert_eq!(cell.altitude, 220);
+                        occupied.push([
+                            p.scene_offset_x - (i as u32 % p.width) as i32,
+                            p.scene_offset_y - (i as u32 / p.width) as i32,
+                        ]);
+                    }
+                }
+            }
+            for dx in -5..=5 {
+                for dy in -5..=5 {
+                    assert_eq!(
+                        gates.blocks([i32::from(x) + dx, i32::from(y) + dy]),
+                        occupied.contains(&[dx, dy]),
+                        "gate {look} at {dx},{dy}"
+                    );
+                }
+            }
+        }
         for part in parts.sprites {
             assert!(parts.masks.contains_key(&part.frames[0]));
         }

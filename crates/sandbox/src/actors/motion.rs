@@ -109,15 +109,9 @@ pub fn pose(actor: &Actor, model: &Character, now: Instant, fall: Fall) -> Pose 
     if actor.motion == Motion::Dead && !actor.is_ghost() {
         let elapsed = (elapsed - fall.delay).max(0.);
         let duration = model.duration(fall.air).as_secs_f32().max(0.001);
-        let (action, progress) = if elapsed < duration {
-            (fall.air, elapsed / duration)
-        } else {
-            let corpse_duration = model.duration(fall.landed).as_secs_f32().max(0.001);
-            (
-                fall.landed,
-                ((elapsed - duration) / corpse_duration).clamp(0., 1.),
-            )
-        };
+        let (action, progress) = life::fall_sample(fall, elapsed, |a| {
+            model.duration(a).as_secs_f32().max(0.001)
+        });
         // A thrown body slides over the whole flight clip (the native role moves from
         // its cell to the destination while 340/342/344/346/370 plays), then stays.
         let position = fall

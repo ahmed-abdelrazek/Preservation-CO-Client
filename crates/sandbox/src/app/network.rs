@@ -165,7 +165,7 @@ impl App {
                                     if let Some(grid) = sandbox_net::pathing::Grid::new(
                                         map.data.width,
                                         map.data.height,
-                                        |x, y| map.walkable([x as i32, y as i32]),
+                                        |x, y| map.base_walkable([x as i32, y as i32]),
                                     ) {
                                         session.set_walk_grid(map.id, grid);
                                     }
@@ -300,6 +300,10 @@ impl App {
                         return;
                     }
                     self.map = world.map;
+                    self.map.gates = sandbox_net::pathing::Gates::visible(
+                        self.map.id,
+                        self.npcs.records.values(),
+                    );
                     self.region_tracker.enter_map(self.map.id);
                     self.cancel_auto_path();
                     self.autorun_end = None;
@@ -377,7 +381,7 @@ impl App {
                 let map = &self.map;
                 if let Some(grid) =
                     sandbox_net::pathing::Grid::new(map.data.width, map.data.height, |x, y| {
-                        map.walkable([x as i32, y as i32])
+                        map.base_walkable([x as i32, y as i32])
                     })
                 {
                     session.set_walk_grid(map.id, grid);

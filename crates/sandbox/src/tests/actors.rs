@@ -67,6 +67,11 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     missile.raw[1508..1512].copy_from_slice(b"bolt");
     missile.raw[1184..1187].copy_from_slice(b"hit");
     catalog.records.insert((1160, 3), missile);
+    let mut split = record(2, 0, 800);
+    split.raw[1508..1512].copy_from_slice(b"bolt");
+    split.raw[856..860].copy_from_slice(b"cast");
+    split.raw[1184..1187].copy_from_slice(b"hit");
+    catalog.records.insert((1161, 3), split);
     catalog.records.insert((1230, 3), record(0, 0, 903));
     scene.magic = Some(std::sync::Arc::new(catalog));
     let spell = |skill| sandbox_net::combat::SpellEffect {
@@ -83,17 +88,24 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
         scene.spell_numbers((0, Instant::now()), &role),
         vec![(7, 100, 0.25), (8, 40, 0.25)]
     );
-    assert_eq!(scene.spell_sounds(&role), vec![("hit".into(), 0.25)]);
+    assert_eq!(scene.spell_sounds(&role), vec![("hit".into(), 0.25, None)]);
     let mut bolt = spell(1160);
     bolt.source_position = Some([8, 2]);
     let delay = scene.spell_numbers((0, Instant::now()), &bolt)[0].2;
     assert!(delay > 0.);
-    assert_eq!(scene.spell_sounds(&bolt), vec![("hit".into(), delay)]);
+    assert_eq!(
+        scene.spell_sounds(&bolt),
+        vec![("hit".into(), delay, Some(0.))]
+    );
     assert!(
         scene
             .spell_numbers((0, Instant::now()), &spell(1230))
             .is_empty()
     );
+    let split = scene.spell_sounds(&spell(1161));
+    assert_eq!(split[0], ("cast".into(), 0., None));
+    assert_eq!(split[1].2, Some(0.));
+    assert_eq!(split[2].2, Some(0.15));
     let rapid = scene.spell_numbers((0, Instant::now()), &spell(8000));
     assert_eq!(rapid.len(), 5);
     assert!(rapid.iter().all(|n| n.0 == 7));
@@ -107,7 +119,7 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     assert_eq!(sounds.len(), 5);
     assert_eq!(impacts.len(), 5);
     for (i, (id, _, time)) in rapid.iter().enumerate() {
-        assert_eq!(sounds[i], ("bow".to_string(), *time));
+        assert_eq!(sounds[i], ("bow".to_string(), *time, None));
         assert_eq!(impacts[i].actor, *id);
         assert_eq!(impacts[i].delay, *time);
     }

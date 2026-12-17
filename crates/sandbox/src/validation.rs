@@ -205,7 +205,7 @@ pub fn movement(map: &Map, character: &Character, spawn: [i32; 2]) -> Result<()>
     let mut jump_reference = None;
     for fps in [5u64, 30, 60, 144, 240] {
         let mut player = Player::new(map, Some(spawn), character.step_durations())?;
-        player.jump(map, target, character.duration(Action::Jump));
+        player.jump(map, target, character.duration(Action::Jump))?;
         if !player.moving() {
             return Err("Asset-backed jump rejected".into());
         }

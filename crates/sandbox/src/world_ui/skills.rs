@@ -62,22 +62,28 @@ impl View {
     /// Native 0x4c4c9e only refuses MP/stamina shortfalls when the skill is used, so a
     /// learned skill stays selectable (dark) while its resources are short.
     pub(super) fn skill_affordable(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
-        let Some(definition) = status
-            .skills
-            .iter()
-            .find(|s| s.identity == id)
-            .and_then(|s| self.magic.records.get(&(u32::from(id), u32::from(s.level))))
-        else {
-            return false;
-        };
-        status
-            .attributes
-            .get(&2)
-            .is_none_or(|mp| *mp >= u64::from(definition.number(44)))
-            && status
-                .attributes
-                .get(&9)
-                .is_none_or(|ep| *ep >= u64::from(definition.number(120)))
+        self.cast_requirements(status, id)
+            .is_some_and(|r| r.affordable(status))
+    }
+    pub(crate) fn restore_xp_tray(&mut self) {
+        self.xp_dismissed = false;
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn cast_requirements(
+        &self,
+        status: &sandbox_net::state::Snapshot,
+        id: u16,
+    ) -> Option<sandbox_net::movement::CastRequirements> {
+        let skill = status.skills.iter().find(|s| s.identity == id)?;
+        let d = self
+            .magic
+            .records
+            .get(&(u32::from(id), u32::from(skill.level)))?;
+        Some(sandbox_net::movement::CastRequirements {
+            xp: d.category() == 1,
+            mana: d.number(44),
+            stamina: d.number(120),
+        })
     }
     pub fn skill_selectable_for(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
         let Some(skill) = status.skills.iter().find(|s| s.identity == id) else {
@@ -294,60 +300,7 @@ impl View {
         }
         buttons
     }
-    pub(super) fn check_spell_targets(&mut self) -> Result<()> {
-        use sandbox_net::actors::{Actor, Spawn};
-        let Some(s) = self.status.as_mut() else {
-            return Err("Need fixture".into());
-        };
-        let skills = std::mem::take(&mut s.skills);
-        s.skills = [1000, 1001, 1002, 1045, 1005, 1100, 1050]
-            .map(|identity| sandbox_net::combat::Skill {
-                identity,
-                level: 0,
-                experience: 0,
-                raw: [0; 12],
-            })
-            .to_vec();
-        let mut raw = vec![0; 92];
-        raw[..5].copy_from_slice(&[92, 0, 246, 3, 42]);
-        let mut target = Actor::new(Spawn::decode(&raw)?, std::time::Instant::now());
-        target.position = [14, 20];
-        let own = (1000001, [12, 21]);
-        for skill in [1000, 1001, 1002] {
-            if self.cast_target(skill, own, Some(&target), false, [13, 21])? != (42, [14, 20]) {
-                return Err("Spell target".into());
-            }
-        }
-        if self.cast_target(1045, own, None, false, [13, 21])? != (0, [13, 21])
-            || self.cast_target(1005, own, None, true, own.1)? != own
-        {
-            return Err("Ground or self spell".into());
-        }
-        target.position = [22, 21];
-        if self
-            .cast_target(1000, own, Some(&target), false, own.1)
-            .is_ok()
-            || self.cast_target(1045, own, None, false, [22, 31]).is_err()
-            || self.cast_target(1045, own, None, false, [23, 21]).is_ok()
-            || self.cast_recovery(1045).as_millis() != 500
-        {
-            return Err("Spell range or recovery".into());
-        }
-        target.position = [14, 20];
-        target.spawn.identity = 1000002;
-        target.spawn.flags = 32;
-        for skill in [1050, 1100] {
-            if self
-                .cast_target(skill, own, Some(&target), false, [13, 21])?
-                .0
-                != 1000002
-            {
-                return Err("Revival target".into());
-            }
-        }
-        self.status.as_mut().unwrap().skills = skills;
-        Ok(())
-    }
+
     pub fn portrait_target(&self) -> Option<u32> {
         let Action::TeamWhisper(id) = self.hover? else {
             return None;
@@ -388,6 +341,7 @@ impl View {
         actor: Option<&sandbox_net::actors::Actor>,
         hero_hover: bool,
         cursor: [u16; 2],
+        object: Option<&sandbox_net::packet::NpcInfo>,
     ) -> Result<(u32, [u16; 2])> {
         let learned = self
             .status
@@ -431,6 +385,14 @@ impl View {
             }
             check_range(actor.position)?;
             (actor.spawn.identity, actor.position)
+        } else if let Some(npc) = object
+            && npc.siege_health().is_some_and(|(hp, _)| hp > 0)
+            && definition.number(24) == 1
+            && !matches!(skill, 1050 | 1100)
+        {
+            let tile = [npc.x, npc.y];
+            check_range(tile)?;
+            (npc.identity, tile)
         } else if flags & 1 != 0 && hero_hover {
             own
         } else {

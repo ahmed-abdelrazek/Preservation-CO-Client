@@ -103,6 +103,28 @@ fn pages_publish_atomically_and_reject_stale_or_unoffered_choices() {
     assert!(!state.view.visible);
 }
 #[test]
+fn gate_contact_waits_for_an_actual_page_and_expires_only_if_unanswered() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let mut c = Conversation::default();
+    c.begin(105145, 0);
+    c.begin_gate(now);
+    assert!(!c.view.visible);
+    assert!(!c.gate_unanswered(now + Duration::from_secs(2)));
+    assert!(c.gate_unanswered(now + Duration::from_secs(3)));
+    assert!(!c.gate_unanswered(now + Duration::from_secs(4)));
+    c.begin(105145, 0);
+    c.begin_gate(now);
+    c.receive(message(1, 0, "Do you want to close the gate?"))
+        .unwrap();
+    assert!(!c.gate_unanswered(now + Duration::from_secs(4)));
+    c.receive(message(2, 3, "Yeah.")).unwrap();
+    c.receive(message(100, 255, "")).unwrap();
+    assert!(c.view.visible);
+    assert_eq!(c.view.options, [(3, "Close the gate".to_string())]);
+    assert!(!c.gate_unanswered(now + Duration::from_secs(9)));
+}
+#[test]
 fn repair_cost_only_appears_for_the_offered_gate_action() {
     let mut state = Conversation::default();
     for gate in [true, false] {

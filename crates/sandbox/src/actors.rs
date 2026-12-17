@@ -91,6 +91,7 @@ pub struct Scene {
     failed_terrain: HashSet<String>,
     local_identity: u32,
     pub local_flags: u64,
+    life: life::HeroLife,
     /// Native attacker delays (`ActionDelay.ini`); `None` keeps the 200 ms fallback.
     pub action_delay: Option<std::sync::Arc<sandbox_data::action_delay::Table>>,
     /// The hero as an attacker: the facts the native delay key reads.
@@ -144,6 +145,13 @@ impl Scene {
         self.xp_fire = remaining.map(|r| (r, self.xp_fire.map_or(now, |(_, started)| started)));
     }
     pub fn sync_status(&mut self, local_identity: u32, local_flags: u64) {
+        self.life.update(
+            self.local_identity,
+            local_identity,
+            self.local_flags,
+            local_flags,
+            Instant::now(),
+        );
         self.local_identity = local_identity;
         self.local_flags = local_flags;
         let Some(catalog) = &self.status_catalog else {
@@ -256,6 +264,7 @@ pub fn is_local_level_up(event: &sandbox_net::combat::Event, local: u32) -> bool
 }
 
 mod combat_poses;
+mod life;
 mod missiles;
 pub(crate) mod nobility;
 mod preparation;

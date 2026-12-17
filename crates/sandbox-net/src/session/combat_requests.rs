@@ -187,7 +187,11 @@ impl Session {
         chase.repeating = repeating;
         chase.running = running;
         chase.durations = durations;
-        chase.reach = reach;
+        chase.reach = self
+            .entities
+            .lock()
+            .map_err(|_| "Entity state lock failed")?
+            .attack_reach(movement.location.map, target, reach);
         *self.chase.lock().map_err(|_| "Chase lock failed")? = Some(chase);
         Ok(())
     }
@@ -272,6 +276,7 @@ impl Session {
         target: u32,
         position: [u16; 2],
         recovery: Duration,
+        requirements: crate::movement::CastRequirements,
     ) -> Result<()> {
         self.require_alive()?;
         self.require_mobile()?;
@@ -285,6 +290,21 @@ impl Session {
         crate::combat::validate_equipment(skill, &status.items)?;
         if status.attributes.get(&0).copied() == Some(0) {
             return Err("Cannot cast while dead".into());
+        }
+        // The HUD can still have the previous visibility snapshot after a despawn.
+        if matches!(movement.location.map, 1038 | 1039)
+            && target != 0
+            && target != movement.identity
+        {
+            let visible = self
+                .entities
+                .lock()
+                .map_err(|_| "Entity state lock failed")?;
+            if visible.actor(target).is_none()
+                && !visible.attack_target(movement.location.map, target)
+            {
+                return Err("Target is no longer visible.".into());
+            }
         }
         // Conquer.exe 0x4c4c9e explicitly centers Hercules on the caster.
         let position = if skill == 1115 && target != 0 {
@@ -300,10 +320,26 @@ impl Session {
             return Err("World changed".into());
         }
         if !m.casting.ready(Instant::now()) {
-            return Ok(());
+            return Err("Skill is recovering.".into());
+        }
+        if !requirements.affordable(&status) {
+            return Err("Not enough mana or stamina.".into());
+        }
+        if requirements.xp && !status.xp_ready() {
+            return Err("XP is no longer ready.".into());
         }
         self.transaction(bytes)?;
-        m.casting.queue(recovery);
+        m.casting.queue(
+            recovery,
+            crate::movement::casting::Context {
+                epoch: movement.epoch,
+                form: crate::actors::transform_id(status.character.lookface),
+                skill,
+                level: learned.level,
+                xp: status.xp_started,
+                requirements,
+            },
+        );
         Ok(())
     }
 }

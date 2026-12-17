@@ -105,6 +105,13 @@ impl App {
                 self.front.edited();
                 return;
             }
+            let object = if target.is_none() && matches!(self.map.id, 1038 | 1039) {
+                self.npc_under_cursor()
+                    .and_then(|id| self.npcs.records.get(&id))
+                    .filter(|n| n.combat_object(self.map.id, self.world_ui.pk_mode()))
+            } else {
+                None
+            };
             let cursor = renderer.unzoom_cursor(self.cursor);
             let camera = renderer.camera(&self.map, self.player.pose().position);
             let p = self
@@ -126,6 +133,7 @@ impl App {
                             target.and_then(|id| self.npcs.actors.records.get(&id)),
                             renderer.hero_at(self.cursor),
                             [x, y],
+                            object,
                         )
                     })
                     .and_then(|(target, position)| {
@@ -136,7 +144,17 @@ impl App {
                         self.queued_jump = None;
                         self.pending_attack = None;
                         session.stop();
-                        session.cast(skill, target, position, self.world_ui.cast_recovery(skill))
+                        session.cast(
+                            skill,
+                            target,
+                            position,
+                            self.world_ui.cast_recovery(skill),
+                            self.world_ui
+                                .status
+                                .as_ref()
+                                .and_then(|s| self.world_ui.cast_requirements(s, skill))
+                                .ok_or("Skill unavailable")?,
+                        )
                     });
                 if let Err(error) = result {
                     if let Some(status) = session.status(None)
@@ -465,10 +483,7 @@ impl App {
                 .npcs
                 .records
                 .get(&id)
-                .is_some_and(|n| n.siege_health().is_some())
-                && let Some(s) = &self.session
-                && s.movement().is_some_and(|m| m.location.map == 1038)
-                && matches!(self.world_ui.pk_mode(), 0 | 2)
+                .is_some_and(|n| n.combat_object(self.map.id, self.world_ui.pk_mode()))
             {
                 self.engage_target(id);
             } else {

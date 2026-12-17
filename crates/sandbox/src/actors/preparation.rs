@@ -27,7 +27,16 @@ impl Scene {
             self.appearances_ready = false;
             self.appearance_keys = keys;
         }
+        // Never carry a previous occupant's fall or last damage into a reused ID.
+        self.last_damage.retain(|id, _| identities.contains(id));
         self.records = actors.into_iter().map(|a| (a.spawn.identity, a)).collect();
+        self.deaths.retain(|id, _| {
+            *id == self.local_identity
+                || self
+                    .records
+                    .get(id)
+                    .is_some_and(|a| a.motion == Motion::Dead)
+        });
     }
     pub fn model(&self, actor: &Actor) -> Option<&Character> {
         self.models
@@ -168,6 +177,9 @@ impl Scene {
             .map(|v| v.name)
             .take(64)
             .collect();
+        if self.local_flags & 0x20 != 0 && names.len() < 64 {
+            names.insert("bless".into());
+        }
         names.extend(self.noble_assets());
         names.extend(self.extra_effects.iter().take(32).cloned());
         if (!self.souls.is_empty() || !self.records.is_empty()) && names.len() + 2 <= 64 {

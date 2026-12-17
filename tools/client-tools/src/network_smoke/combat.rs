@@ -157,7 +157,7 @@ pub fn combat_probe(args: &[OsString]) -> Result<()> {
             }
         } else if !spell && spell_attempts < 3 && Instant::now() >= next_spell {
             // Native ground path 0x4c48e8 uses target zero and clicked coordinates.
-            session.cast(1115, 0, to, std::time::Duration::ZERO)?;
+            session.cast(1115, 0, to, std::time::Duration::ZERO, Default::default())?;
             spell_sent = true;
             spell_attempts += 1;
             next_spell = Instant::now() + Duration::from_secs(5);

@@ -130,11 +130,15 @@ pub fn direction(from: [u16; 2], to: [u16; 2]) -> Result<u8> {
         .map(|n| n as u8)
         .ok_or("Walk must advance one adjacent tile".into())
 }
-mod casting;
+pub(crate) mod casting;
+mod life;
+pub use casting::CastRequirements;
+pub(crate) use life::Life;
 #[derive(Default)]
 pub struct Movement {
     pub(crate) casting: casting::Casting,
     status_flags: u64,
+    life: Life,
     booth: Option<u32>,
     pub snapshot: Option<Snapshot>,
     route: VecDeque<[u16; 2]>,
@@ -213,9 +217,11 @@ impl Movement {
             snapshot.social_echo = None;
         }
     }
-    pub fn plan(&mut self, plan: Plan) -> Result<()> {
+    pub fn plan(&mut self, mut plan: Plan) -> Result<()> {
         plan.validate()?;
-        if !self.snapshot.is_some_and(|snapshot| plan.matches(snapshot)) {
+        if !self.life.permits(&mut plan)
+            || !self.snapshot.is_some_and(|snapshot| plan.matches(snapshot))
+        {
             return Ok(());
         }
         if self.booth.is_some() {
@@ -253,6 +259,19 @@ impl Movement {
             Plan::Social { action, .. } => self.social = Some(action),
         }
         Ok(())
+    }
+    pub(crate) fn check_gate(&mut self, entities: &crate::entities::Entities) {
+        let Some(s) = self.snapshot.filter(|s| s.location.map == 1038) else {
+            return;
+        };
+        let next = self
+            .jump
+            .map(|j| j.0)
+            .or_else(|| self.route.front().copied());
+        if next.is_some_and(|to| entities.gates(s.location.map).crosses(s.destination(), to)) {
+            self.route.clear();
+            self.jump = None;
+        }
     }
     pub fn advance(&mut self, now: Instant, timestamp: u32) -> Result<Option<Vec<u8>>> {
         let Some(snapshot) = &mut self.snapshot else {

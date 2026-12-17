@@ -1,5 +1,8 @@
 use super::*;
 impl Entities {
+    pub(crate) fn visible_booth(&self, id: u32) -> bool {
+        self.npcs.get(&id).is_some_and(|n| n.kind == 14)
+    }
     pub(crate) fn booth_target(&self, flag: u32) -> Result<[u16; 2]> {
         let marker = self
             .npcs

@@ -44,8 +44,15 @@ impl Scene {
     }
     pub fn sound_cues(&self, skill: u16, level: u16) -> Vec<(String, f32)> {
         self.timed_sounds(skill, level, None)
+            .into_iter()
+            .map(|(name, delay, _)| (name, delay))
+            .collect()
     }
-    pub fn spell_sounds(&self, spell: &sandbox_net::combat::SpellEffect) -> Vec<(String, f32)> {
+    /// Path, fallback delay from receipt, and optional offset from tracked impact.
+    pub fn spell_sounds(
+        &self,
+        spell: &sandbox_net::combat::SpellEffect,
+    ) -> Vec<(String, f32, Option<f32>)> {
         self.timed_sounds(spell.skill, spell.level, Some(spell))
     }
     fn timed_sounds(
@@ -53,7 +60,7 @@ impl Scene {
         skill: u16,
         level: u16,
         spell: Option<&sandbox_net::combat::SpellEffect>,
-    ) -> Vec<(String, f32)> {
+    ) -> Vec<(String, f32, Option<f32>)> {
         let Some(d) = self
             .magic
             .as_ref()
@@ -70,21 +77,22 @@ impl Scene {
         );
         let mut sounds = Vec::new();
         if let Some(name) = d.asset(856) {
-            sounds.push((name, 0.));
+            sounds.push((name, 0., None));
         }
         if let Some(name) = d.asset(1184) {
+            let missile = d.projectile().is_some();
             if d.number(144) == 800
                 && let Some(p) = spell
             {
                 if let Some(first) = p.targets.first() {
                     sounds.extend(
-                        volley(first.1, d.level)
-                            .into_iter()
-                            .map(|(delay, _)| (name.clone(), delay + hit)),
+                        volley(first.1, d.level).into_iter().map(|(delay, _)| {
+                            (name.clone(), delay + hit, missile.then_some(delay))
+                        }),
                     );
                 }
             } else {
-                sounds.push((name, hit));
+                sounds.push((name, hit, missile.then_some(0.)));
             }
         }
         sounds
@@ -105,6 +113,21 @@ impl Scene {
             result.push(Visual::role(*actor, *started, name.clone(), 0., true));
         }
 
+        if let Some(started) = self.life.revived
+            && started.elapsed().as_secs_f32()
+                < self
+                    .effects
+                    .get("bless")
+                    .map_or(4., |effect| effect.duration)
+        {
+            result.push(Visual::role(
+                self.local_identity,
+                started,
+                "bless".into(),
+                0.,
+                false,
+            ));
+        }
         self.noble_visuals(&mut result);
         for actor in self.records.values() {
             let Motion::Social(data) = actor.motion else {

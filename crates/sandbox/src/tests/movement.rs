@@ -1,4 +1,6 @@
 use super::*;
+#[path = "jump_walls.rs"]
+mod jump_walls;
 #[test]
 fn destination_snapshot_before_map_install_keeps_the_old_pose_but_bad_same_map_coordinates_fail() {
     use sandbox_data::{
@@ -6,6 +8,7 @@ fn destination_snapshot_before_map_install_keeps_the_old_pose_but_bad_same_map_c
         map::{DMap, MapCell},
     };
     let map = Map {
+        gates: Default::default(),
         id: 1002,
         extent: [128., 128.],
         sprites: Vec::new(),

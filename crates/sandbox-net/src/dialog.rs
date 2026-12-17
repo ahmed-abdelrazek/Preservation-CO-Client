@@ -120,6 +120,7 @@ impl Placement {
 #[derive(Clone, Default)]
 pub struct Conversation {
     pub(crate) gate: bool,
+    gate_request: Option<std::time::Instant>,
     pub view: Snapshot,
     pub(crate) placement: Option<Placement>,
     active: bool,
@@ -131,6 +132,7 @@ impl Conversation {
         let revision = self.view.revision.wrapping_add(1);
         self.placement = None;
         self.gate = false;
+        self.gate_request = None;
         self.view = Snapshot {
             revision,
             npc,
@@ -142,6 +144,24 @@ impl Conversation {
         self.staging = Snapshot::default();
         self.active = true;
         self.parts = 0;
+    }
+    pub(crate) fn begin_gate(&mut self, now: std::time::Instant) {
+        self.gate = true;
+        self.gate_request = Some(now);
+        // Access checks can end the script with no dialog packets.
+        self.view.visible = false;
+    }
+    pub(crate) fn gate_unanswered(&mut self, now: std::time::Instant) -> bool {
+        let Some(start) = self.gate_request else {
+            return false;
+        };
+        if now.saturating_duration_since(start)
+            < std::time::Duration::from_secs(if self.parts == 0 { 3 } else { 8 })
+        {
+            return false;
+        }
+        self.clear();
+        true
     }
     pub fn clear(&mut self) {
         let revision = self.view.revision.wrapping_add(1);
@@ -271,6 +291,7 @@ impl Conversation {
                 next.revision = self.view.revision.wrapping_add(1);
                 next.visible =
                     !next.text.is_empty() || !next.options.is_empty() || next.input.is_some();
+                self.gate_request = None;
                 self.view = next;
                 self.parts = 0;
             }

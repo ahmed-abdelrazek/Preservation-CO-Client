@@ -1,5 +1,7 @@
 //! Tile pathfinding shared by the client and the session worker. It knows
 //! nothing about rendering: callers describe which cells are open.
+mod gates;
+pub use gates::{Gates, crosses_tiles};
 use std::{
     cmp::Reverse,
     collections::{BinaryHeap, HashMap},

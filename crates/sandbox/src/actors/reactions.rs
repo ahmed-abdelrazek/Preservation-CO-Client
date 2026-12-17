@@ -8,8 +8,18 @@ impl Scene {
     /// attack command does that), so the relative direction is 0; the swing is action
     /// 401 unless the attacker's latest action was a spell; the weapon code is the right
     /// hand class, or any two-weapon code when a second weapon is held.
+    #[cfg(test)]
     pub(super) fn die_delay(
         &self,
+        attacker: u32,
+        from: Option<([f32; 2], u8)>,
+        to: Option<([f32; 2], u8)>,
+    ) -> u32 {
+        self.die_delay_at(u64::MAX, attacker, from, to)
+    }
+    fn die_delay_at(
+        &self,
+        kill_sequence: u64,
         attacker: u32,
         from: Option<([f32; 2], u8)>,
         to: Option<([f32; 2], u8)>,
@@ -32,7 +42,7 @@ impl Scene {
             return DEFAULT_MS;
         };
         // A spell cast is not a melee swing: its action id has no record.
-        for (_, _, event) in self.events.iter().rev() {
+        for (_, _, event) in self.events.iter().rev().filter(|e| e.0 < kill_sequence) {
             match event {
                 sandbox_net::combat::Event::Spell(p) if p.actor == attacker => {
                     return DEFAULT_MS;
@@ -108,6 +118,10 @@ impl Scene {
                 continue;
             }
             let victim = p.target;
+            if victim == hero && self.life.revived.is_none_or(|t| received > t) {
+                self.life.fallen = Some(received);
+                self.life.revived = None;
+            }
             if p.actor >= 1_000_000
                 && victim < 1_000_000
                 && let Some((victim_pos, _)) = place(self, victim)
@@ -158,8 +172,9 @@ impl Scene {
                 // Player victims get the command at once (0x4be685 posts it directly).
                 0
             } else {
-                self.die_delay(p.actor, place(self, p.actor), place(self, victim))
+                self.die_delay_at(sequence, p.actor, place(self, p.actor), place(self, victim))
             };
+            self.last_damage.remove(&victim);
             self.deaths.insert(
                 victim,
                 Death {
@@ -330,4 +345,41 @@ impl Scene {
         }
         until
     }
+}
+#[test]
+fn a_later_cast_cannot_retime_an_earlier_creature_death() {
+    let mut scene = Scene {
+        local_identity: 42,
+        hero_attacker: Attacker {
+            lookface: 1001,
+            ..Default::default()
+        },
+        action_delay: Some(std::sync::Arc::new(
+            sandbox_data::action_delay::Table::parse(
+                b"[11000401]\nWoundDelay=50\nBlockDelay=50\nDieDelay=300\n",
+            )
+            .unwrap(),
+        )),
+        ..Default::default()
+    };
+    scene.events.push((
+        4,
+        Instant::now(),
+        sandbox_net::combat::Event::Spell(sandbox_net::combat::SpellEffect {
+            actor: 42,
+            source_position: None,
+            position: [11, 10],
+            skill: 1000,
+            level: 0,
+            targets: vec![],
+            raw: vec![],
+        }),
+    ));
+    let from = Some(([10., 10.], 0));
+    let to = Some(([11., 10.], 0));
+    assert_eq!(scene.die_delay_at(3, 42, from, to), 300);
+    assert_eq!(scene.die_delay_at(5, 42, from, to), 200);
+    scene.last_damage.insert(400001, 99);
+    scene.replace(vec![]);
+    assert!(scene.last_damage.is_empty());
 }

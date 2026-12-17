@@ -86,8 +86,7 @@ impl App {
             if !self.player.moving()
                 && let Some(target) = self.queued_jump.take()
             {
-                self.player
-                    .jump(&self.map, target, self.character.duration(Action::Jump));
+                self.preview_jump(target);
             } else if self.held && !self.player.moving() {
                 self.move_cursor();
             }

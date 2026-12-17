@@ -132,7 +132,9 @@ impl App {
                         npcs: &self.npcs,
                     };
                     (
-                        if self.world_ui.preferences.show_names {
+                        if self.world_ui.preferences.show_names
+                            && !matches!(self.map.id, 1038 | 1039)
+                        {
                             None
                         } else {
                             r.npc_at(scene, self.cursor, self.clock.presentation_seconds())
@@ -156,12 +158,16 @@ impl App {
             && !self.front.has_modal()
             && !self.world_ui.contains(self.cursor, self.viewport())
             && !self.npc_dialog.contains(self.cursor, self.viewport());
-        let npc_hover = self.npc_hover && !self.player.moving() && world_hover_allowed;
+        let object = hover_npc
+            .and_then(|id| self.npcs.records.get(&id))
+            .is_some_and(|npc| npc.combat_object(self.map.id, self.world_ui.pk_mode()));
+        let npc_hover = !object && self.npc_hover && !self.player.moving() && world_hover_allowed;
         let attack_hover = world_hover_allowed
             && matches!(self.world_ui.pk_mode(), 0 | 2)
-            && world_actor_hover
-                .and_then(|id| self.npcs.actors.records.get(&id))
-                .is_some_and(|actor| self.world_ui.attack_target(actor));
+            && (object
+                || world_actor_hover
+                    .and_then(|id| self.npcs.actors.records.get(&id))
+                    .is_some_and(|actor| self.world_ui.attack_target(actor)));
         let over_dialog =
             self.npc_dialog.contains(self.cursor, self.viewport()) && !self.world_ui.modal();
         if let (Some(cursors), Some(window)) = (&mut self.cursors, &self.window) {

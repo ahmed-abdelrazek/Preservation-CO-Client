@@ -259,22 +259,19 @@ impl Player {
             self.route = route.into();
         }
     }
-    pub fn jump(&mut self, map: &Map, requested: [i32; 2], animation: std::time::Duration) {
-        if self.segment.is_some() {
-            return;
+    pub fn jump(
+        &mut self,
+        map: &Map,
+        requested: [i32; 2],
+        animation: std::time::Duration,
+    ) -> Result<(), &'static str> {
+        if self.segment.is_some() || self.cell() == requested {
+            return Ok(());
         }
         self.social = None;
         self.pending_social = None;
         let start = self.cell();
-        let clamped =
-            clamp_jump_target(self.position, requested.map(|v| v as f32)).map(|v| v.round() as i32);
-        let Some(target) = line(start, clamped)
-            .into_iter()
-            .skip(1)
-            .rfind(|p| jump_allowed(map, start, *p))
-        else {
-            return;
-        };
+        let target = jump_landing(map, start, requested)?;
         let target = target.map(|v| v as f32);
         let motion = jump_motion(self.position, target, animation);
         self.facing = jump_facing(self.position, target).unwrap_or(self.facing);
@@ -289,6 +286,7 @@ impl Player {
             peak: motion.peak_screen_pixels,
             jump: true,
         });
+        Ok(())
     }
     pub fn face(&mut self, target: [i32; 2]) {
         if !self.moving() {
@@ -388,38 +386,49 @@ fn line(start: [i32; 2], end: [i32; 2]) -> Vec<[i32; 2]> {
 pub fn network_route(map: &Map, from: [u16; 2], target: [i32; 2]) -> Option<Vec<[u16; 2]>> {
     sandbox_net::pathing::network_route(from, target, |p| map.walkable(p))
 }
-pub fn network_jump(map: &Map, from: [u16; 2], target: [i32; 2]) -> Option<[u16; 2]> {
-    let start = from.map(i32::from);
-    let clamped =
-        clamp_jump_target(from.map(f32::from), target.map(|v| v as f32)).map(|v| v.round() as i32);
-    let to = line(start, clamped)
-        .into_iter()
-        .skip(1)
-        .rfind(|p| jump_allowed(map, start, *p))?;
-    Some([to[0].try_into().ok()?, to[1].try_into().ok()?])
+// StrRes.ini 100022 and 100023, dispatched by Conquer 0x4a64f3.
+const TOO_HIGH: &str = "You can't jump that high!";
+const BAD_LANDING: &str = "You can't stop here!";
+pub fn network_jump(map: &Map, from: [u16; 2], target: [i32; 2]) -> Result<[u16; 2], &'static str> {
+    let to = jump_landing(map, from.map(i32::from), target)?;
+    Ok([
+        to[0].try_into().map_err(|_| BAD_LANDING)?,
+        to[1].try_into().map_err(|_| BAD_LANDING)?,
+    ])
 }
-fn jump_allowed(map: &Map, start: [i32; 2], target: [i32; 2]) -> bool {
-    if start == target
-        || !map.walkable(target)
-        || cell_distance(start.map(|v| v as f32), target.map(|v| v as f32)) > MAX_JUMP_DISTANCE
-    {
-        return false;
+fn jump_landing(map: &Map, start: [i32; 2], requested: [i32; 2]) -> Result<[i32; 2], &'static str> {
+    let origin = start.map(|v| v as f32);
+    let clamped = clamp_jump_target(origin, requested.map(|v| v as f32)).map(|v| v.round() as i32);
+    let cell = |[x, y]: [i32; 2]| map.data.cell(x as u32, y as u32);
+    let from = i32::from(cell(start).ok_or(BAD_LANDING)?.elevation);
+    // A wall vetoes the jump. Only an ordinary unsuitable landing can
+    // shorten it. Recheck each candidate because rounding changes the ray.
+    for to in line(start, clamped).into_iter().skip(1).rev() {
+        let landing = cell(to);
+        let height = landing.map_or(from, |c| i32::from(c.elevation));
+        let lower = from.min(height);
+        if height - from > MAX_JUMP_CLIMB
+            || sandbox_net::pathing::crosses_tiles(start, to, |p| {
+                map.gates.blocks(p)
+                    || cell(p).is_some_and(|c| {
+                        let elevation = i32::from(c.elevation);
+                        elevation > from + MAX_JUMP_RISE
+                            || (c.access != 0
+                                && elevation > lower
+                                && (elevation > MAX_JUMP_RISE
+                                    || elevation - lower > MAX_JUMP_CLIMB))
+                    })
+            })
+        {
+            return Err(TOO_HIGH);
+        }
+        if landing.is_some_and(|c| c.access == 0)
+            && cell_distance(origin, to.map(|v| v as f32)) <= MAX_JUMP_DISTANCE
+        {
+            return Ok(to);
+        }
     }
-    let Some(a) = map.data.cell(start[0] as u32, start[1] as u32) else {
-        return false;
-    };
-    let Some(b) = map.data.cell(target[0] as u32, target[1] as u32) else {
-        return false;
-    };
-    if i32::from(b.elevation) - i32::from(a.elevation) > MAX_JUMP_CLIMB {
-        return false;
-    }
-    let ceiling = i32::from(a.elevation.max(b.elevation)) + MAX_JUMP_RISE;
-    line(start, target).into_iter().skip(1).all(|p| {
-        map.data
-            .cell(p[0] as u32, p[1] as u32)
-            .is_some_and(|c| i32::from(c.elevation) <= ceiling)
-    })
+    Err(BAD_LANDING)
 }
 #[cfg(test)]
 #[path = "tests/movement.rs"]

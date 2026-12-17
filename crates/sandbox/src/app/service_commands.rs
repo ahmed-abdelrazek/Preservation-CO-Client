@@ -1,19 +1,26 @@
 use super::*;
 impl App {
-    pub(super) fn cast_self_skill(&self, skill: u16) {
+    pub(super) fn cast_self_skill(&mut self, skill: u16) {
         if let Some(session) = &self.session
             && let Some(m) = session.movement()
             && let Some(status) = session.status(None)
             && self.world_ui.skill_enabled_for(&status, skill)
-            && let Err(error) = session.cast(
-                skill,
-                m.identity,
-                m.destination(),
-                self.world_ui.cast_recovery(skill),
-            )
+            && session.cast_ready()
+            && let Some(requirements) = self.world_ui.cast_requirements(&status, skill)
+            && session
+                .cast(
+                    skill,
+                    m.identity,
+                    m.destination(),
+                    self.world_ui.cast_recovery(skill),
+                    requirements,
+                )
+                .map_err(|error| session.push_system_notice(error.to_string()))
+                .is_ok()
         {
-            let _ = session.push_system_notice(error.to_string());
+            return;
         }
+        self.world_ui.restore_xp_tray();
     }
     pub(super) fn handle_credit_page(&mut self) {
         if let Err(err) = world_ui::prompt::open_credit() {

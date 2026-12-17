@@ -119,6 +119,8 @@ pub struct Actor {
     pub changed: Instant,
     pub fade_started: Option<Instant>,
     pub sequence: u64,
+    // Actual (clamped) HP changes keyed to the bounded combat history.
+    spell_changes: std::collections::VecDeque<((u64, Instant), i64)>,
     pub max_health: u32,
     pub attributes: BTreeMap<u32, u64>,
     pub attribute_trailer: Vec<u8>,
@@ -148,12 +150,77 @@ impl Actor {
             changed: now,
             fade_started: (spawn.flags & 0x800 != 0).then_some(now),
             sequence: 0,
+            spell_changes: Default::default(),
             max_health: spawn.health,
             attributes: BTreeMap::new(),
             attribute_trailer: Vec::new(),
             spawn,
         }
     }
+    // A repeated 1014 can match the old spawn bytes after intervening 1005
+    // movement or 1105 damage. Compare the live creature as well.
+    pub(crate) fn matches_spawn(&self, spawn: &Spawn) -> bool {
+        self.spawn == *spawn
+            && (spawn.human()
+                || self.position == spawn.position
+                    && self
+                        .attributes
+                        .get(&0)
+                        .is_none_or(|&hp| hp == u64::from(spawn.health))
+                    && self.spell_changes.is_empty())
+    }
+    pub(crate) fn reset_spell_changes(&mut self) {
+        self.spell_changes.clear();
+    }
+    pub(crate) fn apply_spell_health(&mut self, key: (u64, Instant), value: u32, heal: bool) {
+        let hp = self
+            .attributes
+            .get(&0)
+            .copied()
+            .unwrap_or(u64::from(self.spawn.health));
+        let next = if heal {
+            let sum = hp.saturating_add(u64::from(value));
+            if self.max_health > 0 {
+                sum.min(u64::from(self.max_health))
+            } else {
+                sum
+            }
+        } else {
+            hp.saturating_sub(u64::from(value))
+        };
+        self.attributes.insert(0, next);
+        if next != hp
+            && let Ok(delta) = i64::try_from(i128::from(hp) - i128::from(next))
+        {
+            if self.spell_changes.len() >= 64 {
+                self.spell_changes.pop_front();
+            }
+            self.spell_changes.push_back((key, delta));
+        }
+    }
+    pub fn displayed_health(&self, pending: impl Fn((u64, Instant)) -> bool) -> u64 {
+        if self.motion == Motion::Dead || self.is_ghost() {
+            return 0;
+        }
+        let hp = self
+            .attributes
+            .get(&0)
+            .copied()
+            .unwrap_or(u64::from(self.spawn.health));
+        let delta = self
+            .spell_changes
+            .iter()
+            .filter(|(key, _)| pending(*key))
+            .map(|(_, v)| i128::from(*v))
+            .sum::<i128>();
+        let shown = (i128::from(hp) + delta).clamp(0, i128::from(u64::MAX)) as u64;
+        if self.max_health > 0 {
+            shown.min(hp.max(u64::from(self.max_health)))
+        } else {
+            shown
+        }
+    }
+
     /// Conquer 0x4b7305 starts the visual fade on status mask 0x800;
     /// 0x4a42e3 reduces mesh alpha by 0.00026666667 per millisecond.
     pub fn opacity(&self, now: Instant) -> f32 {
@@ -165,6 +232,9 @@ impl Actor {
         let was_dead = self.spawn.flags & 0x20 != 0;
         let was_ghost = self.is_ghost();
         self.spawn.flags = flags;
+        if was_dead != (flags & 0x20 != 0) {
+            self.reset_spell_changes();
+        }
         if was_dead && flags & 0x20 == 0 && (self.motion == Motion::Dead || was_ghost) {
             self.motion = Motion::Revive;
             self.fade_started = None;
@@ -238,6 +308,9 @@ impl Actor {
             74 | 108 => {
                 self.position = [action.x, action.y];
                 self.from = self.position;
+                if self.motion == Motion::Dead {
+                    return;
+                }
                 self.motion = Motion::Idle;
             }
             _ => return,

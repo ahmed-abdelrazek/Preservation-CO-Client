@@ -1,5 +1,105 @@
 use super::*;
 impl View {
+    pub(super) fn check_spell_targets(&mut self) -> Result<()> {
+        use sandbox_net::actors::{Actor, Spawn};
+        let Some(s) = self.status.as_mut() else {
+            return Err("Need fixture".into());
+        };
+        let skills = std::mem::take(&mut s.skills);
+        s.skills = [1000, 1001, 1002, 1045, 1005, 1100, 1050]
+            .map(|identity| sandbox_net::combat::Skill {
+                identity,
+                level: 0,
+                experience: 0,
+                raw: [0; 12],
+            })
+            .to_vec();
+        let mut raw = vec![0; 92];
+        raw[..5].copy_from_slice(&[92, 0, 246, 3, 42]);
+        let mut target = Actor::new(Spawn::decode(&raw)?, std::time::Instant::now());
+        target.position = [14, 20];
+        let own = (1000001, [12, 21]);
+        let mut bytes = [0u8; 28];
+        bytes[..8].copy_from_slice(&[28, 0, 85, 4, 43, 0, 0, 0]);
+        for (at, value) in [
+            (8, 10000u16),
+            (12, 5237),
+            (16, 14),
+            (18, 20),
+            (20, 437),
+            (22, 22),
+            (24, 17),
+        ] {
+            bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        let dummy = sandbox_net::packet::NpcInfo::decode(&bytes)?;
+        if self.cast_target(1000, own, None, false, [13, 21], Some(&dummy))? != (43, [14, 20])
+            || self
+                .cast_target(1100, own, None, false, [13, 21], Some(&dummy))
+                .is_ok()
+        {
+            return Err("Training target spell routing".into());
+        }
+        for (kind, sort) in [(10, 17), (26, 21)] {
+            bytes[22] = kind;
+            bytes[24] = sort;
+            let mut structure = sandbox_net::packet::NpcInfo::decode(&bytes)?;
+            if self.cast_target(1000, own, None, false, own.1, Some(&structure))? != (43, [14, 20])
+                || self
+                    .cast_target(1100, own, None, false, own.1, Some(&structure))
+                    .is_ok()
+            {
+                return Err("Guild War target routing".into());
+            }
+            structure.siege_hp = Some((0, 10000));
+            if self
+                .cast_target(1000, own, None, false, own.1, Some(&structure))
+                .is_ok()
+            {
+                return Err("Destroyed structure target".into());
+            }
+        }
+        for skill in [1000, 1001, 1002] {
+            if self.cast_target(skill, own, Some(&target), false, [13, 21], None)? != (42, [14, 20])
+            {
+                return Err("Spell target".into());
+            }
+        }
+        if self.cast_target(1045, own, None, false, [13, 21], None)? != (0, [13, 21])
+            || self.cast_target(1005, own, None, true, own.1, None)? != own
+        {
+            return Err("Ground or self spell".into());
+        }
+        target.position = [22, 21];
+        if self
+            .cast_target(1000, own, Some(&target), false, own.1, None)
+            .is_ok()
+            || self
+                .cast_target(1045, own, None, false, [22, 31], None)
+                .is_err()
+            || self
+                .cast_target(1045, own, None, false, [23, 21], None)
+                .is_ok()
+            || self.cast_recovery(1045).as_millis() != 500
+        {
+            return Err("Spell range or recovery".into());
+        }
+        target.position = [14, 20];
+        target.spawn.identity = 1000002;
+        target.spawn.flags = 32;
+        for skill in [1050, 1100] {
+            if self
+                .cast_target(skill, own, Some(&target), false, [13, 21], None)?
+                .0
+                != 1000002
+            {
+                return Err("Revival target".into());
+            }
+        }
+        self.status.as_mut().unwrap().skills = skills;
+        Ok(())
+    }
+
     pub fn export_skill_checks(
         &mut self,
         directory: &std::path::Path,

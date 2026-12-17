@@ -207,12 +207,12 @@ impl Character {
             Matrix4::IDENTITY
         };
         let local_frame = part.effect.as_ref().map_or(frame, |effect| {
-            if part.track == usize::MAX {
-                (seconds * 1000.0 / effect.interval_ms)
-                    .min(motion.frame_count.saturating_sub(1) as f32)
-            } else {
-                (seconds * 1000.0 / effect.interval_ms).rem_euclid(motion.frame_count.max(1) as f32)
-            }
+            super::effect_frame(
+                seconds,
+                effect.interval_ms,
+                motion.frame_count,
+                part.track != usize::MAX,
+            )
         });
         let palette: Vec<Matrix4> = (0..motion.bone_count)
             .map(|b| {

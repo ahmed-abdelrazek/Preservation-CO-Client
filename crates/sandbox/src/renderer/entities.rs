@@ -225,7 +225,7 @@ impl Renderer {
                         .as_deref()
                         .filter(|n| !n.is_empty())
                         .unwrap_or("Gate");
-                    self.draw_npc_label(npc, name, ground, top, overlays)?;
+                    self.draw_npc_label(npc, name, ground, top, overlays, &scene.npcs.actors)?;
                 }
                 continue;
             }
@@ -358,7 +358,7 @@ impl Renderer {
             } else {
                 owner
             };
-            self.draw_npc_label(npc, name, ground, top, overlays)?;
+            self.draw_npc_label(npc, name, ground, top, overlays, &scene.npcs.actors)?;
         }
         Ok(())
     }
@@ -369,9 +369,10 @@ impl Renderer {
         ground: [f32; 2],
         top: f32,
         overlays: &mut Vec<Draw>,
+        actors: &crate::actors::Scene,
     ) -> Result<()> {
         let viewport = self.logical();
-        let health = npc.siege_health();
+        let health = npc.display_health(|key| actors.missile_pending(key));
         let height = if health.is_some() { 34. } else { 18. };
         let health_key;
         let cache_key = if let Some((hp, max)) = health {

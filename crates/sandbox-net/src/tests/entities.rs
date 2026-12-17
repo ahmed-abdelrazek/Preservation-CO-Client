@@ -19,12 +19,41 @@ fn kill_preserves_attackers_motion_and_clock() {
     };
     let before = motion(&scene);
     hit.kind = 14;
-    scene.combat(Event::Interaction(hit));
+    scene.combat(Event::Interaction(hit.clone()));
+    let death = scene.actor(target).unwrap().changed;
+    // A late attack still carries a damage result, but cannot revive its sender.
+    std::mem::swap(&mut hit.actor, &mut hit.target);
+    for kind in [2, 25] {
+        hit.kind = kind;
+        scene.combat(Event::Interaction(hit.clone()));
+        assert_eq!(scene.actor(target).unwrap().changed, death);
+    }
     assert_eq!(motion(&scene), before);
     assert_eq!(
         scene.actor(target).unwrap().motion,
         crate::actors::Motion::Dead
     );
+}
+#[test]
+fn health_projection_only_holds_the_actual_in_flight_delta() {
+    let mut actor = crate::actors::Actor::new(
+        crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(400001)).unwrap(),
+        std::time::Instant::now(),
+    );
+    actor.max_health = 100;
+    actor.attributes.insert(0, 70);
+    let key = (1, actor.changed);
+    actor.apply_spell_health(key, 90, true);
+    assert_eq!(actor.attributes[&0], 100);
+    assert_eq!(actor.displayed_health(|k| k == key), 70);
+    actor.apply_spell_health((2, actor.changed), 30, false);
+    assert_eq!(actor.displayed_health(|k| k == key), 40);
+    assert_eq!(actor.displayed_health(|_| false), 70);
+    actor.reset_spell_changes();
+    actor.apply_spell_health(key, 900, false);
+    assert_eq!(actor.displayed_health(|_| true), 70);
+    actor.reset_spell_changes();
+    assert_eq!(actor.displayed_health(|_| true), 0);
 }
 #[test]
 fn hawk_refresh_uses_visible_seller_and_stops_on_close() {
@@ -39,6 +68,7 @@ fn hawk_refresh_uses_visible_seller_and_stops_on_close() {
     scene
         .upsert(NpcInfo {
             siege_hp: None,
+            impacts: Default::default(),
             identity: 444,
             x: 201,
             y: 200,
@@ -80,6 +110,7 @@ fn wire_mat_wins_a_race_in_either_order() {
         entities
             .upsert(NpcInfo {
                 siege_hp: None,
+                impacts: Default::default(),
                 identity: 888,
                 x: 301,
                 y: 400,
@@ -346,6 +377,41 @@ fn out_of_range_culls_actors_and_npcs_at_19_cells_and_keeps_18() {
         vec![10]
     );
 }
+#[test]
+fn fresh_monster_spawn_reconciles_walk_and_damage_before_id_reuse() {
+    let mut world = Entities::default();
+    let id = 400_002u32;
+    let mut bytes = crate::actors::tests::spawn_packet(id);
+    bytes[48..50].copy_from_slice(&500u16.to_le_bytes());
+    let spawn = crate::actors::Spawn::decode(&bytes).unwrap();
+    world.spawn(spawn.clone()).unwrap();
+    let mut walk = [12, 0, 237, 3, 0, 0, 0, 0, 1, 0, 0, 0];
+    walk[4..8].copy_from_slice(&id.to_le_bytes());
+    world.walk(&walk).unwrap();
+    assert_ne!(world.actor(id).unwrap().position, spawn.position);
+    world.spawn(spawn.clone()).unwrap();
+    assert_eq!(world.actor(id).unwrap().position, spawn.position);
+    world.combat(crate::combat::Event::Spell(crate::combat::SpellEffect {
+        source_position: Some([201, 201]),
+        actor: 400_003,
+        position: spawn.position,
+        skill: 1000,
+        level: 0,
+        targets: vec![(id, 200, 0)],
+        raw: vec![],
+    }));
+    assert_eq!(world.actor(id).unwrap().displayed_health(|_| false), 300);
+    world.spawn(spawn).unwrap();
+    assert_eq!(world.actor(id).unwrap().displayed_health(|_| true), 500);
+    assert_eq!(world.actor(id).unwrap().displayed_health(|_| false), 500);
+    bytes[48..50].copy_from_slice(&60u16.to_le_bytes());
+    bytes[8..12].copy_from_slice(&1012u32.to_le_bytes());
+    world
+        .spawn(crate::actors::Spawn::decode(&bytes).unwrap())
+        .unwrap();
+    assert_eq!(world.actor(id).unwrap().max_health, 60);
+}
+
 #[test]
 fn combat_updates_attacker_facing_and_spell_monster_health() {
     let mut entities = Entities::default();

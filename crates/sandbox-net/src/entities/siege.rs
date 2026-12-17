@@ -1,5 +1,64 @@
 use crate::{chase::Target, combat::Event};
+
+impl super::NpcInfo {
+    /// Visual target only. Keep the 1109 anchor for reach and server requests.
+    pub fn combat_aim(&self) -> [u16; 2] {
+        match (self.kind, self.x, self.y, self.lookface) {
+            (26, 163, 210, 241) => [165, 210],
+            (26, 163, 210, 251) => [163, 209],
+            (26, 223, 177, 277) => [223, 178],
+            (26, 223, 177, 287) => [223, 177],
+            _ => [self.x, self.y],
+        }
+    }
+}
+pub(super) struct LeftGate {
+    identity: u32,
+    initial_closed: bool,
+}
 impl super::Entities {
+    // The supplied server starts LeftGateClosed with base 24 but sends 251.
+    // Preserve the wire bytes. Use closed terrain for picking and movement.
+    // See docs/dec17-gates-trials.md for the observed crossing and limits.
+    pub(crate) fn world_npc(&mut self, map: u32, mut npc: super::NpcInfo) -> crate::Result<()> {
+        if map == 1038
+            && (npc.kind, npc.sort, npc.x, npc.y) == (26, 21, 163, 210)
+            && let Some((life, 10_000_000)) = npc.siege_health()
+        {
+            let prior = self
+                .left_gate
+                .as_ref()
+                .filter(|g| g.identity == npc.identity);
+            let initial_closed =
+                npc.lookface == 251 && life > 100 && prior.is_none_or(|g| g.initial_closed);
+            self.left_gate = Some(LeftGate {
+                identity: npc.identity,
+                initial_closed,
+            });
+            if initial_closed {
+                npc.lookface = 241;
+            }
+        }
+        self.upsert(npc)
+    }
+    pub(crate) fn attack_reach(&self, map: u32, target: u32, reach: u16) -> u16 {
+        // A gate is wider than one cell. MsgServer accepted melee at
+        // (166,211) and (165,211) against the anchor at (163,210).
+        if map == 1038
+            && self.npcs.get(&target).is_some_and(|n| {
+                n.kind == 26
+                    && n.siege_health().is_some()
+                    && matches!((n.x, n.y), (163, 210) | (223, 177))
+            })
+        {
+            reach.max(3)
+        } else {
+            reach
+        }
+    }
+    pub(crate) fn gates(&self, map: u32) -> crate::pathing::Gates {
+        crate::pathing::Gates::visible(map, self.npcs.values())
+    }
     // Repairs delete and recreate a gate. A replacement may arrive before
     // the previous identity's despawn. Never carry its damage to the new ID.
     pub(super) fn retire_replaced_gate(&mut self, npc: &super::NpcInfo) {
@@ -21,7 +80,7 @@ impl super::Entities {
         } else if target != 0 && target == self.local_identity && self.local_position != [0, 0] {
             Some(self.local_position)
         } else if let Some(n) = self.npcs.get(&target).filter(|n| n.siege_hp.is_some()) {
-            Some([n.x, n.y])
+            Some(n.combat_aim())
         } else if fallback != [0, 0] {
             Some(fallback)
         } else {
@@ -35,6 +94,7 @@ impl super::Entities {
         if let Some(actor) = self.actor(id) {
             return Some(Target {
                 position: actor.position,
+                aim: actor.position,
                 alive: actor.motion != crate::actors::Motion::Dead
                     && !actor.is_ghost()
                     && actor.spawn.flags & 0x20 == 0
@@ -48,15 +108,31 @@ impl super::Entities {
         }
         let n = self.npcs.get(&id)?;
         let (hp, _) = n.siege_health()?;
-        (map == 1038).then_some(Target {
+        (match n.kind {
+            21 | 22 => map == 1039,
+            _ => map == 1038,
+        })
+        .then_some(Target {
             position: [n.x, n.y],
+            aim: n.combat_aim(),
             alive: hp > 0,
         })
     }
-    pub(super) fn siege_damage(&mut self, event: &Event) {
+    pub(super) fn siege_damage(&mut self, event: &Event, now: std::time::Instant) {
+        let key = (self.event_sequence.wrapping_add(1), now);
         let mut hit = |id: u32, value: u32| {
-            if let Some((hp, _)) = self.npcs.get_mut(&id).and_then(|n| n.siege_hp.as_mut()) {
-                *hp = hp.saturating_sub(value);
+            let Some(npc) = self.npcs.get_mut(&id) else {
+                return;
+            };
+            if let Some((hp, _)) = npc.siege_hp.as_mut() {
+                let delta = (*hp).min(value);
+                *hp -= delta;
+                if delta > 0 && matches!(event, Event::Spell(_)) {
+                    if npc.impacts.len() >= 64 {
+                        npc.impacts.pop_front();
+                    }
+                    npc.impacts.push_back((key, delta));
+                }
             }
         };
         match event {
@@ -69,6 +145,49 @@ impl super::Entities {
             _ => {}
         }
     }
+}
+#[test]
+fn left_gate_startup_collision_and_subsequent_openings() {
+    let raw = [
+        28, 0, 85, 4, 185, 154, 1, 0, 128, 150, 152, 0, 128, 150, 152, 0, 163, 0, 210, 0, 251, 0,
+        26, 0, 21, 0, 0, 0,
+    ];
+    let gate = super::NpcInfo::decode(&raw).unwrap();
+    let id = gate.identity;
+    let mut e = super::Entities::default();
+    e.world_npc(1002, gate.clone()).unwrap();
+    assert_eq!(e.npcs[&id].lookface, 251);
+    e.clear();
+    e.world_npc(1038, gate.clone()).unwrap();
+    assert_eq!(e.npcs[&id].raw, raw);
+    assert_eq!(e.npcs[&id].lookface, 241);
+    assert_eq!(e.attack_reach(1038, id, 1), 3);
+    assert_eq!(e.attack_reach(1038, id, 12), 12);
+    assert_eq!(e.attack_reach(1002, id, 1), 1);
+    assert_eq!(e.attack_reach(1038, id + 1, 1), 1);
+    let mut partial = raw;
+    partial[12..16].copy_from_slice(&9_999_955u32.to_le_bytes());
+    e.clear();
+    e.world_npc(1038, super::NpcInfo::decode(&partial).unwrap())
+        .unwrap();
+    for x in 164..=166 {
+        assert!(e.gates(1038).blocks([x, 210]));
+    }
+    let mut damaged = raw;
+    damaged[12..16].copy_from_slice(&100u32.to_le_bytes());
+    e.world_npc(1038, super::NpcInfo::decode(&damaged).unwrap())
+        .unwrap();
+    assert!(!e.gates(1038).blocks([166, 210]));
+    let mut closed = raw;
+    closed[20] = 241;
+    e.world_npc(1038, super::NpcInfo::decode(&closed).unwrap())
+        .unwrap();
+    assert!(e.gates(1038).blocks([165, 210]));
+    e.world_npc(1038, gate.clone()).unwrap();
+    assert!(!e.gates(1038).blocks([165, 210]));
+    e.remove(id);
+    e.world_npc(1038, gate).unwrap();
+    assert!(!e.gates(1038).blocks([165, 210]));
 }
 #[test]
 fn repair_replaces_the_gate_without_retargeting_old_attacks() {
@@ -84,6 +203,14 @@ fn repair_replaces_the_gate_without_retargeting_old_attacks() {
         b[24] = 21;
         super::NpcInfo::decode(&b).unwrap()
     };
+    for mode in 0..4 {
+        assert_eq!(
+            gate(40, 163, 1).combat_object(1038, mode),
+            matches!(mode, 0 | 2)
+        );
+        assert!(!gate(40, 163, 0).combat_object(1038, mode));
+        assert!(!gate(40, 163, 1).combat_object(1039, mode));
+    }
     entities.upsert(gate(40, 163, 1)).unwrap();
     entities.upsert(gate(41, 223, 99)).unwrap();
     entities.upsert(gate(42, 163, 100)).unwrap();
@@ -134,5 +261,64 @@ fn siege_npc_is_targetable_only_while_visible_on_the_war_map() {
         assert!(!entities.attack_target(1038, 42));
         raw[24] = 32;
         assert_eq!(super::NpcInfo::decode(&raw).unwrap().siege_health(), None);
+    }
+}
+#[test]
+fn training_targets_require_map_profile_and_live_health() {
+    let mut entities = super::Entities::default();
+    for (kind, look) in [(21u16, 1507u16), (22, 437)] {
+        let mut bytes = [0u8; 28];
+        bytes[..8].copy_from_slice(&[28, 0, 85, 4, 42, 0, 0, 0]);
+        for (offset, value) in [
+            (8, 10000u16),
+            (12, 5237),
+            (16, 462),
+            (18, 512),
+            (20, look),
+            (22, kind),
+            (24, 17),
+        ] {
+            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        }
+        let npc = super::NpcInfo::decode(&bytes).unwrap();
+        assert!(npc.training_target(1039));
+        entities.upsert(npc).unwrap();
+        assert!(!entities.attack_target(1038, 42));
+        assert_eq!(
+            entities.combat_target(1039, 42).unwrap().position,
+            [462, 512]
+        );
+        entities.combat(Event::Spell(crate::combat::SpellEffect {
+            actor: 123,
+            skill: 1000,
+            level: 0,
+            position: [462, 512],
+            source_position: None,
+            targets: vec![(42, 5237, 0)],
+            raw: vec![],
+        }));
+        assert!(!entities.attack_target(1039, 42));
+        let (seq, start, _) = entities.events.back().unwrap();
+        let key = (*seq, *start);
+        let target = &entities.npcs[&42];
+        assert_eq!(target.display_health(|k| k == key), Some((5237, 10000)));
+        assert_eq!(target.display_health(|_| false), Some((0, 10000)));
+        bytes[12..14].copy_from_slice(&3000u16.to_le_bytes());
+        entities
+            .upsert(super::NpcInfo::decode(&bytes).unwrap())
+            .unwrap();
+        assert!(entities.attack_target(1039, 42));
+        assert_eq!(
+            entities.npcs[&42].display_health(|_| true),
+            Some((3000, 10000))
+        );
+        entities.remove(42);
+        assert!(!entities.attack_target(1039, 42));
+        bytes[24] = 32;
+        assert!(
+            !super::NpcInfo::decode(&bytes)
+                .unwrap()
+                .training_target(1039)
+        );
     }
 }

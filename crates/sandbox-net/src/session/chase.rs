@@ -3,7 +3,7 @@ impl Worker {
     /// Advances the chase intent: re-plan between completed steps while
     /// approaching, then stop, face and attack once adjacent.
     pub(super) fn pump_chase(&self) -> Result<()> {
-        use crate::chase::{Decision, Me, decide};
+        use crate::chase::{Decision, Me, decide_with_gates};
         let Some(chase) = self.chase.lock().map_err(|_| "Chase lock failed")?.clone() else {
             return Ok(());
         };
@@ -24,10 +24,14 @@ impl Worker {
             return Ok(());
         };
         let now = Instant::now();
-        let (target, attacking) = {
+        let (target, attacking, gates) = {
             let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
             let target = entities.combat_target(movement.location.map, chase.target);
-            (target, entities.attack_active(now))
+            (
+                target,
+                entities.attack_active(now),
+                entities.gates(movement.location.map),
+            )
         };
         let me = Me {
             map: movement.location.map,
@@ -60,7 +64,7 @@ impl Worker {
         let decision = if chase.engaged && chase.repeating && !repeating_active {
             Decision::Cancel
         } else {
-            decide(&chase, now, &me, target.as_ref(), grid.as_deref())
+            decide_with_gates(&chase, now, &me, target.as_ref(), grid.as_deref(), gates)
         };
         if decision == Decision::Wait {
             return Ok(());

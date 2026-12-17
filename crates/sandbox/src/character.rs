@@ -102,6 +102,26 @@ struct Appearance {
     health: u32,
     items: Vec<Gear>,
 }
+// Share authored key times. Keep fractional samples for smooth world travel.
+pub(crate) fn effect_frame(seconds: f32, interval_ms: f32, count: u32, looping: bool) -> f32 {
+    let frames = count.max(1) as f32;
+    let index = seconds.max(0.) * 1000. / interval_ms;
+    if !index.is_finite() {
+        return 0.;
+    }
+    if looping {
+        index.rem_euclid(frames)
+    } else {
+        index.min(frames - 1.)
+    }
+}
+#[test]
+fn effect_sampling_interpolates_then_wraps_or_holds() {
+    assert_eq!(effect_frame(0.05, 100., 3, true), 0.5);
+    assert_eq!(effect_frame(0.1, 100., 3, true), 1.);
+    assert_eq!(effect_frame(0.3, 100., 3, true), 0.);
+    assert_eq!(effect_frame(0.3, 100., 3, false), 2.);
+}
 impl Part {
     pub fn effect_duration(&self) -> f32 {
         self.effect.as_ref().map_or(0., |e| {
@@ -115,12 +135,11 @@ impl Part {
         if self.track == usize::MAX && seconds >= self.effect_duration() {
             return 0.;
         }
-        let count = self.local.as_ref().map_or(1, |m| m.frame_count.max(1)) as f32;
-        let frame = if self.track == usize::MAX {
-            (seconds * 1000.0 / effect.interval_ms).min(count - 1.)
-        } else {
-            (seconds * 1000.0 / effect.interval_ms).rem_euclid(count)
-        };
+        let count = self.local.as_ref().map_or(1, |m| m.frame_count.max(1));
+        let frame = effect_frame(seconds, effect.interval_ms, count, self.track != usize::MAX);
+        self.opacity_at_frame(frame)
+    }
+    pub(crate) fn opacity_at_frame(&self, frame: f32) -> f32 {
         if self
             .mesh
             .draw_keys

@@ -109,6 +109,22 @@ fn late_walk_cannot_restart_a_killed_creature() {
     a.walk(&b, now).unwrap();
     assert_eq!(a.motion, Motion::Dead);
     assert_eq!(a.position, [200, 200]);
+    for subtype in [74, 108] {
+        a.action(
+            crate::packet::Action {
+                timestamp: 0,
+                identity: 400001,
+                x: 201,
+                y: 199,
+                facing: 0,
+                data: 0,
+                subtype,
+            },
+            now + std::time::Duration::from_secs(1),
+        );
+        assert_eq!(a.position, [201, 199]);
+        assert_eq!((a.motion, a.changed), (Motion::Dead, now));
+    }
 }
 #[test]
 fn ghost_status_and_transform_float_instead_of_lying_dead() {

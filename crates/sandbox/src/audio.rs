@@ -39,6 +39,7 @@ pub struct MovementAudio {
     interface: HashMap<&'static str, SamplesBuffer>,
     pending_deaths: std::collections::VecDeque<(std::time::Instant, u32)>,
     pending_sounds: std::collections::VecDeque<combat::Cue>,
+    spell_voices: std::collections::VecDeque<(rodio::Player, f32)>,
     last_combat: Option<(std::time::Instant, u64)>,
     volume: f32,
     device: Option<MixerDeviceSink>,
@@ -63,6 +64,7 @@ impl MovementAudio {
         self.pending_sounds.clear();
         self.last_combat = None;
         self.voices.clear();
+        self.spell_voices.clear();
     }
     pub fn mixer(&self) -> Option<&rodio::mixer::Mixer> {
         self.device.as_ref().map(|device| device.mixer())
@@ -73,6 +75,7 @@ impl MovementAudio {
     }
     pub fn apply(&mut self, prepared: Prepared) {
         self.voices.clear();
+        self.spell_voices.clear();
         self.paths = prepared.paths;
         self.clips = prepared.clips;
         self.item_sounds = prepared.item_sounds;
@@ -105,6 +108,7 @@ impl MovementAudio {
             item_sounds: prepared.item_sounds,
             item_clips: prepared.item_clips,
             voices: HashMap::new(),
+            spell_voices: Default::default(),
             last_action: None,
         })
     }
@@ -204,26 +208,17 @@ impl MovementAudio {
             if let sandbox_net::combat::Event::Spell(p) = event
                 && received.elapsed() < std::time::Duration::from_secs(1)
             {
-                for (path, delay) in actors.spell_sounds(p) {
-                    if self.pending_sounds.len() >= 32 {
-                        self.pending_sounds.pop_front();
-                    }
-                    self.pending_sounds.push_back(combat::Cue {
-                        due: *received + std::time::Duration::from_secs_f32(delay),
-                        path,
-                        missile: (delay > 0. && actors.tracked_missile((*sequence, *received)))
-                            .then_some((*sequence, *received)),
-                    });
-                }
+                self.queue_spell((*sequence, *received), p, actors);
             }
             if crate::actors::is_local_level_up(event, identity)
                 && received.elapsed() < std::time::Duration::from_secs(1)
             {
-                if self.pending_sounds.len() >= 32 {
+                if self.pending_sounds.len() >= combat::CAPACITY {
                     self.pending_sounds.pop_front();
                 }
                 self.pending_sounds.push_back(combat::Cue {
                     due: *received,
+                    target: None,
                     path: sandbox_net::state::LEVEL_UP_SOUND.to_owned(),
                     missile: None,
                 });
@@ -261,45 +256,7 @@ impl MovementAudio {
                 }
             }
         }
-        let mut waiting = std::collections::VecDeque::new();
-        while let Some(cue) = self.pending_sounds.pop_front() {
-            let due = if let Some(key) = cue.missile {
-                if actors.missile_pending(key) {
-                    waiting.push_back(cue);
-                    continue;
-                }
-                let Some(delay) = actors.missile_delay(key) else {
-                    continue;
-                };
-                key.1 + std::time::Duration::from_secs_f32(delay)
-            } else {
-                cue.due
-            };
-            let now = std::time::Instant::now();
-            if now < due {
-                waiting.push_back(cue);
-                continue;
-            }
-            if now.duration_since(due) > std::time::Duration::from_secs(2) {
-                continue;
-            }
-            let path = cue.path;
-            if let Some(clip) = actors.effect_sounds.get(&path) {
-                if let Some(device) = &self.device {
-                    let voice = rodio::Player::connect_new(device.mixer());
-                    voice.set_volume(0.8 * self.volume);
-                    voice.append(clip.clone());
-                    self.voices.insert(path, voice);
-                }
-            } else {
-                waiting.push_back(combat::Cue {
-                    due,
-                    path,
-                    missile: None,
-                });
-            }
-        }
-        self.pending_sounds = waiting;
+        self.play_spell_cues(actors, identity, listener_tile);
         let mut deaths = std::collections::VecDeque::new();
         while let Some((due, target)) = self.pending_deaths.pop_front() {
             let now = std::time::Instant::now();
@@ -410,6 +367,9 @@ impl MovementAudio {
             return;
         }
         self.volume = volume;
+        for (voice, gain) in &self.spell_voices {
+            voice.set_volume(gain * volume);
+        }
         for (key, voice) in &self.voices {
             voice.set_volume(if self.interface.contains_key(key.as_str()) {
                 volume

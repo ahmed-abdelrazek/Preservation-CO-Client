@@ -477,7 +477,8 @@ impl Worker {
                     }
                 }
             } else {
-                self.receive_world_packet(&packet, &mut character_info, &mut items)?;
+                let map = entry.as_ref().and_then(|e| e.location).map_or(0, |l| l.map);
+                self.receive_world_packet(&packet, &mut character_info, &mut items, map)?;
             }
         }
     }

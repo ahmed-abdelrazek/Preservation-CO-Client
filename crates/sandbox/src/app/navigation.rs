@@ -223,8 +223,7 @@ impl App {
                     self.queued_jump = Some(target);
                     return;
                 }
-                self.player
-                    .jump(&self.map, target, self.character.duration(Action::Jump));
+                self.preview_jump(target);
             } else if self.modifiers.shift_key() {
                 self.player.face(target);
             } else {
@@ -285,6 +284,15 @@ impl App {
         renderer.update_team_markers(marks);
     }
 
+    pub(super) fn preview_jump(&mut self, target: [i32; 2]) {
+        if let Err(message) =
+            self.player
+                .jump(&self.map, target, self.character.duration(Action::Jump))
+        {
+            self.held = false;
+            self.world_ui.push_local_notice(message.into());
+        }
+    }
     pub(super) fn move_online_to(&mut self, target: [i32; 2], jump: bool) {
         self.pending_booth = None;
         self.pending_pickup = None;
@@ -332,8 +340,16 @@ impl App {
             }
             let from = snapshot.destination();
             let plan = if jump {
-                let Some(to) = movement::network_jump(&self.map, from, target) else {
+                if target == from.map(i32::from) {
                     return;
+                }
+                let to = match movement::network_jump(&self.map, from, target) {
+                    Ok(to) => to,
+                    Err(message) => {
+                        self.held = false;
+                        let _ = session.push_system_notice(message.into());
+                        return;
+                    }
                 };
                 let motion = motion_math::jump_motion(
                     from.map(f32::from),
@@ -368,6 +384,11 @@ impl App {
                     return;
                 }
                 Ok(false) => {}
+                Err(error) if jump => {
+                    self.held = false;
+                    let _ = session.push_system_notice(error.to_string());
+                    return;
+                }
                 Err(error) => {
                     self.front.error = Some(format!("Movement failed: {error}"));
                     self.front.revision += 1;

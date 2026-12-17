@@ -223,15 +223,7 @@ impl Renderer {
                 self.draw_speech(name, [ground[0], ground[1] + top - 32.], viewport, overlays);
             }
             let label = format!("@actor-label/{}", actor.spawn.identity);
-            let health = if actor.motion == sandbox_net::actors::Motion::Dead {
-                0
-            } else {
-                actor
-                    .attributes
-                    .get(&0)
-                    .copied()
-                    .unwrap_or(u64::from(actor.spawn.health))
-            };
+            let health = actor.displayed_health(|key| scene.npcs.actors.missile_pending(key));
             let base_max = if model.maximum_health > 0 {
                 model.maximum_health.max(actor.max_health)
             } else {

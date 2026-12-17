@@ -255,7 +255,7 @@ impl Scene {
                 .npcs
                 .iter()
                 .filter(|npc| npc.siege_health().is_some())
-                .map(|npc| (npc.identity, [npc.x, npc.y])),
+                .map(|npc| (npc.identity, npc.combat_aim())),
         );
         self.revision = Some(snapshot.revision);
         self.scanned = false;

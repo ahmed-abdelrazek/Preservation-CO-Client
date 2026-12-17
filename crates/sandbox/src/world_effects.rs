@@ -176,13 +176,7 @@ impl Model {
     ) -> Vec<Batch> {
         let mut batches = Vec::new();
         for part in parts {
-            let seconds = if looping && part.track == usize::MAX {
-                seconds.rem_euclid(part.effect_duration().max(0.001))
-            } else {
-                seconds
-            };
-            let opacity = part.opacity(seconds);
-            if opacity <= 0. {
+            if !looping && part.track == usize::MAX && seconds >= part.effect_duration() {
                 continue;
             }
             let Some(motion) = &part.local else {
@@ -192,12 +186,16 @@ impl Model {
                 .effect
                 .as_ref()
                 .expect("Map effects have authored timing");
-            let frame = if looping {
-                (seconds * 1000. / timing.interval_ms).rem_euclid(motion.frame_count.max(1) as f32)
-            } else {
-                (seconds * 1000. / timing.interval_ms)
-                    .clamp(0., motion.frame_count.saturating_sub(1) as f32)
-            };
+            let frame = crate::character::effect_frame(
+                seconds,
+                timing.interval_ms,
+                motion.frame_count,
+                looping,
+            );
+            let opacity = part.opacity_at_frame(frame);
+            if opacity <= 0. {
+                continue;
+            }
             let palette: Vec<_> = (0..motion.bone_count)
                 .map(|bone| {
                     part.mesh

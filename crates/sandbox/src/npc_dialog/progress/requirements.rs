@@ -55,6 +55,20 @@ fn promotion(req: [u64; 5], stat: impl Fn(u32) -> Option<u64>) -> String {
     }
 }
 
+fn moon_box(id: u32) -> bool {
+    matches!(id,721020..=721025|721030..=721035|721040..=721043|721051..=721055|721061..=721065|721080..=721084|721090)
+}
+fn rebirth(job: u8, second: bool, level: u8, free: usize) -> String {
+    let required = if !second && job == 135 { 110 } else { 120 };
+    let slots = if second { 1 } else { 3 };
+    let rank = if matches!(job, 15 | 25 | 45 | 135 | 145) {
+        "Final promotion complete."
+    } else {
+        "Final promotion required."
+    };
+    format!("{rank} Level {level}/{required}, {free}/{slots} free slots.")
+}
+
 pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> String {
     let job = s.character.profession;
     let stat = |k| s.attributes.get(&k).copied();
@@ -77,17 +91,14 @@ pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> 
             "\nMarriage requires level 20. For divorce, visit Stars in Market (73, 173).".into()
         }
         (600055, _) => format!("\nDivorce requires {}, {}.", item(1088001), item(1088002)),
-        (300500, Some(0)) => {
-            let level = if job == 135 { 110 } else { 120 };
-            format!(
-                "\nOrdinary rebirth: final promotion, level {}/{level}, {}, {free}/3 free slots.",
-                s.character.level,
-                item(721259)
-            )
-        }
+        (300500, Some(0)) => format!(
+            "\nOrdinary rebirth: {} {}",
+            item(721259),
+            rebirth(job, false, s.character.level, free)
+        ),
         (3600, Some(1)) => format!(
-            "\nSecond rebirth: complete the trials, level {}/120, {free}/1 free slots.",
-            s.character.level
+            "\nSecond rebirth: complete the trials. {}",
+            rebirth(job, true, s.character.level, free)
         ),
         _ => {
             let Some(req) = minimum(npc, job) else {
@@ -97,11 +108,32 @@ pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> 
             if req[0] == 70 {
                 text.push_str(&format!("\nPromotion item: {}", item(1080001)));
             }
+            if req[0] == 100 {
+                text.push_str(&format!("\nPromotion item: {}", item(1088001)));
+            }
+            if matches!(job, 14 | 24 | 44 | 134 | 144) {
+                let have = s
+                    .items
+                    .iter()
+                    .filter(|i| i.slot == 0 && moon_box(i.kind))
+                    .count();
+                text.push_str(&format!("\nPromotion item: Moon Box {have}/1"));
+            }
             text
         }
     }
 }
 
+#[test]
+fn rebirth_paths_and_moon_box_families() {
+    for job in [15, 25, 45, 135, 145] {
+        assert!(rebirth(job, true, 119, 1).contains("complete. Level 119/120, 1/1"));
+    }
+    assert!(rebirth(135, false, 110, 3).contains("110/110, 3/3"));
+    assert!(rebirth(134, false, 110, 2).contains("required. Level 110/120"));
+    assert_eq!((721000..721100).filter(|&k| moon_box(k)).count(), 32);
+    assert!(moon_box(721080) && !moon_box(721050));
+}
 #[test]
 fn promotion_only_lists_missing_received_stats() {
     let req = minimum(10022, 10).unwrap();

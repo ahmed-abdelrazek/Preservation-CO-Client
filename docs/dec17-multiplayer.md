@@ -46,9 +46,29 @@ terrain mask for gates and model picking for the pole. The pole label uses
 a creature health bar. Only these profiles on 1038 can submit a basic
 attack through this new path. Furniture removal still requires sort bit
 32. The two clients submitted separate attacks through MsgServer 0x476bd8.
-No HP loss was confirmed for either structure. Active siege scoring,
-damage refresh, destruction, collision, repeated attacks, ownership changes,
-alliances and prizes remain unverified or incomplete.
+In a follow-up, the left gate took three 28-point hits. On reconnect
+the 1109 current field was 9,999,916 and the maximum stayed at 10,000,000.
+Conquer 0x4be685 uses 0x4b7cb4 and 0x4b7cce to subtract received damage
+(+24) from attribute 1 down to zero. The rewrite keeps the original packet
+intact and replaces displayed health on the next spawn update. In a second
+run the gate received 28, 0 and 28 and its tracked HP reached 9,999,860.
+The pole showed no confirmed loss. The client routes PK and Team clicks
+through normal attack approach and reserves Peace and Capture for NPC
+contact. This input choice and applying non-healing spell results to
+structures still need comparison. Server tasks 5030101 and 5030103
+check gate ownership and rank. Scoring, destruction, collision, repeat
+timing, ownership changes, alliances and prizes remain unverified.
+
+## Delivery and training
+
+The [quest evidence](dec16-combat-crafting-quests.md) was checked with
+a level 18 character. GeneralChan's choice at 8901285 starts delivery.
+The rewrite clarifies that label and retains its 2032 link. The server
+issued 721134, Private added 721135, ChiefWu exchanged both for 721133
+and GeneralChan took the reply and gave 410057. Lab positions were staged
+between logins. The bag hints use these receipts and the supplied NPC
+positions. Travel and visual layout remain unchecked. See also the
+[training reply sizes and settlement check](sash-training-combat.md).
 
 ## Promotions and rebirth
 
@@ -99,7 +119,13 @@ and 0x1000bbaf. A 2065 recruitment produced action 8 for the invitee.
 Acceptance and 2066 queries populated both rosters. A later check at
 mentor level 130 showed 24 shared points in the apprentice's roster.
 The separate 2066/6 master-power pair remained unavailable in the
-snapshot. Status icon 44 and actual damage benefit remain unverified.
+snapshot. A later 2066/1 on login with a level 100 mentor carried 9 at
++20 and 999999 at +24. Conquer 0x4c7d66 handles these separately.
+The rewrite uses the online roster share for icon 44 until an explicit
+2066/6 update or clear from Guide 0x100010f8. It never treats the roster's
++24 field as total power. The isolated client snapshot contained icon 44
+and 9 shared points. This fallback is a presentation choice. Tooltip
+appearance, actual damage benefit and live action 6 remain unverified.
 Using disposable cq_tutor_access credit [600,1,100], 2067 claims for
 stone, blessing and EXP reduced the reported balance to [0,0,0].
 The inventory gained 730001. This does not verify accrual, daily ranking
@@ -125,3 +151,54 @@ did not offer 600090. Its 600089 links to 1000013. Stars 600055 at
 (73,173) offered divorce via 1214900, 1214910, 1214940 and 1214950–55,
 checking 1088001 and 1088002 before action type 1024. The client shows
 the materials there and preserves the server's confirmation order.
+
+## Follow-up on gates, projectile targets and NPC choices
+
+Rechecked the executable hashes above. Conquer 0x4e5fdb puts type 26 on
+the terrain path, reads the direction from appearance modulo ten and
+uses the packed name when present. The common tail applies maximum and
+current HP. The terrainnpc.ini entries 24/25 and 27/28 point at the two
+states of wall-l and wall-r. Server tasks 5030121 and 5030140 use
+251 and 241, and 5030186 and 5030200 use 287 and 277. The rewrite now
+places the same health label used by the pole above the gate sprites.
+The fallback text “Gate” and exact vertical placement are local choices.
+The existing terrain hit mask still controls hover. No collision change
+is inferred from the sprite shape or a local zero HP reading.
+
+For 1105 playback 2, the tracking path at 0x492b93 needs a live target
+position. The client now refreshes a structure tile index from each
+NPC snapshot. This fixes the earlier loss of projectiles aimed at
+structures outside the moving actor list. A synthetic test covers
+arrival and removal in flight. It does not establish that every spell
+can hit structures on the server.
+
+The following hints use the supplied cq_action and cq_itemtype tables
+and the existing 2031/2032 path through MsgServer 0x483451 and 0x4836c9.
+All choices keep their server link. None of the hints grant rewards.
+
+* 302516–526 and 5036012–6045 check final professions 15, 25, 45, 135
+  and 145. Only the first rebirth route for 135 uses the level 110
+  exception. The second still checks 120. The display also reports the
+  available bag slots. The trial stage is not inferred from level.
+* 40131 and 50710/30/60/80 reference Meteor 1088001. The last Archer
+  promotion sets profession 44 before 40131. The hint describes the
+  material, without implying a particular failure outcome. 40160,
+  50820, 50850, 50900 and 50950 remove by the Moon Box name 月光宝盒.
+  The hint counts the 32 matching IDs from this snapshot, in the bag only.
+* GeneralChan 8901286 leads to 8901265/67 for levels 15 through 20.
+  8901275 checks 410302 and 8901277 offers the turn-in. 8901280 removes
+  the blade and 8901281 adds 32,000 EXP. Label and bag tests cover this
+  branch. Only the separate delivery branch was exercised live.
+
+## Composition slots
+
+Rechecked MsgServer 0x42373f using Docker REA 7.1.0. It calls 0x451c30
+and returns true for categories 4 and 5. In the equipment branch of
+0x46ad54 the first gem check starts at +5 and the weapon predicate
+selects the second gem check. See [Compose materials](dec16-combat-crafting-quests.md)
+for Conquer 0x41b2eb and 0x41b6b4 and the independent stone path.
+The 2036 action 0 validator and both UI input methods use the same
+equipment gem count. Image511 and the two control positions now follow
+that count. Replacing the main item clears excess selections only.
+These are UI and validation tests. No additional live composition,
+rebirth, gate destruction or reward transaction was performed.

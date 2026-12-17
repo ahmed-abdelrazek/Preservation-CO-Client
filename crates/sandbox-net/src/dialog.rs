@@ -155,6 +155,15 @@ impl Conversation {
             return Err("NPC dialog exceeds packet bound".into());
         }
         let mut text = message.strings.join("");
+        if self.view.npc == 30112 && message.kind == 2 {
+            text = match text.replace('~', " ").trim() {
+                "Can not open message" => "Deliver the sealed message",
+                "Get the weapons." => "Supply a blade (levels 15–20)",
+                "I'm willing to contribute." => "Give the blade for 32,000 EXP",
+                _ => &text,
+            }
+            .to_owned();
+        }
         if matches!(self.view.npc, 400 | 10000 | 10001 | 10022)
             && message.kind == 2
             && matches!(
@@ -173,6 +182,9 @@ impl Conversation {
                 "A fireman." => "Fire Taoist",
                 "I'd like to pick a small size." => "Small build",
                 "I'd like to pick the broad." => "Large build",
+                "What's a Neo-Leon stone?" => "What is a Celestial Stone?",
+                "Free Distribution Properties" => "How do I distribute attribute points?",
+                "I want to be reborn." => "Show rebirth options",
                 "Started a normal rebirth." => "Start ordinary rebirth",
                 _ => &text,
             }

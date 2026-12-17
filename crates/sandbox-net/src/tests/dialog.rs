@@ -103,6 +103,40 @@ fn pages_publish_atomically_and_reject_stale_or_unoffered_choices() {
     assert!(!state.view.visible);
 }
 #[test]
+fn delivery_label_preserves_the_offered_link() {
+    let mut state = Conversation::default();
+    state.begin(30112, 0);
+    state
+        .receive(message(2, 0, "Can~not~open~message"))
+        .unwrap();
+    state.receive(message(100, 255, "")).unwrap();
+    assert_eq!(
+        state.view.options,
+        vec![(0, "Deliver the sealed message".to_owned())]
+    );
+    state.reply(state.view.revision, 0, "").unwrap();
+}
+#[test]
+fn donation_and_rebirth_choices_retain_server_links() {
+    for (npc, raw, label) in [
+        (30112, "Get~the~weapons.", "Supply a blade (levels 15–20)"),
+        (
+            30112,
+            "I'm~willing~to~contribute.",
+            "Give the blade for 32,000 EXP",
+        ),
+        (300500, "I~want~to~be~reborn.", "Show rebirth options"),
+        (30113, "Get~the~weapons.", "Get~the~weapons."),
+    ] {
+        let mut state = Conversation::default();
+        state.begin(npc, 0);
+        state.receive(message(2, 7, raw)).unwrap();
+        state.receive(message(100, 255, "")).unwrap();
+        assert_eq!(state.view.options, vec![(7, label.to_owned())]);
+        state.reply(state.view.revision, 7, "").unwrap();
+    }
+}
+#[test]
 fn malformed_and_oversized_pages_are_bounded() {
     let mut state = Conversation::default();
     state.begin(1, 0);

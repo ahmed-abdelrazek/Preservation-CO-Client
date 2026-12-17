@@ -104,6 +104,25 @@ impl View {
     }
     fn describe(npc: u32, items: &[ItemInfo], name: impl Fn(u32) -> String) -> String {
         let mut progress = String::new();
+        if npc == 30112 {
+            let blades = count(items, exchange(410302, 410302, 1, 0));
+            progress.push_str(&format!(
+                "\nLevels 15–20: {} {blades}/1 for 32,000 EXP.",
+                name(410302)
+            ));
+        }
+        if matches!(npc, 30112..=30114) {
+            let carries = |kind| items.iter().any(|i| i.slot == 0 && i.kind == kind);
+            if carries(721133) {
+                progress.push_str("\nReturn to GeneralChan in Twin City (480, 351).");
+            } else if carries(721134) {
+                progress.push_str(if carries(721135) {
+                    "\nTake both letters to ChiefWu in Phoenix Castle (800, 471)."
+                } else {
+                    "\nFind Private in Phoenix Castle (259, 272)."
+                });
+            }
+        }
         for stage in offers(npc) {
             let have = count(items, *stage);
             if matches!(npc, 30120 | 30122 | 30124) && have == 0 {
@@ -257,13 +276,21 @@ fn counts_only_eligible_bag_items() {
     assert!(text.contains("722726 in bag 1/3 for 722728"));
     assert!(!text.contains("722729"));
     assert!(describe(30111, &bag).contains("721132 in bag 0/5 for 900006"));
+    bag[0].kind = 410302;
+    assert!(describe(30112, &bag).contains("410302 1/1 for 32,000 EXP"));
+    bag[0].slot = 4;
+    assert!(describe(30112, &bag).contains("410302 0/1"));
+    bag[0].slot = 0;
     bag[0].kind = 721134;
     bag[1].kind = 721135;
     bag[1].slot = 4;
+    assert!(describe(30112, &bag).contains("Private"));
     assert!(describe(30113, &bag).contains("721134 1/1, 721135 0/1"));
     bag[1].slot = 0;
+    assert!(describe(30113, &bag).contains("ChiefWu"));
     assert!(describe(30114, &bag).contains("721135 1/1\nBoth for 721133"));
     bag[0].kind = 721133;
+    assert!(describe(30114, &bag).contains("GeneralChan"));
     assert!(describe(30112, &bag).contains("721133 in bag 1/1 for 410057"));
     for (npc, material, reward) in [
         (30120, 721152, 721153),

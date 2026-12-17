@@ -133,7 +133,8 @@ impl FlushExp {
             .try_into()
             .map_err(|_| "Unexpected native flush experience size")?;
         let identity = packet::word(bytes, 8)?;
-        if identity == 0 {
+        // WeaponSkillName.ini lists Boxing as 000. Magic IDs still start above zero.
+        if identity == 0 && bytes[10] != 0 {
             return Err("Invalid flush experience target".into());
         }
         Ok(Self {

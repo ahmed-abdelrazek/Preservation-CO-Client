@@ -195,6 +195,16 @@ fn flush_exp_updates_existing_weapon_and_skill_experience_without_inventing_entr
     assert!(!s.proficiencies.contains_key(&420));
     assert!(!s.skills.contains_key(&1045));
     assert_eq!(s.revision, rev0 + 2);
+
+    // A 1104/0 update for Boxing needs an existing 1025 proficiency record.
+    s.flush_exp(flush(0, 0, 1));
+    assert!(!s.proficiencies.contains_key(&0));
+    w[4..8].fill(0);
+    s.proficiency(crate::combat::Proficiency::decode(&w).unwrap())
+        .unwrap();
+    s.flush_exp(flush(0, 0, 2));
+    assert_eq!(s.proficiencies[&0].experience, 2);
+    assert_eq!(s.proficiencies[&410].experience, 555);
 }
 
 #[test]

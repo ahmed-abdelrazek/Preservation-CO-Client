@@ -147,11 +147,7 @@ impl View {
             );
             label(img, &m.name, 76., 100.);
             label(img, "Shared Battle", 76., 118.);
-            let shared = self
-                .status
-                .as_ref()
-                .and_then(|s| s.social.mentor_power)
-                .map_or(m.shared, |p| p.1);
+            let shared = self.status.as_ref().map_or(0, |s| s.social.shared_power());
             label(img, &format!("Power: {shared}"), 76., 132.);
         } else {
             for (i, line) in ["You can share battle", "power from your", "mentor."]

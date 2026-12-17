@@ -113,6 +113,20 @@ fn amounts(b: &[u8], at: usize) -> [u64; 3] {
         u16::from_le_bytes([b[at + 10], b[at + 11]]) as u64,
     ]
 }
+impl crate::friends::SocialLists {
+    pub fn shared_power(&self) -> u32 {
+        if let Some((_, shared)) = self.mentor_power {
+            return shared;
+        }
+        if self.guide.share_source.is_some() {
+            return 0;
+        }
+        self.mentors
+            .iter()
+            .find(|m| m.is_mentor && m.online)
+            .map_or(0, |m| m.shared)
+    }
+}
 impl State {
     pub(crate) fn invalidate_rewards(&mut self) {
         self.social.guide.rewards = None;
@@ -154,6 +168,7 @@ impl State {
                     *id != pupil && !(*id == master && student.identity == pupil)
                 });
                 if hero == pupil
+                    && !self.social.mentors.iter().any(|m| m.is_mentor)
                     && self
                         .social
                         .guide
@@ -267,6 +282,16 @@ mod tests {
         s.guide_packet(&p).unwrap();
         assert_eq!(s.social.mentor_power, None);
         assert!(s.status_icons.contains_key(&44));
+        assert_eq!(s.social.shared_power(), 9);
+        s.guide_packet(&relation(16, 1003, 1001, true).unwrap())
+            .unwrap();
+        assert!(s.status_icons.contains_key(&44));
+        p[48] = 0;
+        s.guide_packet(&p).unwrap();
+        assert_eq!(s.social.shared_power(), 0);
+        assert!(!s.status_icons.contains_key(&44));
+        p[48] = 1;
+        s.guide_packet(&p).unwrap();
         let mut update = p.clone();
         update[4] = 6;
         update[24..28].copy_from_slice(&282u32.to_le_bytes());
@@ -280,6 +305,7 @@ mod tests {
         s.guide_packet(&update).unwrap();
         s.guide_packet(&p).unwrap();
         assert!(!s.status_icons.contains_key(&44));
+        assert_eq!(s.social.shared_power(), 0);
         s.guide_packet(&relation(16, 1002, 1001, true).unwrap())
             .unwrap();
         assert!(s.social.mentors.is_empty());

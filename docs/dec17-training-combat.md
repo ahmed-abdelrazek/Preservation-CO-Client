@@ -35,8 +35,8 @@ offensive magic reuses range and learned-skill checks. Ground,
 self and resurrection handling remain separate. The session checks
 the latest visibility before queuing a targeted cast. Training does
 not locally grant skill experience, proficiency or rewards.
-The actual object route on entry, permitted attack combinations,
-reset timing and server awards still need a disposable live session.
+The [disposable entry check](dec17-online-followup.md) confirmed the
+stake profile. Attack combinations, reset timing and awards remain open.
 No physical versus magic exclusion was inferred from the two names.
 
 ## Projectile timing and audio

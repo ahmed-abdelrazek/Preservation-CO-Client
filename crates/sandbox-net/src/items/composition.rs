@@ -53,6 +53,31 @@ pub fn gem_slots(main: &ItemInfo) -> usize {
     }
 }
 
+// 0x46ad54 treats 421 and 500 as special main weapons. Stones bypass
+// the equipment family checks. Non-weapons must match the subtype.
+fn compatible(main: u32, minor: u32) -> bool {
+    let group = category(main);
+    if group.is_none() || group != category(minor) {
+        return false;
+    }
+    let family = |kind: u32| kind % 1_000_000 / 1000;
+    match (group, family(main)) {
+        (Some(4), 421) | (Some(5), 500) => family(main) == family(minor),
+        (Some(4 | 5), _) => true,
+        _ => family(main) == family(minor),
+    }
+}
+#[test]
+fn composition_subtypes_follow_the_main_item() {
+    assert!(compatible(130009, 130008));
+    assert!(!compatible(130009, 131009));
+    assert!(!compatible(421077, 420239));
+    assert!(!compatible(500067, 510067));
+    assert!(compatible(500067, 500009));
+    assert!(compatible(420239, 480239));
+    assert!(!compatible(420239, 510067));
+}
+
 pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
     let find = |id: u32| {
         items
@@ -86,7 +111,7 @@ pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
         let level = if (730_001..=730_008).contains(&item.kind) {
             (item.kind - 730_000) as u8
         } else {
-            if category(item.kind) != category(main.kind) {
+            if !compatible(main.kind, item.kind) {
                 return Err("Items of different types can't be composed!");
             }
             item.raw[28]

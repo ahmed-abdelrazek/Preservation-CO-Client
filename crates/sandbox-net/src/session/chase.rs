@@ -3,7 +3,7 @@ impl Worker {
     /// Advances the chase intent: re-plan between completed steps while
     /// approaching, then stop, face and attack once adjacent.
     pub(super) fn pump_chase(&self) -> Result<()> {
-        use crate::chase::{Decision, Me, Target, decide};
+        use crate::chase::{Decision, Me, decide};
         let Some(chase) = self.chase.lock().map_err(|_| "Chase lock failed")?.clone() else {
             return Ok(());
         };
@@ -26,18 +26,7 @@ impl Worker {
         let now = Instant::now();
         let (target, attacking) = {
             let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
-            let target = entities.actor(chase.target).map(|actor| Target {
-                position: actor.position,
-                alive: actor.motion != crate::actors::Motion::Dead
-                    && !actor.is_ghost()
-                    && actor.spawn.flags & 0x20 == 0
-                    && actor
-                        .attributes
-                        .get(&0)
-                        .copied()
-                        .unwrap_or(u64::from(actor.spawn.health))
-                        > 0,
-            });
+            let target = entities.combat_target(movement.location.map, chase.target);
             (target, entities.attack_active(now))
         };
         let me = Me {
@@ -181,7 +170,7 @@ impl Worker {
             .map_err(|_| "Character lock failed")?
             .snapshot();
         let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
-        let target = entities.actor(attack.target);
+        let target = entities.combat_target(attack.map, attack.target);
         let valid = movement
             .zip(status.as_ref())
             .zip(target)
@@ -194,15 +183,7 @@ impl Worker {
                         .copied()
                         .unwrap_or(u64::from(s.character.health))
                         > 0
-                    && target.motion != crate::actors::Motion::Dead
-                    && !target.is_ghost()
-                    && target.spawn.flags & 0x20 == 0
-                    && target
-                        .attributes
-                        .get(&0)
-                        .copied()
-                        .unwrap_or(u64::from(target.spawn.health))
-                        > 0
+                    && target.alive
             });
         let mut repeat = self.repeat.lock().map_err(|_| "Attack lock failed")?;
         if *repeat != requested {

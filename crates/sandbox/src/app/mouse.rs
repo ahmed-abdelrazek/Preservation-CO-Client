@@ -1,5 +1,31 @@
 use super::*;
 impl App {
+    fn engage_target(&mut self, target: u32) {
+        if let Some(session) = &self.session {
+            session.stop();
+            let clip = self
+                .character
+                .duration(Action::Attack)
+                .clamp(Duration::from_millis(100), Duration::from_secs(5));
+            match session.chase(
+                target,
+                self.modifiers.control_key(),
+                self.player.running,
+                self.character.step_durations(),
+                clip,
+                self.world_ui
+                    .status
+                    .as_ref()
+                    .map_or(1, |s| self.world_ui.catalog.attack_reach(&s.items)),
+            ) {
+                Ok(()) => self.pending_attack = Some(target),
+                Err(error) => {
+                    self.front.notice = Some(error.to_string());
+                    self.front.edited();
+                }
+            }
+        }
+    }
     fn npc_under_cursor(&self) -> Option<u32> {
         self.renderer.as_ref().and_then(|r| {
             r.npc_at(
@@ -381,30 +407,7 @@ impl App {
             {
                 return;
             }
-            if let Some(session) = &self.session {
-                session.stop();
-                let clip = self
-                    .character
-                    .duration(Action::Attack)
-                    .clamp(Duration::from_millis(100), Duration::from_secs(5));
-                match session.chase(
-                    target,
-                    self.modifiers.control_key(),
-                    self.player.running,
-                    self.character.step_durations(),
-                    clip,
-                    self.world_ui
-                        .status
-                        .as_ref()
-                        .map_or(1, |s| self.world_ui.catalog.attack_reach(&s.items)),
-                ) {
-                    Ok(()) => self.pending_attack = Some(target),
-                    Err(error) => {
-                        self.front.notice = Some(error.to_string());
-                        self.front.edited();
-                    }
-                }
-            }
+            self.engage_target(target);
             return;
         }
         if state == ElementState::Pressed
@@ -465,11 +468,9 @@ impl App {
                 .is_some_and(|n| n.siege_health().is_some())
                 && let Some(s) = &self.session
                 && s.movement().is_some_and(|m| m.location.map == 1038)
+                && matches!(self.world_ui.pk_mode(), 0 | 2)
             {
-                s.stop();
-                if let Err(error) = s.attack(id) {
-                    let _ = s.push_system_notice(error.to_string());
-                }
+                self.engage_target(id);
             } else {
                 self.interact_npc(id);
             }

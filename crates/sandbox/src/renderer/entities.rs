@@ -207,6 +207,28 @@ impl Renderer {
             self.textures.remove(&format!("@npc-label/{id}"));
         }
         for npc in scene.npcs.records.values() {
+            if npc.kind == 26 && npc.siege_health().is_some() {
+                if let Some(parts) = scene.npcs.furniture.parts.get(&npc.lookface) {
+                    let tile = [npc.x, npc.y];
+                    let p = scene.map.project(tile.map(f32::from));
+                    let ground = [p[0] - camera[0], p[1] - camera[1]];
+                    let top = parts
+                        .sprites
+                        .iter()
+                        .map(|part| {
+                            self.furniture_part(scene.map, tile, part, time, camera).1[1]
+                                - ground[1]
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    let name = npc
+                        .name
+                        .as_deref()
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or("Gate");
+                    self.draw_npc_label(npc, name, ground, top, overlays)?;
+                }
+                continue;
+            }
             if matches!(npc.kind, 25 | 26)
                 || u32::from(npc.x) >= scene.map.data.width
                 || u32::from(npc.y) >= scene.map.data.height
@@ -336,52 +358,61 @@ impl Renderer {
             } else {
                 owner
             };
-            let health = npc.siege_health();
-            let height = if health.is_some() { 34. } else { 18. };
-            let cache_key = if let Some((hp, max)) = health {
-                format!("{name}:{hp}/{max}")
-            } else {
-                name.to_owned()
-            };
-            let label = format!("@npc-label/{}", npc.identity);
-            if self
-                .npc_labels
-                .get(&npc.identity)
-                .is_none_or(|previous| previous != &cache_key)
-            {
-                let image = if let Some((hp, max)) = health {
-                    crate::labels::actor_name_scaled(
-                        name,
-                        hp.into(),
-                        max,
-                        [255, 255, 255],
-                        self.scale,
-                    )?
-                } else {
-                    crate::labels::npc_name_scaled(name, self.scale)?
-                };
-                self.upload(&label, image);
-                self.npc_labels.insert(npc.identity, cache_key);
-            }
-            if top.is_finite() {
-                overlays.push(Draw {
-                    texture: label,
-                    vertices: quad(
-                        [
-                            ground[0] - 128.0,
-                            ground[1] + if npc.kind == 14 { -88.0 } else { top - height },
-                        ],
-                        [256.0, height],
-                        viewport,
-                    ),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
-            }
+            self.draw_npc_label(npc, name, ground, top, overlays)?;
         }
+        Ok(())
+    }
+    fn draw_npc_label(
+        &mut self,
+        npc: &sandbox_net::packet::NpcInfo,
+        name: &str,
+        ground: [f32; 2],
+        top: f32,
+        overlays: &mut Vec<Draw>,
+    ) -> Result<()> {
+        let viewport = self.logical();
+        let health = npc.siege_health();
+        let height = if health.is_some() { 34. } else { 18. };
+        let health_key;
+        let cache_key = if let Some((hp, max)) = health {
+            health_key = format!("{name}:{hp}/{max}");
+            health_key.as_str()
+        } else {
+            name
+        };
+        let label = format!("@npc-label/{}", npc.identity);
+        if self
+            .npc_labels
+            .get(&npc.identity)
+            .is_none_or(|previous| previous != cache_key)
+        {
+            let image = if let Some((hp, max)) = health {
+                crate::labels::actor_name_scaled(name, hp.into(), max, [255, 255, 255], self.scale)?
+            } else {
+                crate::labels::npc_name_scaled(name, self.scale)?
+            };
+            self.upload(&label, image);
+            self.npc_labels.insert(npc.identity, cache_key.to_owned());
+        }
+        if top.is_finite() {
+            overlays.push(Draw {
+                texture: label,
+                vertices: quad(
+                    [
+                        ground[0] - 128.0,
+                        ground[1] + if npc.kind == 14 { -88.0 } else { top - height },
+                    ],
+                    [256.0, height],
+                    viewport,
+                ),
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+        }
+
         Ok(())
     }
 }

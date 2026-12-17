@@ -38,6 +38,7 @@ fn hawk_refresh_uses_visible_seller_and_stops_on_close() {
     assert_eq!(scene.due_hawk(now), None);
     scene
         .upsert(NpcInfo {
+            siege_hp: None,
             identity: 444,
             x: 201,
             y: 200,
@@ -78,6 +79,7 @@ fn wire_mat_wins_a_race_in_either_order() {
         }
         entities
             .upsert(NpcInfo {
+                siege_hp: None,
                 identity: 888,
                 x: 301,
                 y: 400,

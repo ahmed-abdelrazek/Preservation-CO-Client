@@ -101,12 +101,15 @@ impl Scene {
                 if id == self.local_identity {
                     Some(hero)
                 } else {
-                    self.records.get(&id).map(|a| {
-                        self.model(a).map_or_else(
-                            || a.position.map(f32::from),
-                            |model| pose(a, model, now, self.death_actions(id)).position,
-                        )
-                    })
+                    self.records
+                        .get(&id)
+                        .map(|a| {
+                            self.model(a).map_or_else(
+                                || a.position.map(f32::from),
+                                |model| pose(a, model, now, self.death_actions(id)).position,
+                            )
+                        })
+                        .or_else(|| self.siege_tiles.get(&id).map(|tile| tile.map(f32::from)))
                 }
             };
             let target = p.targets.first().and_then(|t| location(t.0));
@@ -199,6 +202,25 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     scene.events.clear();
     scene.steer([10., 10.], start + Duration::from_secs(3));
     assert!(scene.missiles.is_empty());
+
+    // A siege structure has a tile, but no actor model.
+    scene.siege_tiles.insert(42, [14, 10]);
+    let mut siege = p;
+    siege.targets = vec![(42, 28, 0)];
+    scene
+        .events
+        .push((43, start, sandbox_net::combat::Event::Spell(siege.clone())));
+    scene.steer([1., 1.], start + Duration::from_secs(1));
+    let delay = scene.missile_delay((43, start)).unwrap();
+    assert_eq!(scene.spell_numbers((43, start), &siege), [(42, 28, delay)]);
+    scene
+        .events
+        .push((44, start, sandbox_net::combat::Event::Spell(siege)));
+    scene.steer([1., 1.], start);
+    scene.siege_tiles.clear();
+    scene.steer([1., 1.], start + Duration::from_secs(1));
+    assert!(scene.missiles[&(44, start)].lost);
+    assert_eq!(scene.missile_delay((44, start)), None);
 }
 #[test]
 fn area_hit_reaches_the_last_native_target() {

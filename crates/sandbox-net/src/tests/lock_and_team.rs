@@ -45,6 +45,7 @@ fn improve_checks_material_service_and_range_before_spending() {
             .unwrap();
     }
     let mut npc = packet::NpcInfo {
+        siege_hp: None,
         identity: 10019,
         x: 320,
         y: 380,
@@ -75,6 +76,7 @@ fn improve_checks_material_service_and_range_before_spending() {
 fn warehouse_open_reserves_the_balance_query_before_setting_pending_state() {
     let s = fixture_session([300, 400]);
     let npc = packet::NpcInfo {
+        siege_hp: None,
         identity: 44,
         x: 300,
         y: 400,

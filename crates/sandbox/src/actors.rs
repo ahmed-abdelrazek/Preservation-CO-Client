@@ -128,6 +128,7 @@ pub struct Scene {
     last_damage: HashMap<u32, u32>,
     deaths_seen: u64,
     pub records: BTreeMap<u32, Actor>,
+    pub(crate) siege_tiles: BTreeMap<u32, [u16; 2]>,
     // Derived only when the worker publishes an actor snapshot.
     appearance_keys: BTreeMap<u32, String>,
     appearances_ready: bool,

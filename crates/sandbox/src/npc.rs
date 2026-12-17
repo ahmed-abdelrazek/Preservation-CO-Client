@@ -249,6 +249,14 @@ impl Scene {
     pub fn replace(&mut self, snapshot: Snapshot) {
         self.actors.events = snapshot.events;
         self.actors.replace(snapshot.actors);
+        self.actors.siege_tiles.clear();
+        self.actors.siege_tiles.extend(
+            snapshot
+                .npcs
+                .iter()
+                .filter(|npc| npc.siege_health().is_some())
+                .map(|npc| (npc.identity, [npc.x, npc.y])),
+        );
         self.revision = Some(snapshot.revision);
         self.scanned = false;
         self.furniture.invalidate();

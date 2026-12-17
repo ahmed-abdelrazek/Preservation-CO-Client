@@ -207,6 +207,8 @@ pub struct World {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NpcInfo {
+    /// Current and maximum HP, separate from the original 1109 bytes.
+    pub siege_hp: Option<(u32, u32)>,
     pub identity: u32,
     pub x: u16,
     pub y: u16,
@@ -219,14 +221,7 @@ pub struct NpcInfo {
 impl NpcInfo {
     /// Guild pole or gate. The same words in a booth are listing data.
     pub fn siege_health(&self) -> Option<(u32, u32)> {
-        if !matches!((self.kind, self.sort), (10, 17) | (26, 21))
-            || word(&self.raw, 2).ok()? != 1109
-        {
-            return None;
-        }
-        let maximum = dword(&self.raw, 8).ok()?;
-        let current = dword(&self.raw, 12).ok()?;
-        (maximum > 0 && current <= maximum).then_some((current, maximum))
+        self.siege_hp
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
@@ -262,13 +257,22 @@ impl NpcInfo {
         if identity == 0 {
             return Err("Invalid NPC identity".into());
         }
+        let sort = word(bytes, 16 + shift)?;
+        let siege_hp = if shift != 0 && matches!((npc_kind, sort), (10, 17) | (26, 21)) {
+            let maximum = dword(bytes, 8)?;
+            let current = dword(bytes, 12)?;
+            (maximum > 0 && current <= maximum).then_some((current, maximum))
+        } else {
+            None
+        };
         Ok(Self {
             identity,
+            siege_hp,
             x: word(bytes, 8 + shift)?,
             y: word(bytes, 10 + shift)?,
             lookface: word(bytes, 12 + shift)?,
             kind: npc_kind,
-            sort: word(bytes, 16 + shift)?,
+            sort,
             name,
             raw: bytes.to_vec(),
         })

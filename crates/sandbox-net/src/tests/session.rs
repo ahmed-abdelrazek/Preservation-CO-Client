@@ -357,6 +357,7 @@ fn shop_confirmation_hawk_and_price_round_trip() {
 fn arriving_buyer_sees_the_stall_and_cannot_reuse_its_flag() {
     let s = fixture_session([300, 400]);
     let flag = packet::NpcInfo {
+        siege_hp: None,
         identity: 88,
         x: 298,
         y: 400,

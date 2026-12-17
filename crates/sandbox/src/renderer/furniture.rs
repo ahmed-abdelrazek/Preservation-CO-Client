@@ -1,6 +1,6 @@
 use super::*;
 impl Renderer {
-    fn furniture_part(
+    pub(super) fn furniture_part(
         &self,
         map: &Map,
         tile: [u16; 2],

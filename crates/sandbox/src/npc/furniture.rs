@@ -261,7 +261,8 @@ fn supplied_furniture_scene() {
     let mut a = Assets::open(&root).unwrap();
     let ini = SectionCatalog::parse(&a.read("ini/terrainnpc.ini").unwrap());
     for look in [
-        10, 21, 37, 41, 51, 61, 71, 81, 91, 101, 111, 121, 540, 550, 560, 570, 580,
+        10, 21, 37, 41, 51, 61, 71, 81, 91, 101, 111, 121, 241, 251, 277, 287, 540, 550, 560, 570,
+        580,
     ] {
         let parts = load(&mut a, &ini, look).unwrap_or_else(|e| panic!("Furniture {look}: {e}"));
         assert!(!parts.sprites.is_empty());

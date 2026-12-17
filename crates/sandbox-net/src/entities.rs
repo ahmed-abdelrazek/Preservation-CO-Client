@@ -1,5 +1,6 @@
 //! Bounded server-owned NPC state, coalesced independently of UI event delivery.
 mod housing;
+mod siege;
 use crate::{Result, packet::NpcInfo};
 use std::collections::{BTreeMap, HashSet};
 
@@ -121,17 +122,6 @@ impl Entities {
     pub fn set_heal_skills(&mut self, skills: HashSet<u16>) {
         self.heal_skills = skills;
     }
-    fn target_position(&self, target: u32, fallback: [u16; 2]) -> Option<[u16; 2]> {
-        if let Some(a) = self.actors.get(&target) {
-            Some(a.position)
-        } else if target != 0 && target == self.local_identity && self.local_position != [0, 0] {
-            Some(self.local_position)
-        } else if fallback != [0, 0] {
-            Some(fallback)
-        } else {
-            None
-        }
-    }
     pub fn clear(&mut self) {
         self.attack_until = None;
         self.hawks = Default::default();
@@ -153,6 +143,7 @@ impl Entities {
             return Ok(());
         }
         self.upsert(NpcInfo {
+            siege_hp: None,
             identity: a.data,
             x: a.x,
             y: a.y,
@@ -270,6 +261,7 @@ impl Entities {
     }
     pub fn combat(&mut self, event: crate::combat::Event) {
         let now = std::time::Instant::now();
+        self.siege_damage(&event);
         if let crate::combat::Event::Pickup { actor, position } = &event
             && let Some(a) = self.actors.get_mut(actor)
             && a.motion != crate::actors::Motion::Dead

@@ -4,6 +4,8 @@ use crate::{Result, friends::MentorEntry, packet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Guide {
+    // An explicit share update (including a clear) wins over roster refreshes.
+    pub(crate) share_source: Option<u32>,
     pub rewards: Option<[u64; 3]>,
     pub today: Vec<(String, [u64; 3])>,
     pub students: Vec<(u32, MentorEntry)>,
@@ -148,8 +150,17 @@ impl State {
                 self.social
                     .mentors
                     .retain(|m| m.identity != master && m.identity != pupil);
-                self.social.guide.students.retain(|(id, _)| *id != pupil);
-                if hero == pupil {
+                self.social.guide.students.retain(|(id, student)| {
+                    *id != pupil && !(*id == master && student.identity == pupil)
+                });
+                if hero == pupil
+                    && self
+                        .social
+                        .guide
+                        .share_source
+                        .is_none_or(|id| id == master || id == 0)
+                {
+                    self.social.guide.share_source = None;
                     self.social.mentor_power = None;
                     self.status_icons.remove(&44);
                 }
@@ -187,6 +198,20 @@ impl State {
                         rows.push((master, row));
                     }
                 } else {
+                    if mentor {
+                        if self
+                            .social
+                            .guide
+                            .share_source
+                            .is_some_and(|source| source != 0 && source != id)
+                        {
+                            self.social.guide.share_source = None;
+                            self.social.mentor_power = None;
+                        }
+                        if self.social.guide.share_source.is_none() {
+                            self.share_icon(row.online && row.shared > 0);
+                        }
+                    }
                     let rows = &mut self.social.mentors;
                     if let Some(old) = rows
                         .iter_mut()
@@ -217,6 +242,49 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn roster_share_is_distinct_from_an_explicit_power_update() {
+        let mut s = State::default();
+        s.initialize(crate::packet::UserInfo {
+            identity: 1001,
+            name: "Hero".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 18,
+            profession: 11,
+            hair: 10,
+            health: 97,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+        let mut p = message(2066, 1, 76);
+        p[8..12].copy_from_slice(&1002u32.to_le_bytes());
+        p[12..16].copy_from_slice(&1001u32.to_le_bytes());
+        p[20] = 9;
+        p[24..28].copy_from_slice(&999999u32.to_le_bytes());
+        p[48] = 1;
+        p[68..74].copy_from_slice(b"\x01\x04Peer");
+        s.guide_packet(&p).unwrap();
+        assert_eq!(s.social.mentor_power, None);
+        assert!(s.status_icons.contains_key(&44));
+        let mut update = p.clone();
+        update[4] = 6;
+        update[24..28].copy_from_slice(&282u32.to_le_bytes());
+        update[12] = 0;
+        s.guide_packet(&update).unwrap();
+        assert_eq!(s.social.mentor_power, None);
+        update[12] = p[12];
+        s.guide_packet(&update).unwrap();
+        assert_eq!(s.social.mentor_power, Some((282, 9)));
+        update[20..28].fill(0);
+        s.guide_packet(&update).unwrap();
+        s.guide_packet(&p).unwrap();
+        assert!(!s.status_icons.contains_key(&44));
+        s.guide_packet(&relation(16, 1002, 1001, true).unwrap())
+            .unwrap();
+        assert!(s.social.mentors.is_empty());
+        assert!(s.social.guide.share_source.is_none());
+    }
     #[test]
     fn mentor_packet_shapes_and_bounds() {
         let mut invite = relation(1, 100, 200, true).unwrap();

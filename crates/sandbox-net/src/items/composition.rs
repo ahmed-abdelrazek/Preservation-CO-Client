@@ -45,6 +45,14 @@ pub fn usable(item: &ItemInfo, main: bool) -> Check {
     Ok(())
 }
 
+pub fn gem_slots(main: &ItemInfo) -> usize {
+    match (main.raw[28], category(main.kind)) {
+        (5..=8, Some(4 | 5)) => 2,
+        (5..=8, Some(_)) => 1,
+        _ => 0,
+    }
+}
+
 pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
     let find = |id: u32| {
         items
@@ -55,13 +63,7 @@ pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
     let main = find(*ids.first().ok_or("Please put in the main element!")?)?;
     usable(main, true)?;
     let plus = main.raw[28];
-    let count = if plus < 5 {
-        3
-    } else if matches!(category(main.kind), Some(4 | 5)) {
-        5
-    } else {
-        4
-    };
+    let count = 3 + gem_slots(main);
     if ids.len() != count {
         return Err(match count {
             3 => "Please put in two minor elements!",

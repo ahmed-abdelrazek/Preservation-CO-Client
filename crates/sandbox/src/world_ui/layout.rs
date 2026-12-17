@@ -228,16 +228,10 @@ impl View {
         }
         self.revision = self.revision.wrapping_add(1);
     }
-    pub(super) fn compose_extra_slots_visible(&self) -> bool {
-        let main_plus = self.craft_ui.compose_slots[0]
-            .and_then(|id| {
-                self.status
-                    .as_ref()
-                    .and_then(|s| s.items.iter().find(|i| i.identity == id))
-            })
-            .and_then(|item| item.raw.get(28).copied())
-            .unwrap_or(0);
-        main_plus > 4
+    pub(super) fn compose_gem_slots(&self) -> usize {
+        self.status
+            .as_ref()
+            .map_or(0, |s| self.craft_ui.compose_gems(&s.items))
     }
     pub(super) fn active_notices(
         &self,
@@ -331,7 +325,7 @@ impl View {
             return Vec::new();
         };
         let expiry = self.clock.calendar_after(now, icon.remaining(now));
-        crate::status_panel::lines(
+        let mut lines = crate::status_panel::lines(
             tip,
             icon,
             now,
@@ -341,10 +335,27 @@ impl View {
                 mentor_power: status.social.mentor_power,
                 nobility: status.nobility.as_ref(),
             },
-        )
-        .into_iter()
-        .map(|(text, color)| crate::item_catalog::TooltipLine { text, color })
-        .collect()
+        );
+        if tip.id == 44
+            && status.social.mentor_power.is_none()
+            && let Some(row) = status
+                .social
+                .mentors
+                .iter()
+                .find(|m| m.is_mentor && m.online && m.shared > 0)
+        {
+            lines.insert(
+                lines.len().min(1),
+                (
+                    format!("{} shares {} battle power.", row.name, row.shared),
+                    [255, 255, 255],
+                ),
+            );
+        }
+        lines
+            .into_iter()
+            .map(|(text, color)| crate::item_catalog::TooltipLine { text, color })
+            .collect()
     }
     /// 3D effects the status panel needs loaded (bounded by the panel size).
     pub fn status_effect_names(&self) -> Vec<String> {

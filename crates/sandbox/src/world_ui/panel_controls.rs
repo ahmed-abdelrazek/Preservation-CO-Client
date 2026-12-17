@@ -291,15 +291,10 @@ impl View {
                     [136.0, 65.0 + 96.0, 38.0, 38.0],
                     "",
                 ));
-                if self.compose_extra_slots_visible() {
+                for i in 0..self.compose_gem_slots() {
                     b.push((
-                        Action::CraftComposeSlot(3),
-                        [44.0, 65.0 + 134.0, 38.0, 38.0],
-                        "",
-                    ));
-                    b.push((
-                        Action::CraftComposeSlot(4),
-                        [92.0, 65.0 + 134.0, 38.0, 38.0],
+                        Action::CraftComposeSlot(3 + i),
+                        [44. + 48. * i as f32, 65. + 134., 38., 38.],
                         "",
                     ));
                 }

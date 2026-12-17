@@ -68,27 +68,43 @@ impl State {
         if packet[4] != 6 {
             return Ok(());
         }
+        let source = packet::dword(packet, 8)?;
+        let pupil = packet::dword(packet, 12)?;
+        if pupil != 0 && self.character.as_ref().is_none_or(|c| c.identity != pupil)
+            || source != 0
+                && self
+                    .social
+                    .mentors
+                    .iter()
+                    .any(|m| m.is_mentor && m.identity != source)
+        {
+            return Ok(());
+        }
+        let changed = self.social.guide.share_source.replace(source) != Some(source);
         let shared = packet::dword(packet, 20)?;
         let master = packet::dword(packet, 24)?;
         let value = (master > 0).then_some((master, shared));
-        if self.social.mentor_power != value {
+        if changed || self.social.mentor_power != value {
             self.social.mentor_power = value;
-            if value.is_some() {
-                self.status_icons.insert(
-                    44,
-                    StatusIcon {
-                        id: 44,
-                        mode: 3,
-                        seconds: 0,
-                        received: std::time::Instant::now(),
-                    },
-                );
-            } else {
-                self.status_icons.remove(&44);
-            }
+            self.share_icon(value.is_some());
             self.revision = self.revision.wrapping_add(1);
         }
         Ok(())
+    }
+    pub(super) fn share_icon(&mut self, visible: bool) {
+        if visible {
+            self.status_icons.insert(
+                44,
+                StatusIcon {
+                    id: 44,
+                    mode: 3,
+                    seconds: 0,
+                    received: std::time::Instant::now(),
+                },
+            );
+        } else {
+            self.status_icons.remove(&44);
+        }
     }
     pub fn push_whisper_message(&mut self, peer: &str, msg: ChatMessage, incoming: bool) {
         if let Some(thread) = self

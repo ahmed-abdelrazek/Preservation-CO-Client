@@ -310,9 +310,8 @@ impl View {
                 self.art(image, "Dialog51", 0, 0, 65);
                 self.art(image, "Image510", 0, 136, 65 + 50);
                 self.art(image, "Image510", 0, 136, 65 + 96);
-                if self.compose_extra_slots_visible() {
-                    self.art(image, "Image511", 0, 44, 65 + 134);
-                    self.art(image, "Image511", 0, 92, 65 + 134);
+                for i in 0..self.compose_gem_slots() {
+                    self.art(image, "Image511", 0, 44 + 48 * i as i64, 65 + 134);
                 }
             }
             _ => {}

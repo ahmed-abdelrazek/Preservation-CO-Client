@@ -66,10 +66,6 @@ pub fn is_compose_stone(kind: u32) -> bool {
     (730_001..=730_008).contains(&kind)
 }
 
-pub fn is_weapon(kind: u32) -> bool {
-    (400_000..600_000).contains(&kind)
-}
-
 pub const IMPROVE_REPAIR_NOTICE: &str = "The item needs to be repaired before upgrading.";
 
 pub fn is_improve_mat(kind: u32) -> bool {
@@ -133,11 +129,13 @@ impl CraftUiState {
         self.compose_slots = [None; 5];
     }
 
-    pub fn compose_main_plus(&self, owned: &[ItemInfo]) -> u8 {
+    pub fn compose_gems(&self, owned: &[ItemInfo]) -> usize {
         self.compose_slots[0]
-            .and_then(|id| owned.iter().find(|i| i.identity == id))
-            .and_then(|item| item.raw.get(28).copied())
-            .unwrap_or(0)
+            .and_then(|id| owned.iter().find(|i| i.identity == id && i.slot == 0))
+            .map_or(0, sandbox_net::items::composition::gem_slots)
+    }
+    fn limit_gems(&mut self, count: usize) {
+        self.compose_slots[3 + count..].fill(None);
     }
 
     pub fn prune(&mut self, owned: &[ItemInfo]) {
@@ -165,10 +163,7 @@ impl CraftUiState {
                 *slot = None;
             }
         }
-        if self.compose_main_plus(owned) <= 4 {
-            self.compose_slots[3] = None;
-            self.compose_slots[4] = None;
-        }
+        self.limit_gems(self.compose_gems(owned));
     }
 
     pub fn slot_item_id(&self, panel: Panel, action: Action) -> Option<u32> {
@@ -281,10 +276,7 @@ impl CraftUiState {
                     && !self.compose_slots.contains(&Some(item.identity)) =>
             {
                 self.compose_slots[0] = Some(item.identity);
-                if item.raw.get(28).copied().unwrap_or(0) <= 4 {
-                    self.compose_slots[3] = None;
-                    self.compose_slots[4] = None;
-                }
+                self.limit_gems(sandbox_net::items::composition::gem_slots(item));
                 Ok(true)
             }
             (Panel::Compose, Action::CraftComposeSlot(i @ 1..=2))
@@ -295,7 +287,7 @@ impl CraftUiState {
                 Ok(true)
             }
             (Panel::Compose, Action::CraftComposeSlot(i @ 3..=4))
-                if self.compose_main_plus(owned) > 4
+                if i < 3 + self.compose_gems(owned)
                     && is_gem(item.kind)
                     && !self.compose_slots.contains(&Some(item.identity)) =>
             {
@@ -377,10 +369,7 @@ impl CraftUiState {
                 )?;
                 if self.compose_slots[0].is_none() && is_equipment(item.kind) {
                     self.compose_slots[0] = Some(item.identity);
-                    if item.raw.get(28).copied().unwrap_or(0) <= 4 {
-                        self.compose_slots[3] = None;
-                        self.compose_slots[4] = None;
-                    }
+                    self.limit_gems(sandbox_net::items::composition::gem_slots(item));
                     Ok(true)
                 } else if is_equipment(item.kind) || is_compose_stone(item.kind) {
                     if let Some(slot) = self.compose_slots[1..=2].iter_mut().find(|s| s.is_none()) {
@@ -389,8 +378,10 @@ impl CraftUiState {
                     } else {
                         Ok(false)
                     }
-                } else if self.compose_main_plus(owned) > 4 && is_gem(item.kind) {
-                    if let Some(slot) = self.compose_slots[3..=4].iter_mut().find(|s| s.is_none()) {
+                } else if is_gem(item.kind) {
+                    let end = 3 + self.compose_gems(owned);
+                    if let Some(slot) = self.compose_slots[3..end].iter_mut().find(|s| s.is_none())
+                    {
                         *slot = Some(item.identity);
                         Ok(true)
                     } else {

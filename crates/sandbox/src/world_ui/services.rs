@@ -320,31 +320,8 @@ impl View {
                 ) else {
                     return Command::Notice("Place 2 minor items or +stones to compose.".into());
                 };
-                let main_item = self
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.items.iter().find(|i| i.identity == main));
-                let main_plus = main_item.and_then(|i| i.raw.get(28).copied()).unwrap_or(0);
-                let is_weapon = main_item.is_some_and(|i| super::crafting::is_weapon(i.kind));
                 let mut items = vec![main, minor1, minor2];
-                if main_plus > 4 {
-                    let gems: Vec<u32> = self.craft_ui.compose_slots[3..=4]
-                        .iter()
-                        .flatten()
-                        .copied()
-                        .collect();
-                    if is_weapon && gems.len() < 2 {
-                        return Command::Notice(
-                            "Composing a +5 or higher weapon requires 2 gems.".into(),
-                        );
-                    }
-                    if !is_weapon && gems.is_empty() {
-                        return Command::Notice(
-                            "Composing +5 or higher equipment requires at least 1 gem.".into(),
-                        );
-                    }
-                    items.extend(gems);
-                }
+                items.extend(self.craft_ui.compose_slots[3..].iter().flatten().copied());
                 let Some(status) = &self.status else {
                     return Command::None;
                 };

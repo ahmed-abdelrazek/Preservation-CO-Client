@@ -265,8 +265,10 @@ fn compose_extra_gem_slots_only_unlock_above_plus_four() {
         Ok(false)
     );
 
-    // +5 main unlocks bottom slots 3 & 4 for gems only.
+    // +5 armor takes one gem. A +5 weapon takes two.
+    let weapon = make_item(3, 420239, 5);
     let owned_p5 = vec![
+        weapon.clone(),
         armor_p5.clone(),
         stone1.clone(),
         stone2.clone(),
@@ -291,6 +293,30 @@ fn compose_extra_gem_slots_only_unlock_above_plus_four() {
         craft_ui.right_click_assign(Panel::Compose, &gem1, &owned_p5),
         Ok(true)
     );
+    assert_eq!(craft_ui.compose_gems(&owned_p5), 1);
+    assert_eq!(
+        craft_ui.right_click_assign(Panel::Compose, &gem2, &owned_p5),
+        Ok(false)
+    );
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(4),
+            &gem2,
+            &owned_p5
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(0),
+            &weapon,
+            &owned_p5
+        ),
+        Ok(true)
+    );
+    assert_eq!(craft_ui.compose_gems(&owned_p5), 2);
     assert_eq!(
         craft_ui.assign_drop(
             Panel::Compose,
@@ -303,6 +329,16 @@ fn compose_extra_gem_slots_only_unlock_above_plus_four() {
     assert_eq!(craft_ui.compose_slots[3], Some(20));
     assert_eq!(craft_ui.compose_slots[4], Some(21));
 
+    assert_eq!(
+        craft_ui.assign_drop(
+            Panel::Compose,
+            Action::CraftComposeSlot(0),
+            &armor_p5,
+            &owned_p5
+        ),
+        Ok(true)
+    );
+    assert_eq!(&craft_ui.compose_slots[3..], &[Some(20), None]);
     // Replacing slot 0 with a +4 item clears gem slots 3 & 4.
     assert_eq!(
         craft_ui.assign_drop(

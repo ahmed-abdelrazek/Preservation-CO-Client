@@ -119,6 +119,7 @@ impl Placement {
 }
 #[derive(Clone, Default)]
 pub struct Conversation {
+    pub(crate) service: Option<services::Service>,
     pub(crate) gate: bool,
     gate_request: Option<std::time::Instant>,
     pub view: Snapshot,
@@ -132,6 +133,7 @@ impl Conversation {
         let revision = self.view.revision.wrapping_add(1);
         self.placement = None;
         self.gate = false;
+        self.service = None;
         self.gate_request = None;
         self.view = Snapshot {
             revision,
@@ -267,6 +269,9 @@ impl Conversation {
             4 => self.staging.portrait = Some((message.id, message.data)),
             100 => {
                 let mut next = std::mem::take(&mut self.staging);
+                if let Some(service) = self.service {
+                    service.describe(&mut next);
+                }
                 if self.gate {
                     let prompt = next.text.replace('~', " ");
                     let action = match prompt.trim() {
@@ -348,6 +353,8 @@ impl Conversation {
         }
     }
 }
+
+pub(crate) mod services;
 
 #[test]
 fn rebirth_choices_preserve_the_offered_link() {

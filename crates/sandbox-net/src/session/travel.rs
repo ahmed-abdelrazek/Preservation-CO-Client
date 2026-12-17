@@ -142,6 +142,7 @@ impl Session {
         let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
         self.queue(crate::dialog::contact(npc)?)?;
         dialog.begin(npc, state.epoch);
+        dialog.service = crate::dialog::services::Service::at(state.location.map, target);
         if state.location.map == 1038 && target.kind == 26 && target.siege_health().is_some() {
             dialog.begin_gate(Instant::now());
         }

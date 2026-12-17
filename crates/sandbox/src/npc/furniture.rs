@@ -49,7 +49,8 @@ impl Furniture {
             }
             self.parts
                 .get(&p.lookface)
-                .is_none_or(|other| !shape.overlaps(other, relative))
+                // Wait for the neighbor's footprint before approving placement.
+                .is_some_and(|other| !shape.overlaps(other, relative))
         })
     }
 
@@ -292,6 +293,21 @@ fn supplied_furniture_scene() {
         let parts = load(&mut a, &ini, look).unwrap_or_else(|e| panic!("Furniture {look}: {e}"));
         assert!(!parts.sprites.is_empty());
         assert!(parts.cells.contains(&[0, 0]));
+        if look == 10 {
+            let mut f = Furniture::default();
+            f.parts.insert(10, load(&mut a, &ini, 10).unwrap());
+            let mut bytes = [0u8; 20];
+            bytes[..8].copy_from_slice(&[20, 0, 238, 7, 1, 0, 0, 0]);
+            bytes[8] = 100;
+            bytes[10] = 100;
+            bytes[12] = 21;
+            bytes[14] = 25;
+            let neighbors = BTreeMap::from([(1, NpcInfo::decode(&bytes).unwrap())]);
+            assert!(!f.clear_at(10, [10, 10], &neighbors, |_| true));
+            f.parts.insert(21, load(&mut a, &ini, 21).unwrap());
+            assert!(f.clear_at(10, [10, 10], &neighbors, |_| true));
+            assert!(!f.clear_at(10, [100, 100], &neighbors, |_| true));
+        }
         if matches!(look, 241 | 251 | 277 | 287) {
             let (x, y) = if look < 270 { (163, 210) } else { (223, 177) };
             let mut bytes = [0u8; 28];

@@ -103,6 +103,68 @@ fn pages_publish_atomically_and_reject_stale_or_unoffered_choices() {
     assert!(!state.view.visible);
 }
 #[test]
+fn server_service_pages_keep_their_links_input_limits_and_scope() {
+    use crate::dialog::services::Service;
+    let mut c = Conversation::default();
+    for (service, prompt, option, expected) in [
+        (
+            Service::Pole,
+            "What can I do for you?",
+            "Fix~the~dragon~pole.",
+            "Set repair budget",
+        ),
+        (
+            Service::Training,
+            "The practice of working in it can be done without the use of weapons and equipment, not even the use of power.",
+            "So~good,~I~went.",
+            "Pay 1,000 silver and enter",
+        ),
+        (
+            Service::House,
+            "Do you want to buy a house? Just spend it again. 30 It's all right to have a home of its own.",
+            "I'll~buy.",
+            "Buy house",
+        ),
+        (
+            Service::House,
+            "The upgrade to a level II house requires an upgrade certificate for a level II house and pays half a million taels.",
+            "I'm~ready.",
+            "Upgrade house",
+        ),
+    ] {
+        for scoped in [true, false] {
+            c.begin(5, 1);
+            if scoped {
+                c.service = Some(service);
+            }
+            for part in prompt.as_bytes().chunks(75) {
+                c.receive(message(1, 0, std::str::from_utf8(part).unwrap()))
+                    .unwrap();
+            }
+            c.receive(message(2, 27, option)).unwrap();
+            c.receive(message(100, 255, "")).unwrap();
+            assert_eq!(
+                c.view.options,
+                [(27, if scoped { expected } else { option }.to_string())]
+            );
+            assert!(c.reply(c.view.revision, 0, "").is_err());
+            c.reply(c.view.revision, 27, "").unwrap();
+        }
+    }
+    c.begin(12, 1);
+    c.service = Some(Service::Pole);
+    c.receive(message(1, 0, "How much will you pay to fix it?"))
+        .unwrap();
+    let mut input = message(3, 7, "Repairs");
+    input.id = 10;
+    c.receive(input).unwrap();
+    c.receive(message(100, 255, "")).unwrap();
+    assert_eq!(c.view.input, Some((7, 10, "Guild silver".into())));
+    assert!(c.reply(c.view.revision, 7, "12345678901").is_err());
+    c.reply(c.view.revision, 7, "1000").unwrap();
+}
+
+#[test]
 fn gate_contact_waits_for_an_actual_page_and_expires_only_if_unanswered() {
     use std::time::{Duration, Instant};
     let now = Instant::now();

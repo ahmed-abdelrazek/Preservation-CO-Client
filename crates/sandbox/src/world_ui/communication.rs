@@ -33,7 +33,7 @@ pub(super) struct Communication {
     friends_only: bool,
     pub peer: Option<String>,
     pub faces: Option<u8>,
-    drafts: HashMap<String, String>,
+
     pub(super) strip: whisper::WhisperStrip,
     pub(super) pigeon: Option<(u64, std::time::Instant)>,
     tab: usize,
@@ -361,17 +361,9 @@ impl View {
     pub(super) fn open_whisper(&mut self, name: &str) {
         let look = self.peer_look(name);
         let ui = &mut self.social_ui;
-        ui.comm.strip.remember(name, look, false);
+        ui.comm.strip.switch(name, look, &mut ui.whisper_input);
         ui.comm.strip.reveal();
-        if let Some(old) = ui.comm.peer.replace(name.into()) {
-            if ui.comm.drafts.len() >= 32 {
-                ui.comm.drafts.clear();
-            }
-            ui.comm
-                .drafts
-                .insert(old, std::mem::take(&mut ui.whisper_input));
-        }
-        ui.whisper_input = ui.comm.drafts.remove(name).unwrap_or_default();
+        ui.comm.peer = Some(name.into());
         ui.whisper_minimized = false;
         ui.comm.faces = None;
         ui.active_input = Some(Field::Whisper);

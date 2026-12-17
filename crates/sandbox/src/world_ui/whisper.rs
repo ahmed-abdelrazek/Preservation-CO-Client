@@ -29,6 +29,8 @@ struct Avatar {
     name: String,
     lookface: u32,
     unread: bool,
+    position: Option<[f32; 2]>,
+    draft: String,
 }
 #[derive(Clone, Debug, Default)]
 pub(in crate::world_ui) struct WhisperStrip {
@@ -38,10 +40,31 @@ pub(in crate::world_ui) struct WhisperStrip {
     concealed: bool,
     page: Option<usize>,
     flash: u64,
-    position: Option<[f32; 2]>,
+    active: Option<u64>,
     grab: Option<[f32; 2]>,
 }
 impl WhisperStrip {
+    fn current(&self) -> Option<&Avatar> {
+        self.avatars.iter().find(|a| Some(a.id) == self.active)
+    }
+    fn current_mut(&mut self) -> Option<&mut Avatar> {
+        self.avatars.iter_mut().find(|a| Some(a.id) == self.active)
+    }
+    pub(super) fn switch(&mut self, name: &str, look: u32, input: &mut String) {
+        self.grab = None;
+        if let Some(old) = self.current_mut() {
+            old.draft = std::mem::take(input);
+        }
+        self.active = None;
+        self.remember(name, look, false);
+        let peer = self
+            .avatars
+            .iter_mut()
+            .find(|a| a.name.eq_ignore_ascii_case(name))
+            .unwrap();
+        self.active = Some(peer.id);
+        *input = std::mem::take(&mut peer.draft);
+    }
     pub(super) fn remember(&mut self, name: &str, lookface: u32, unread: bool) {
         if let Some(index) = self
             .avatars
@@ -60,7 +83,8 @@ impl WhisperStrip {
             return;
         }
         if self.avatars.len() == MAX_PEERS {
-            self.avatars.remove(0);
+            let first = usize::from(Some(self.avatars[0].id) == self.active);
+            self.avatars.remove(first);
         }
         self.next = self.next.wrapping_add(1);
         self.avatars.push(Avatar {
@@ -68,9 +92,17 @@ impl WhisperStrip {
             name: name.into(),
             lookface,
             unread,
+            draft: String::new(),
+            position: None,
         });
     }
     pub(super) fn remove(&mut self, name: &str) {
+        if self
+            .current()
+            .is_some_and(|a| a.name.eq_ignore_ascii_case(name))
+        {
+            self.active = None;
+        }
         self.avatars.retain(|a| !a.name.eq_ignore_ascii_case(name));
         self.page = None;
         self.grab = None;
@@ -200,7 +232,12 @@ impl View {
     }
     pub(super) fn whisper_origin(&self) -> [f32; 2] {
         bounded(
-            self.social_ui.comm.strip.position.unwrap_or([100., 0.]),
+            self.social_ui
+                .comm
+                .strip
+                .current()
+                .and_then(|a| a.position)
+                .unwrap_or([100., 0.]),
             self.width,
             self.height,
         )
@@ -215,8 +252,10 @@ impl View {
             return false;
         };
         let next = bounded([p[0] - dx, p[1] - dy], self.width, self.height);
-        if strip.position != Some(next) {
-            strip.position = Some(next);
+        if let Some(peer) = strip.current_mut()
+            && peer.position != Some(next)
+        {
+            peer.position = Some(next);
             self.revision = self.revision.wrapping_add(1);
         }
         true
@@ -358,6 +397,27 @@ mod tests {
     fn face_keeps_only_three_portrait_digits() {
         assert_eq!(portrait(10_421_003), 42);
         assert_eq!(portrait(421_003), 42);
+    }
+    #[test]
+    fn conversations_keep_separate_drafts_and_positions() {
+        let mut strip = WhisperStrip::default();
+        let mut input = String::new();
+        strip.switch("Alice", 123, &mut input);
+        input.push_str("hello");
+        strip.current_mut().unwrap().position = Some([33., 44.]);
+        for i in 0..MAX_PEERS {
+            strip.remember(&i.to_string(), 0, true);
+        }
+        strip.switch("31", 456, &mut input);
+        assert!(input.is_empty());
+        assert_eq!(strip.current().unwrap().position, None);
+        strip.switch("ALICE", 0, &mut input);
+        assert_eq!(input, "hello");
+        assert_eq!(strip.current().unwrap().position, Some([33., 44.]));
+        strip.remove("alice");
+        strip.switch("Alice", 0, &mut input);
+        assert!(input.is_empty());
+        assert_eq!(strip.current().unwrap().position, None);
     }
     #[test]
     fn drag_stays_on_screen() {

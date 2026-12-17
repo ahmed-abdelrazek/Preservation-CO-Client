@@ -245,7 +245,6 @@ impl View {
             End => {
                 if let Some(peer) = c.peer.take() {
                     c.strip.remove(&peer);
-                    c.drafts.remove(&peer);
                 }
                 ui.whisper_input.clear();
                 ui.active_input = None;

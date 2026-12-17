@@ -108,6 +108,12 @@ fn server_service_pages_keep_their_links_input_limits_and_scope() {
     let mut c = Conversation::default();
     for (service, prompt, option, expected) in [
         (
+            Service::Trojan,
+            "The promotion to the battle warrior requires strength. 60 Above, smart. 25 Above, physical. 25 You have to do more than that ifyou don't meet your demands.",
+            "Got~it.",
+            "Got~it.",
+        ),
+        (
             Service::Pole,
             "What can I do for you?",
             "Fix~the~dragon~pole.",
@@ -143,6 +149,9 @@ fn server_service_pages_keep_their_links_input_limits_and_scope() {
             }
             c.receive(message(2, 27, option)).unwrap();
             c.receive(message(100, 255, "")).unwrap();
+            if matches!(service, Service::Trojan) {
+                assert_eq!(c.view.text.contains("VeteranTrojan"), scoped);
+            }
             assert_eq!(
                 c.view.options,
                 [(27, if scoped { expected } else { option }.to_string())]
@@ -170,13 +179,14 @@ fn gate_contact_waits_for_an_actual_page_and_expires_only_if_unanswered() {
     let now = Instant::now();
     let mut c = Conversation::default();
     c.begin(105145, 0);
-    c.begin_gate(now);
+    let gate = crate::packet::NpcInfo::fixture(105145, 163, 210, 251, 26);
+    c.begin_gate(now, &gate);
     assert!(!c.view.visible);
     assert!(!c.gate_unanswered(now + Duration::from_secs(2)));
     assert!(c.gate_unanswered(now + Duration::from_secs(3)));
     assert!(!c.gate_unanswered(now + Duration::from_secs(4)));
     c.begin(105145, 0);
-    c.begin_gate(now);
+    c.begin_gate(now, &gate);
     c.receive(message(1, 0, "Do you want to close the gate?"))
         .unwrap();
     assert!(!c.gate_unanswered(now + Duration::from_secs(4)));
@@ -185,6 +195,17 @@ fn gate_contact_waits_for_an_actual_page_and_expires_only_if_unanswered() {
     assert!(c.view.visible);
     assert_eq!(c.view.options, [(3, "Close the gate".to_string())]);
     assert!(!c.gate_unanswered(now + Duration::from_secs(9)));
+    let revision = c.view.revision;
+    c.gate_update(105151, 223, 177, 277);
+    c.gate_update(105145, 163, 210, 251);
+    assert_eq!(c.view.revision, revision);
+    c.gate_update(105145, 163, 210, 241);
+    assert!(!c.view.visible);
+    assert!(c.reply(revision, 3, "").is_err());
+    c.begin(105145, 0);
+    c.begin_gate(now, &gate);
+    c.gate_update(105199, 163, 210, 251);
+    assert!(!c.gate_unanswered(now + Duration::from_secs(10)));
 }
 #[test]
 fn repair_cost_only_appears_for_the_offered_gate_action() {
@@ -192,7 +213,10 @@ fn repair_cost_only_appears_for_the_offered_gate_action() {
     for gate in [true, false] {
         state.begin(42, 1);
         if gate {
-            state.gate = true;
+            state.begin_gate(
+                std::time::Instant::now(),
+                &crate::packet::NpcInfo::fixture(42, 163, 210, 241, 26),
+            );
         }
         state
             .receive(message(

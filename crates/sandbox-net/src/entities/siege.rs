@@ -17,6 +17,12 @@ pub(super) struct LeftGate {
     initial_closed: bool,
 }
 impl super::Entities {
+    pub(crate) fn gate_face(&self, id: u32) -> Option<u16> {
+        self.npcs
+            .get(&id)
+            .filter(|n| n.kind == 26 && n.siege_health().is_some())
+            .map(|n| n.lookface)
+    }
     // The supplied server starts LeftGateClosed with base 24 but sends 251.
     // Preserve the wire bytes. Use closed terrain for picking and movement.
     // See docs/dec17-gates-trials.md for the observed crossing and limits.

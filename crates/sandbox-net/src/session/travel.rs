@@ -144,7 +144,7 @@ impl Session {
         dialog.begin(npc, state.epoch);
         dialog.service = crate::dialog::services::Service::at(state.location.map, target);
         if state.location.map == 1038 && target.kind == 26 && target.siege_health().is_some() {
-            dialog.begin_gate(Instant::now());
+            dialog.begin_gate(Instant::now(), target);
         }
         Ok(())
     }

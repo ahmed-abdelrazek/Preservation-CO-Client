@@ -279,10 +279,21 @@ impl Worker {
             || (packet::word(packet, 2)? == 1109
                 && packet::NpcInfo::extended_kind(packet::word(packet, 22)?))
         {
-            self.entities
+            let npc = packet::NpcInfo::decode(packet)?;
+            let (id, x, y) = (npc.identity, npc.x, npc.y);
+            let gate = map == 1038 && npc.kind == 26;
+            let mut entities = self
+                .entities
                 .lock()
-                .map_err(|_| "Entity state lock failed")?
-                .world_npc(map, packet::NpcInfo::decode(packet)?)?;
+                .map_err(|_| "Entity state lock failed")?;
+            entities.world_npc(map, npc)?;
+            if gate && let Some(face) = entities.gate_face(id) {
+                drop(entities);
+                self.dialog
+                    .lock()
+                    .map_err(|_| "Dialog lock failed")?
+                    .gate_update(id, x, y, face);
+            }
         } else if packet::word(packet, 2)? == 1106 {
             let query = self
                 .state

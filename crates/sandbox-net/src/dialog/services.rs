@@ -2,6 +2,7 @@ use super::Snapshot;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Service {
+    Trojan,
     Pole,
     Training,
     House,
@@ -9,6 +10,7 @@ pub(crate) enum Service {
 impl Service {
     pub(crate) fn at(map: u32, npc: &crate::packet::NpcInfo) -> Option<Self> {
         match (map, npc.kind, npc.x, npc.y) {
+            (1004, 2, 44, 33) if npc.identity == 10022 => Some(Self::Trojan),
             (1038, 10, 84, 99) if npc.sort == 17 => Some(Self::Pole),
             (1002, 2, 350, 335) => Some(Self::Training),
             (1036, _, _, _) if npc.identity == 30156 => Some(Self::House),
@@ -23,6 +25,13 @@ impl Service {
         let prompt = prompt.trim();
         let mut labels: &[(&str, &str)] = &[];
         let text = match self {
+            Self::Trojan => match prompt {
+                // 10751–54 branch to 730100. The unused 10759 lists a different threshold.
+                "The promotion to the battle warrior requires strength. 60 Above, smart. 25 Above, physical. 25 You have to do more than that ifyou don't meet your demands." => {
+                    "Promotion to VeteranTrojan requires level 40, 60 Strength, 25 Agility and 25 Vitality."
+                }
+                _ => return,
+            },
             Self::Pole => match prompt {
                 "What can I do for you?"
                     if page

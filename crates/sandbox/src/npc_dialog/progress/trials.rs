@@ -23,10 +23,11 @@ pub(super) fn describe(npc: u32, items: &[ItemInfo], name: &impl Fn(u32) -> Stri
         }
         3603 if held(722727) > 0 => {
             return format!(
-                "\nAfter Smokey's trial, take {} to the Puyo Seal at (331, 340).",
+                "\nAt stage 3, take {} to the Puyo Seal at (331, 340).",
                 name(722727)
             );
         }
+        3603 => return "\nSmokey's trial has nine steps. At stage 3, find the Puyo Seal key and return to Smokey.".into(),
         3605 => ("HillSpirit", &[722723, 722724, 722725]),
         3606 => ("SwiftDevil", &[722723, 722724, 722725, 722721]),
         3607 => ("Banshee", &[722723, 722724, 722725, 722728]),
@@ -34,7 +35,14 @@ pub(super) fn describe(npc: u32, items: &[ItemInfo], name: &impl Fn(u32) -> Stri
         3609 => ("CleansingDevil", &[722730]),
         _ => return String::new(),
     };
-    let mut text = format!("\nSummoning {boss} consumes one of each. In your bag");
+    let stage = if npc == 3608 {
+        "stage 3"
+    } else {
+        "stage 1 or later"
+    };
+    let mut text = format!(
+        "\nRequires level 120, one rebirth and {stage}.\nSummoning {boss} consumes one of each. In your bag"
+    );
     for &id in materials {
         text.push_str(&format!("\n{} {}/1", name(id), held(id)));
     }
@@ -67,5 +75,7 @@ fn seals_follow_bag_changes_without_claiming_completion() {
         assert!(hint.contains(boss) && hint.contains(&format!("{material} 1/1")));
         assert!(!hint.contains("722721"));
     }
-    assert!(show(3603, item).is_empty());
+    assert!(show(3603, item.clone()).contains("nine steps"));
+    assert!(show(3605, item.clone()).contains("stage 1 or later"));
+    assert!(show(3608, item).contains("stage 3"));
 }

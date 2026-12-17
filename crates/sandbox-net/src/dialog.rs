@@ -120,7 +120,7 @@ impl Placement {
 #[derive(Clone, Default)]
 pub struct Conversation {
     pub(crate) service: Option<services::Service>,
-    pub(crate) gate: bool,
+    gate: Option<(u16, u16, u16)>,
     gate_request: Option<std::time::Instant>,
     pub view: Snapshot,
     pub(crate) placement: Option<Placement>,
@@ -132,7 +132,7 @@ impl Conversation {
     pub fn begin(&mut self, npc: u32, epoch: u64) {
         let revision = self.view.revision.wrapping_add(1);
         self.placement = None;
-        self.gate = false;
+        self.gate = None;
         self.service = None;
         self.gate_request = None;
         self.view = Snapshot {
@@ -147,11 +147,20 @@ impl Conversation {
         self.active = true;
         self.parts = 0;
     }
-    pub(crate) fn begin_gate(&mut self, now: std::time::Instant) {
-        self.gate = true;
+    pub(crate) fn begin_gate(&mut self, now: std::time::Instant, npc: &crate::packet::NpcInfo) {
+        self.gate = Some((npc.x, npc.y, npc.lookface));
         self.gate_request = Some(now);
         // Access checks can end the script with no dialog packets.
         self.view.visible = false;
+    }
+    pub(crate) fn gate_update(&mut self, id: u32, x: u16, y: u16, face: u16) {
+        // The same tile may now hold a repaired gate with a new identity.
+        if let Some((gx, gy, old)) = self.gate
+            && (gx, gy) == (x, y)
+            && (id != self.view.npc || old != face)
+        {
+            self.clear();
+        }
     }
     pub(crate) fn gate_unanswered(&mut self, now: std::time::Instant) -> bool {
         let Some(start) = self.gate_request else {
@@ -272,7 +281,7 @@ impl Conversation {
                 if let Some(service) = self.service {
                     service.describe(&mut next);
                 }
-                if self.gate {
+                if self.gate.is_some() {
                     let prompt = next.text.replace('~', " ");
                     let action = match prompt.trim() {
                         "The gate has been damaged. Do you want to fix it?" => {

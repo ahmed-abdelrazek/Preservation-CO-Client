@@ -161,6 +161,7 @@ impl Entities {
         if self.npcs.get(&npc.identity) == Some(&npc) {
             return Ok(());
         }
+        self.retire_replaced_gate(&npc);
         if npc.kind == 14 && !npc.raw.is_empty() {
             // A wire spawn supersedes a provisional mat, never another wire spawn.
             self.npcs

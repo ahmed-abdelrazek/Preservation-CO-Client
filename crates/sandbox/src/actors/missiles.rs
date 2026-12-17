@@ -207,11 +207,15 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     scene.siege_tiles.insert(42, [14, 10]);
     let mut siege = p;
     siege.targets = vec![(42, 28, 0)];
+    let magic = &scene.magic.as_ref().unwrap().records[&(1160, 3)];
+    let (_, vector, distance) = scene.flight(&siege, magic).unwrap();
+    assert_eq!(vector, [4., 0.]);
     scene
         .events
         .push((43, start, sandbox_net::combat::Event::Spell(siege.clone())));
     scene.steer([1., 1.], start + Duration::from_secs(1));
     let delay = scene.missile_delay((43, start)).unwrap();
+    assert!((delay - crate::projectile::arrival(distance)).abs() < 0.001);
     assert_eq!(scene.spell_numbers((43, start), &siege), [(42, 28, delay)]);
     scene
         .events

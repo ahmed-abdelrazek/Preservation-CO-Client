@@ -324,16 +324,22 @@ impl Scene {
         d: &sandbox_data::magic::Definition,
     ) -> Option<([f32; 2], [f32; 2], f32)> {
         d.projectile()?;
-        let source = p.source_position.map(|s| s.map(f32::from)).or_else(|| {
+        let tile = |id: &u32| {
             self.records
-                .get(&p.actor)
-                .map(|a| a.position.map(f32::from))
-        })?;
+                .get(id)
+                .map(|a| a.position)
+                .or_else(|| self.siege_tiles.get(id).copied())
+                .map(|p| p.map(f32::from))
+        };
+        let source = p
+            .source_position
+            .map(|s| s.map(f32::from))
+            .or_else(|| tile(&p.actor))?;
         let destination = p
             .targets
             .first()
-            .and_then(|t| self.records.get(&t.0))
-            .map_or(p.position.map(f32::from), |a| a.position.map(f32::from));
+            .and_then(|t| tile(&t.0))
+            .unwrap_or(p.position.map(f32::from));
         let delta = [destination[0] - source[0], destination[1] - source[1]];
         let height = crate::projectile::TARGET_HEIGHT;
         let pixels = [

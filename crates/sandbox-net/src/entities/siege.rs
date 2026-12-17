@@ -1,5 +1,20 @@
 use crate::{chase::Target, combat::Event};
 impl super::Entities {
+    // Repairs delete and recreate a gate. A replacement may arrive before
+    // the previous identity's despawn. Never carry its damage to the new ID.
+    pub(super) fn retire_replaced_gate(&mut self, npc: &super::NpcInfo) {
+        if npc.kind == 26
+            && npc.siege_health().is_some()
+            && matches!((npc.x, npc.y), (163, 210) | (223, 177))
+        {
+            self.npcs.retain(|&id, old| {
+                id == npc.identity
+                    || old.kind != 26
+                    || old.siege_health().is_none()
+                    || (old.x, old.y) != (npc.x, npc.y)
+            });
+        }
+    }
     pub(super) fn target_position(&self, target: u32, fallback: [u16; 2]) -> Option<[u16; 2]> {
         if let Some(a) = self.actors.get(&target) {
             Some(a.position)
@@ -54,6 +69,28 @@ impl super::Entities {
             _ => {}
         }
     }
+}
+#[test]
+fn repair_replaces_the_gate_without_retargeting_old_attacks() {
+    let mut entities = super::Entities::default();
+    let gate = |id: u8, x: u8, hp: u8| {
+        let mut b = [0; 28];
+        b[..8].copy_from_slice(&[28, 0, 85, 4, id, 0, 0, 0]);
+        b[8] = 100;
+        b[12] = hp;
+        b[16] = x;
+        b[18] = if x == 163 { 210 } else { 177 };
+        b[22] = 26;
+        b[24] = 21;
+        super::NpcInfo::decode(&b).unwrap()
+    };
+    entities.upsert(gate(40, 163, 1)).unwrap();
+    entities.upsert(gate(41, 223, 99)).unwrap();
+    entities.upsert(gate(42, 163, 100)).unwrap();
+    assert!(entities.combat_target(1038, 40).is_none());
+    entities.remove(40);
+    assert_eq!(entities.npcs[&42].siege_health(), Some((100, 100)));
+    assert!(entities.attack_target(1038, 41));
 }
 #[test]
 fn siege_npc_is_targetable_only_while_visible_on_the_war_map() {

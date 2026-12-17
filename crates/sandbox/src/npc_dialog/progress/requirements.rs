@@ -60,13 +60,17 @@ fn moon_box(id: u32) -> bool {
 }
 fn rebirth(job: u8, second: bool, level: u8, free: usize) -> String {
     let required = if !second && job == 135 { 110 } else { 120 };
-    let slots = if second { 1 } else { 3 };
+    let slots = if second {
+        format!("{free}/1 free slots")
+    } else {
+        format!("{free} free slots (2 blessed, 3 ordinary)")
+    };
     let rank = if matches!(job, 15 | 25 | 45 | 135 | 145) {
         "Final promotion complete."
     } else {
         "Final promotion required."
     };
-    format!("{rank} Level {level}/{required}, {free}/{slots} free slots.")
+    format!("{rank} Level {level}/{required}, {slots}.")
 }
 
 pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> String {
@@ -92,7 +96,7 @@ pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> 
         }
         (600055, _) => format!("\nDivorce requires {}, {}.", item(1088001), item(1088002)),
         (300500, Some(0)) => format!(
-            "\nOrdinary rebirth: {} {}",
+            "\nFirst rebirth: {}. {}",
             item(721259),
             rebirth(job, false, s.character.level, free)
         ),
@@ -129,7 +133,7 @@ fn rebirth_paths_and_moon_box_families() {
     for job in [15, 25, 45, 135, 145] {
         assert!(rebirth(job, true, 119, 1).contains("complete. Level 119/120, 1/1"));
     }
-    assert!(rebirth(135, false, 110, 3).contains("110/110, 3/3"));
+    assert!(rebirth(135, false, 110, 3).contains("110/110, 3 free slots (2 blessed, 3 ordinary)"));
     assert!(rebirth(134, false, 110, 2).contains("required. Level 110/120"));
     assert_eq!((721000..721100).filter(|&k| moon_box(k)).count(), 32);
     assert!(moon_box(721080) && !moon_box(721050));

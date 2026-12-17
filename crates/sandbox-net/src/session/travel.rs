@@ -142,6 +142,8 @@ impl Session {
         let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
         self.queue(crate::dialog::contact(npc)?)?;
         dialog.begin(npc, state.epoch);
+        dialog.gate =
+            state.location.map == 1038 && target.kind == 26 && target.siege_health().is_some();
         Ok(())
     }
     pub fn answer(&self, revision: u64, link: u8, text: &str) -> Result<()> {

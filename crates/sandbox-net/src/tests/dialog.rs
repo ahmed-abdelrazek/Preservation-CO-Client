@@ -103,6 +103,27 @@ fn pages_publish_atomically_and_reject_stale_or_unoffered_choices() {
     assert!(!state.view.visible);
 }
 #[test]
+fn repair_cost_only_appears_for_the_offered_gate_action() {
+    let mut state = Conversation::default();
+    for gate in [true, false] {
+        state.begin(42, 1);
+        if gate {
+            state.gate = true;
+        }
+        state
+            .receive(message(
+                1,
+                0,
+                "The gate has been damaged. Do you want to fix it?",
+            ))
+            .unwrap();
+        state.receive(message(2, 3, "Yeah.")).unwrap();
+        state.receive(message(100, 255, "")).unwrap();
+        assert_eq!(state.view.options[0].1.contains("100,000"), gate);
+        state.reply(state.view.revision, 3, "").unwrap();
+    }
+}
+#[test]
 fn delivery_label_preserves_the_offered_link() {
     let mut state = Conversation::default();
     state.begin(30112, 0);
@@ -126,6 +147,12 @@ fn donation_and_rebirth_choices_retain_server_links() {
             "Give the blade for 32,000 EXP",
         ),
         (300500, "I~want~to~be~reborn.", "Show rebirth options"),
+        (300500, "God~bless~the~reincarnation", "Blessed rebirth"),
+        (
+            300500,
+            "You'll~have~to~pay~for~the~reincarnation.",
+            "Start blessed rebirth",
+        ),
         (30113, "Get~the~weapons.", "Get~the~weapons."),
     ] {
         let mut state = Conversation::default();

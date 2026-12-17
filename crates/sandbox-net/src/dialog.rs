@@ -119,6 +119,7 @@ impl Placement {
 }
 #[derive(Clone, Default)]
 pub struct Conversation {
+    pub(crate) gate: bool,
     pub view: Snapshot,
     pub(crate) placement: Option<Placement>,
     active: bool,
@@ -129,6 +130,7 @@ impl Conversation {
     pub fn begin(&mut self, npc: u32, epoch: u64) {
         let revision = self.view.revision.wrapping_add(1);
         self.placement = None;
+        self.gate = false;
         self.view = Snapshot {
             revision,
             npc,
@@ -185,6 +187,13 @@ impl Conversation {
                 "What's a Neo-Leon stone?" => "What is a Celestial Stone?",
                 "Free Distribution Properties" => "How do I distribute attribute points?",
                 "I want to be reborn." => "Show rebirth options",
+                "God bless the reincarnation" => "Blessed rebirth",
+                "Ordinary reincarnation" => "Ordinary rebirth",
+                "What is God's reincarnation?" => "About blessed rebirth",
+                "What's an ordinary reincarnation?" => "About ordinary rebirth",
+                "And then God will come back." => "Review blessed rebirth",
+                "You'll have to pay for the reincarnation." => "Start blessed rebirth",
+                "I want God's refuge." => "Confirm equipment blessing",
                 "Started a normal rebirth." => "Start ordinary rebirth",
                 _ => &text,
             }
@@ -238,6 +247,25 @@ impl Conversation {
             4 => self.staging.portrait = Some((message.id, message.data)),
             100 => {
                 let mut next = std::mem::take(&mut self.staging);
+                if self.gate {
+                    let prompt = next.text.replace('~', " ");
+                    let action = match prompt.trim() {
+                        "The gate has been damaged. Do you want to fix it?" => {
+                            Some("Repair for 100,000 guild silver")
+                        }
+                        "Do you want to close the gate?" => Some("Close the gate"),
+                        "Do you want to get into the gang map?"
+                        | "Are you going to join the gang?" => Some("Enter the guild grounds"),
+                        _ => None,
+                    };
+                    if let Some(label) = action {
+                        for (_, option) in &mut next.options {
+                            if option.trim() == "Yeah." {
+                                *option = label.into();
+                            }
+                        }
+                    }
+                }
                 next.npc = self.view.npc;
                 next.epoch = self.view.epoch;
                 next.revision = self.view.revision.wrapping_add(1);

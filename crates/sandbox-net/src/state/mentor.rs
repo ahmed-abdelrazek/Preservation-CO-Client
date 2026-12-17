@@ -8,6 +8,9 @@ pub struct Guide {
     pub(crate) share_source: Option<u32>,
     pub rewards: Option<[u64; 3]>,
     pub today: Vec<(String, [u64; 3])>,
+    // Guide 0x1000685b sends reset alone for an empty ranking, or
+    // reset, rows and an end marker. Never publish a partial ranking.
+    pending_today: Option<Vec<(String, [u64; 3])>>,
     pub students: Vec<(u32, MentorEntry)>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +164,11 @@ impl State {
                 }
             }
             (2065, 16) if hero == master || hero == pupil => {
+                let peer = if hero == master { pupil } else { master };
+                if matches!(self.pending_prompt, Some(PendingPrompt::Mentor { id, .. }) if id == peer)
+                {
+                    self.pending_prompt = None;
+                }
                 self.social
                     .mentors
                     .retain(|m| m.identity != master && m.identity != pupil);
@@ -207,6 +215,15 @@ impl State {
                     contribution: amounts(b, 56),
                 };
                 if a == 4 {
+                    // A delayed student page can arrive after the apprentice left.
+                    if !self
+                        .social
+                        .mentors
+                        .iter()
+                        .any(|m| !m.is_mentor && m.identity == master)
+                    {
+                        return Ok(());
+                    }
                     let rows = &mut self.social.guide.students;
                     rows.retain(|(owner, r)| *owner != master || r.identity != id);
                     if rows.len() < 128 {
@@ -239,14 +256,24 @@ impl State {
                 }
             }
             (2067, 4) => self.social.guide.rewards = Some(amounts(b, 24)),
-            (2067, 6) => self.social.guide.today.clear(),
+            (2067, 6) => {
+                self.social.guide.today.clear();
+                self.social.guide.pending_today = Some(Vec::new());
+            }
             (2067, 5) => {
-                if let Some(name) = names(b, 36)?.get(1).filter(|n| !n.is_empty()) {
-                    let rows = &mut self.social.guide.today;
-                    if rows.len() < 128 {
-                        rows.push((name.clone(), amounts(b, 24)));
-                    }
+                if let Some(rows) = self.social.guide.pending_today.as_mut()
+                    && rows.len() < 128
+                    && let Some(name) = names(b, 36)?.get(1).filter(|n| !n.is_empty())
+                {
+                    rows.push((name.clone(), amounts(b, 24)));
                 }
+                return Ok(());
+            }
+            (2067, 7) => {
+                let Some(rows) = self.social.guide.pending_today.take() else {
+                    return Ok(());
+                };
+                self.social.guide.today = rows;
             }
             _ => return Ok(()),
         }
@@ -310,6 +337,80 @@ mod tests {
             .unwrap();
         assert!(s.social.mentors.is_empty());
         assert!(s.social.guide.share_source.is_none());
+    }
+    #[test]
+    fn removed_apprentice_cannot_repopulate_the_student_list() {
+        let mut s = State::default();
+        s.initialize(crate::packet::UserInfo {
+            identity: 1001,
+            name: "Hero".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 120,
+            profession: 15,
+            hair: 10,
+            health: 97,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+        let row = |action, master: u32, pupil: u32| {
+            let mut p = message(2066, action, 84);
+            p[8..12].copy_from_slice(&master.to_le_bytes());
+            p[12..16].copy_from_slice(&pupil.to_le_bytes());
+            p[68..79].copy_from_slice(b"\x02\x04Hero\x04Peer");
+            p
+        };
+        s.guide_packet(&row(2, 1001, 1002)).unwrap();
+        let students = row(4, 1002, 1003);
+        s.guide_packet(&students).unwrap();
+        assert_eq!(s.social.guide.students.len(), 1);
+        s.pending_prompt = Some(PendingPrompt::Mentor {
+            id: 1002,
+            name: "Peer".into(),
+            action: 8,
+        });
+        s.guide_packet(&relation(16, 1001, 1002, true).unwrap())
+            .unwrap();
+        s.guide_packet(&students).unwrap();
+        assert!(s.pending_prompt.is_none());
+        assert!(s.social.guide.students.is_empty());
+    }
+    #[test]
+    fn daily_ranking_is_separate_from_claims_and_discards_interrupted_rows() {
+        let mut s = State::default();
+        s.initialize(crate::packet::UserInfo {
+            identity: 1001,
+            name: "Hero".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 120,
+            profession: 15,
+            hair: 10,
+            health: 97,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+        let mut balance = message(2067, 4, 40);
+        balance[24..32].copy_from_slice(&600u64.to_le_bytes());
+        balance[32] = 1;
+        balance[34] = 100;
+        s.guide_packet(&balance).unwrap();
+        let reset = message(2067, 6, 40);
+        let end = message(2067, 7, 40);
+        let mut row = message(2067, 5, 48);
+        row[24] = 75;
+        row[36..47].copy_from_slice(b"\x02\x04Hero\x04Peer");
+        s.guide_packet(&reset).unwrap();
+        s.guide_packet(&row).unwrap();
+        assert!(s.social.guide.today.is_empty());
+        s.guide_packet(&reset).unwrap();
+        s.guide_packet(&row).unwrap();
+        s.guide_packet(&end).unwrap();
+        s.guide_packet(&row).unwrap();
+        assert_eq!(s.social.guide.today, [("Peer".into(), [75, 0, 0])]);
+        s.guide_packet(&reset).unwrap();
+        assert!(s.social.guide.today.is_empty());
+        assert_eq!(s.social.guide.rewards, Some([600, 1, 100]));
     }
     #[test]
     fn mentor_packet_shapes_and_bounds() {

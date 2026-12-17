@@ -1,4 +1,5 @@
 use super::*;
+mod marriage;
 impl State {
     pub(crate) fn set_team_auto(&mut self, invite: bool, enabled: bool) {
         if invite {
@@ -172,48 +173,6 @@ impl State {
         }
     }
 
-    pub(crate) fn spouse(&mut self, id: u32, mate: &str) {
-        let Some(hero) = self.character.as_mut().filter(|c| c.identity == id) else {
-            return;
-        };
-        if hero.mate != mate {
-            hero.mate = mate.into();
-            self.social
-                .whisper_profiles
-                .remove(&hero.name.to_ascii_lowercase());
-            self.revision = self.revision.wrapping_add(1);
-        }
-        self.clear_proposal();
-    }
-    pub(crate) fn proposal(&mut self, actor: u32, target: u32, name: &str) {
-        if actor != 0
-            && actor != target
-            && !name.is_empty()
-            && self
-                .character
-                .as_ref()
-                .is_some_and(|c| c.identity == target)
-        {
-            self.pending_prompt = Some(PendingPrompt::Proposal {
-                id: actor,
-                name: name.into(),
-            });
-            self.revision = self.revision.wrapping_add(1);
-        }
-    }
-    pub(crate) fn dismiss_proposer(&mut self, peer: u32) {
-        if matches!(self.pending_prompt,Some(PendingPrompt::Proposal{id,..}) if id==peer) {
-            self.clear_prompt();
-        }
-    }
-    pub(crate) fn clear_proposal(&mut self) {
-        if self.open_dialog == Some(OpenDialog::Propose) {
-            self.open_dialog = None;
-        }
-        if matches!(self.pending_prompt, Some(PendingPrompt::Proposal { .. })) {
-            self.clear_prompt();
-        }
-    }
     pub fn clear_prompt(&mut self) {
         if self.pending_prompt.take().is_some() {
             self.revision = self.revision.wrapping_add(1);

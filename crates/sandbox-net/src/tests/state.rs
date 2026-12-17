@@ -451,10 +451,14 @@ fn proposals_require_a_named_peer_and_local_recipient() {
     s.proposal(13, 42, "Other");
     s.spouse(13, "Fixture");
     assert!(s.pending_prompt.is_some());
+    s.whisper_profile(&["Other".into(), "13 130 282 #NewGuild # Nobody 12 1".into()]);
     s.spouse(42, "Other");
+    assert_eq!(s.social.whisper_profiles["other"].spouse, "Fixture");
     assert_eq!(s.snapshot().unwrap().character.mate, "Other");
     assert!(s.pending_prompt.is_none());
     s.spouse(42, "无");
+    assert_eq!(s.social.whisper_profiles["other"].spouse, "");
+    assert_eq!(s.social.whisper_profiles["other"].battle_power, 282);
     assert_eq!(s.snapshot().unwrap().character.mate, "无");
     s.pending_prompt = Some(PendingPrompt::FriendRequest {
         id: 13,

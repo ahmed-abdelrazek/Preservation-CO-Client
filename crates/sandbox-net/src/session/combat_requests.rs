@@ -292,19 +292,13 @@ impl Session {
             return Err("Cannot cast while dead".into());
         }
         // The HUD can still have the previous visibility snapshot after a despawn.
-        if matches!(movement.location.map, 1038 | 1039)
-            && target != 0
-            && target != movement.identity
+        if !self
+            .entities
+            .lock()
+            .map_err(|_| "Entity state lock failed")?
+            .spell_target(movement.location.map, movement.identity, target, skill)
         {
-            let visible = self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?;
-            if visible.actor(target).is_none()
-                && !visible.attack_target(movement.location.map, target)
-            {
-                return Err("Target is no longer visible.".into());
-            }
+            return Err("Target is no longer available.".into());
         }
         // Conquer.exe 0x4c4c9e explicitly centers Hercules on the caster.
         let position = if skill == 1115 && target != 0 {

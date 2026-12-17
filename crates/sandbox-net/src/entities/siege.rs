@@ -90,6 +90,24 @@ impl super::Entities {
     pub(crate) fn attack_target(&self, map: u32, id: u32) -> bool {
         self.combat_target(map, id).is_some_and(|t| t.alive)
     }
+    // A queued cast can outlive a despawn, a kill or a gate replacement.
+    // Ground and self casts do not require a visible remote role.
+    pub(crate) fn spell_target(&self, map: u32, hero: u32, id: u32, skill: u16) -> bool {
+        let revive = matches!(skill, 1050 | 1100);
+        if id == 0 || id == hero {
+            return !revive;
+        }
+        if let Some(a) = self.actor(id) {
+            let dead = a.is_ghost()
+                || a.motion == crate::actors::Motion::Dead
+                || a.spawn.flags & 0x20 != 0;
+            // Visible players can have unknown HP. Use their explicit life state.
+            if a.spawn.human() {
+                return dead == revive;
+            }
+        }
+        !revive && self.attack_target(map, id)
+    }
     pub(crate) fn combat_target(&self, map: u32, id: u32) -> Option<Target> {
         if let Some(actor) = self.actor(id) {
             return Some(Target {
@@ -298,6 +316,7 @@ fn training_targets_require_map_profile_and_live_health() {
             raw: vec![],
         }));
         assert!(!entities.attack_target(1039, 42));
+        assert!(!entities.spell_target(1039, 1, 42, 1000));
         let (seq, start, _) = entities.events.back().unwrap();
         let key = (*seq, *start);
         let target = &entities.npcs[&42];
@@ -308,6 +327,9 @@ fn training_targets_require_map_profile_and_live_health() {
             .upsert(super::NpcInfo::decode(&bytes).unwrap())
             .unwrap();
         assert!(entities.attack_target(1039, 42));
+        assert!(entities.spell_target(1039, 1, 42, 1000));
+        assert!(!entities.spell_target(1038, 1, 42, 1000));
+        assert!(!entities.spell_target(1039, 1, 42, 1050));
         assert_eq!(
             entities.npcs[&42].display_health(|_| true),
             Some((3000, 10000))
@@ -320,5 +342,45 @@ fn training_targets_require_map_profile_and_live_health() {
                 .unwrap()
                 .training_target(1039)
         );
+    }
+}
+#[test]
+fn refresh_keeps_death_and_fade_clocks_until_respawn() {
+    let mut world = super::Entities::default();
+    let id = 400_050;
+    let mut spawn = crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
+    spawn.flags = 0x820;
+    spawn.health = 0;
+    world.spawn(spawn.clone()).unwrap();
+    let start = world.actor(id).unwrap().changed;
+    spawn.position = [41, 42];
+    world.spawn(spawn.clone()).unwrap();
+    let refreshed = world.actor(id).unwrap();
+    assert_eq!(refreshed.position, [41, 42]);
+    assert_eq!(refreshed.changed, start);
+    assert_eq!(refreshed.fade_started, Some(start));
+    assert!(!world.spell_target(1002, 1, id, 1050));
+    spawn.flags = 0;
+    spawn.health = 100;
+    world.spawn(spawn).unwrap();
+    assert!(world.actor(id).unwrap().fade_started.is_none());
+    assert!(world.spell_target(1002, 1, id, 1000));
+}
+#[test]
+fn targeted_spells_follow_visible_life_state() {
+    let mut world = super::Entities::default();
+    let id = 1_000_005;
+    let mut spawn = crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
+    spawn.health = 0;
+    for flags in [0, 0x20, 0x400, 0] {
+        spawn.flags = flags;
+        world.spawn(spawn.clone()).unwrap();
+        for skill in [1050, 1100] {
+            assert_eq!(world.spell_target(1002, 1, id, skill), flags != 0);
+            assert!(!world.spell_target(1002, 1, 0, skill));
+        }
+        assert_eq!(world.spell_target(1002, 1, id, 1005), flags == 0);
+        assert!(world.spell_target(1002, 1, 0, 1115));
+        assert!(!world.spell_target(1002, 1, id + 1, 1000));
     }
 }

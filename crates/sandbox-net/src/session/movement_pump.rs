@@ -89,6 +89,40 @@ impl Worker {
                 break;
             };
             let kind = packet::word(&bytes, 2)?;
+            if kind == 1022 && matches!(packet::word(&bytes, 20)?, 2 | 21 | 25) {
+                // Check plaintext before stamp_request encodes spell targets.
+                let snapshot = self
+                    .movement
+                    .lock()
+                    .map_err(|_| "Movement lock failed")?
+                    .snapshot;
+                let spell = packet::word(&bytes, 20)? == 21;
+                let target = packet::dword(&bytes, 12)?;
+                let skill = packet::word(&bytes, 24)?;
+                let valid = {
+                    let entities = self
+                        .entities
+                        .lock()
+                        .map_err(|_| "Entity state lock failed")?;
+                    snapshot.is_some_and(|s| {
+                        if spell {
+                            entities.spell_target(s.location.map, s.identity, target, skill)
+                        } else {
+                            entities.attack_target(s.location.map, target)
+                        }
+                    })
+                };
+                if !valid {
+                    if spell {
+                        self.movement
+                            .lock()
+                            .map_err(|_| "Movement lock failed")?
+                            .casting
+                            .discard();
+                    }
+                    continue;
+                }
+            }
             if kind == 1022 && packet::word(&bytes, 20)? == 21 {
                 let status = self
                     .state

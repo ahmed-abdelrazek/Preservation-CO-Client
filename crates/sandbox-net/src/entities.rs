@@ -389,24 +389,14 @@ impl Entities {
         {
             return Ok(());
         }
-        let max_health = self
-            .actors
-            .get(&spawn.identity)
-            .filter(|a| {
-                spawn.human()
-                    || (a.spawn.name() == spawn.name()
-                        && a.spawn.lookface == spawn.lookface
-                        && a.spawn.level == spawn.level)
-            })
-            .map_or(spawn.health, |a| a.max_health.max(spawn.health));
         let mut actor = crate::actors::Actor::new(spawn, std::time::Instant::now());
-        actor.max_health = max_health;
         if let Some(previous) = self.actors.get(&actor.spawn.identity)
             && previous.spawn.name() == actor.spawn.name()
         {
             actor.team_leader = previous.team_leader;
             actor.team_size = previous.team_size;
             actor.hawk.clone_from(&previous.hawk);
+            actor.refresh_presentation(previous);
         }
         self.actors.insert(actor.spawn.identity, actor);
         self.revision = self.revision.wrapping_add(1);

@@ -479,14 +479,13 @@ impl App {
             self.online_goal = None;
             self.pending_pickup = None;
             self.queued_jump = None;
-            if self
-                .npcs
-                .records
-                .get(&id)
-                .is_some_and(|n| n.combat_object(self.map.id, self.world_ui.pk_mode()))
-            {
+            let Some(npc) = self.npcs.records.get(&id) else {
+                return;
+            };
+            if npc.combat_object(self.map.id, self.world_ui.pk_mode()) {
                 self.engage_target(id);
-            } else {
+            } else if !(self.map.id == 1039 && matches!(npc.kind, 21 | 22) && npc.sort == 17) {
+                // A depleted training target is not a dialog NPC.
                 self.interact_npc(id);
             }
             return;

@@ -157,6 +157,25 @@ impl Actor {
             spawn,
         }
     }
+    pub(crate) fn refresh_presentation(&mut self, previous: &Self) {
+        if self.spawn.lookface != previous.spawn.lookface
+            || self.spawn.level != previous.spawn.level
+        {
+            if self.spawn.human() {
+                self.max_health = self.max_health.max(previous.max_health);
+            }
+            return;
+        }
+        self.max_health = self.max_health.max(previous.max_health);
+        // Refreshing a visible role is not another death or fade onset.
+        if self.fade_started.is_some() && previous.fade_started.is_some() {
+            self.fade_started = previous.fade_started;
+        }
+        if self.motion == Motion::Dead && previous.motion == Motion::Dead {
+            self.changed = previous.changed;
+            self.sequence = previous.sequence;
+        }
+    }
     // A repeated 1014 can match the old spawn bytes after intervening 1005
     // movement or 1105 damage. Compare the live creature as well.
     pub(crate) fn matches_spawn(&self, spawn: &Spawn) -> bool {

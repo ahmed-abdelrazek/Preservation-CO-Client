@@ -211,13 +211,15 @@ fn compose_extra_gem_slots_only_unlock_above_plus_four() {
     };
     let armor_p4 = make_item(1, 130_005, 4);
     let armor_p5 = make_item(2, 130_005, 5);
-    let stone1 = make_item(10, 730_001, 1);
-    let stone2 = make_item(11, 730_001, 1);
-    let stone3 = make_item(12, 730_001, 1);
+    let weak = make_item(9, 730_001, 1);
+    let stone1 = make_item(10, 730_005, 5);
+    let stone2 = make_item(11, 730_005, 5);
+    let stone3 = make_item(12, 730_005, 5);
     let gem1 = make_item(20, 700_001, 0);
     let gem2 = make_item(21, 700_011, 0);
     let owned_p4 = vec![
         armor_p4.clone(),
+        weak.clone(),
         stone1.clone(),
         stone2.clone(),
         stone3.clone(),
@@ -230,6 +232,22 @@ fn compose_extra_gem_slots_only_unlock_above_plus_four() {
         craft_ui.right_click_assign(Panel::Compose, &armor_p4, &owned_p4),
         Ok(true)
     );
+    assert!(
+        craft_ui
+            .right_click_assign(Panel::Compose, &weak, &owned_p4)
+            .is_err()
+    );
+    assert!(
+        craft_ui
+            .assign_drop(
+                Panel::Compose,
+                Action::CraftComposeSlot(1),
+                &weak,
+                &owned_p4
+            )
+            .is_err()
+    );
+    assert_eq!(craft_ui.compose_slots[1], None);
     assert_eq!(
         craft_ui.right_click_assign(Panel::Compose, &stone1, &owned_p4),
         Ok(true)
@@ -328,6 +346,10 @@ fn compose_extra_gem_slots_only_unlock_above_plus_four() {
     );
     assert_eq!(craft_ui.compose_slots[3], Some(20));
     assert_eq!(craft_ui.compose_slots[4], Some(21));
+    let mut changed = owned_p5.clone();
+    changed.iter_mut().find(|i| i.identity == 21).unwrap().raw[38] = 3;
+    craft_ui.prune(&changed);
+    assert_eq!(&craft_ui.compose_slots[3..], &[Some(20), None]);
 
     assert_eq!(
         craft_ui.assign_drop(

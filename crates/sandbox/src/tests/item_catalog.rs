@@ -236,7 +236,7 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
     assert!(profession_meets(15, 10));
     assert!(!profession_meets(12, 15));
 
-    let shield = Item {
+    let shield = || Item {
         name: "SteelShield".into(),
         level: 40,
         price: 1000,
@@ -255,11 +255,16 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
         combat: [0, 0, 10, 0, 0],
         range: 1,
     };
+    let gem = Item {
+        name: "DragonGem".into(),
+        description: "Attack bonus".into(),
+        ..shield()
+    };
     let catalog = Catalog {
         professions: HashMap::from([(20, "Warrior".into())]),
         floor_paths: HashMap::from([(3_900_003, "data/MapItemIcon/3900003.dds".into())]),
         additions: HashMap::new(),
-        items: HashMap::from([(900_003, shield)]),
+        items: HashMap::from([(900_003, shield()), (700013, gem)]),
         shops: HashMap::new(),
         paths: HashMap::from([
             (3_900_003, "data/ItemMinIcon/3900003.dds".into()),
@@ -293,6 +298,12 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
         })
         .unwrap();
     let snap = state.snapshot().unwrap();
+    let gem = catalog.embedded_tooltip(700013, Some(&snap));
+    assert!(gem.iter().any(|l| l.text.contains("DragonGem")));
+    assert!(
+        !gem.iter()
+            .any(|l| l.text.starts_with("Price:") || l.text.starts_with("Dura."))
+    );
     let lines = catalog.offer_tooltip(900_003, 0, Some(&snap));
     let color_of = |prefix: &str| {
         lines

@@ -100,7 +100,35 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         .iter()
         .filter(|p| !p["definitionError"].is_null())
         .count();
-    let report = serde_json::json!({"schema":1,"scope":"All npc.ini standby/blaze/rest/object/texture references and Control.Ani bitmaps","laterPatchSubstitution":false,"renderingParityVerified":false,"npcProfiles":profiles,"files":files,"failedFiles":failures,"failedDefinitions":definitions});
+    // These observed server appearances have no definition to iterate when missing.
+    let missing_npcs: Vec<_> = [324, 939]
+        .into_iter()
+        .filter(|id| npcs.section(&format!("NpcType{id}")).is_none())
+        .collect();
+    let maps = sandbox_data::map::GameMapCatalog::parse(&assets.read("ini/GameMap.dat")?)?;
+    let mut missing_maps = BTreeMap::new();
+    for id in 1712..=1720 {
+        let Some(record) = maps.get(id) else {
+            missing_maps.insert(id, "Missing GameMap.dat entry".to_owned());
+            continue;
+        };
+        let path = record.dmap_path.as_str();
+        if let Err(error) = assets.read(path) {
+            missing_maps.insert(id, format!("{path} ({error})"));
+        }
+    }
+    println!(
+        "Server NPC appearances missing {:?}, unresolved Kunlun maps {:?}",
+        missing_npcs,
+        missing_maps.keys().collect::<Vec<_>>()
+    );
+    let report = serde_json::json!({
+        "schema":2,
+        "scope":"npc.ini references, Control.Ani bitmaps, observed appearances 324 and 939, Kunlun map availability",
+        "missingObservedNpcProfiles": missing_npcs, "unresolvedKunlunMaps":missing_maps,
+        "laterPatchSubstitution":false,"renderingParityVerified":false,
+        "npcProfiles":profiles,"files":files,"failedFiles":failures,"failedDefinitions":definitions
+    });
     serde_json::to_writer_pretty(
         std::fs::OpenOptions::new()
             .write(true)

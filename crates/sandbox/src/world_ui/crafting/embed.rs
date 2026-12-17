@@ -4,6 +4,8 @@ use sandbox_net::{items::Socket, packet::ItemInfo};
 #[derive(Clone, Debug, Default)]
 pub(in crate::world_ui) struct Selection {
     pub(super) gear: Option<u32>,
+    gear_kind: u32,
+    gem_kinds: [u32; 2],
     pub(super) sockets: [u8; 2],
     pub(super) gems: [Option<u32>; 2],
     selected: Option<usize>,
@@ -15,15 +17,18 @@ impl Selection {
             *self = Self::default();
             return;
         };
-        if item.raw[24..26] != self.sockets {
+        if item.kind != self.gear_kind || item.raw[24..26] != self.sockets {
             *self = Self::default();
             return;
         }
-        for gem in &mut self.gems {
+        for (idx, gem) in self.gems.iter_mut().enumerate() {
             if gem.is_some_and(|id| {
-                !owned
-                    .iter()
-                    .any(|i| i.slot == 0 && i.identity == id && super::is_gem(i.kind))
+                !owned.iter().any(|i| {
+                    i.slot == 0
+                        && i.identity == id
+                        && i.kind == self.gem_kinds[idx]
+                        && !i.suspicious()
+                })
             }) {
                 *gem = None
             }
@@ -53,6 +58,7 @@ impl Selection {
                 }
                 *self = Self {
                     gear: Some(item.identity),
+                    gear_kind: item.kind,
                     sockets: [item.raw[24], item.raw[25]],
                     ..Default::default()
                 };
@@ -65,12 +71,45 @@ impl Selection {
                 Socket::select(owned, gear, Some(item.identity), i as u8 + 1)
                     .map_err(|_| "Place a gem in an empty socket.")?;
                 self.gems[i] = Some(item.identity);
+                self.gem_kinds[i] = item.kind;
                 self.selected = None;
             }
             _ => return Ok(false),
         }
         Ok(true)
     }
+}
+#[test]
+fn changes_to_socket_inputs_cancel_only_stale_slots() {
+    let mut gear = ItemInfo {
+        identity: 1,
+        kind: 420239,
+        raw: [0; 44],
+        slot: 0,
+        mode: 1,
+        color: 3,
+    };
+    gear.raw[24] = 255;
+    let gem = ItemInfo {
+        identity: 2,
+        kind: 700013,
+        ..gear.clone()
+    };
+    let mut bag = [gear, gem];
+    let mut selection = Selection::default();
+    selection
+        .assign(Action::CraftMainSlot, &bag[0], &bag)
+        .unwrap();
+    selection
+        .assign(Action::CraftGridSlot(0), &bag[1], &bag)
+        .unwrap();
+    bag[1].kind = 700023;
+    selection.prune(&bag);
+    assert_eq!(selection.gems, [None, None]);
+    assert_eq!(selection.gear, Some(1));
+    bag[0].kind = 420249;
+    selection.prune(&bag);
+    assert_eq!(selection.gear, None);
 }
 impl View {
     pub(in crate::world_ui) fn embedded_kind(&self, action: Action) -> Option<u32> {

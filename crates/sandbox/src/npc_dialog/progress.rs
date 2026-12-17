@@ -70,6 +70,7 @@ fn count(items: &[ItemInfo], stage: Exchange) -> usize {
 }
 
 mod requirements;
+mod trials;
 impl View {
     pub(super) fn display_page(&self) -> Cow<'_, Snapshot> {
         if self.progress.is_empty() {
@@ -96,14 +97,14 @@ impl View {
                 self.progress = text;
                 self.rebuild();
             }
-        } else if !offers(self.page.npc).is_empty()
+        } else if (!offers(self.page.npc).is_empty() || trials::supports(self.page.npc))
             && let Some(status) = &ui.status
         {
             self.materials(&status.items, |id| ui.catalog.name(id));
         }
     }
     fn describe(npc: u32, items: &[ItemInfo], name: impl Fn(u32) -> String) -> String {
-        let mut progress = String::new();
+        let mut progress = trials::describe(npc, items, &name);
         if npc == 30112 {
             let blades = count(items, exchange(410302, 410302, 1, 0));
             progress.push_str(&format!(

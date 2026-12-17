@@ -163,7 +163,42 @@ impl CraftUiState {
                 *slot = None;
             }
         }
-        self.limit_gems(self.compose_gems(owned));
+        if let Some(main) = self.compose_slots[0].and_then(|id| {
+            owned.iter().find(|i| {
+                i.identity == id && sandbox_net::items::composition::usable(i, true).is_ok()
+            })
+        }) {
+            self.refresh_composition(main, owned);
+        } else {
+            self.compose_slots[0] = None;
+            self.limit_gems(0);
+        }
+    }
+
+    fn refresh_composition(&mut self, main: &ItemInfo, owned: &[ItemInfo]) {
+        use sandbox_net::items::composition;
+        self.limit_gems(composition::gem_slots(main));
+        for slot in &mut self.compose_slots[3..] {
+            if slot.is_some_and(|id| {
+                !owned.iter().any(|i| {
+                    i.identity == id
+                        && i.slot == 0
+                        && is_gem(i.kind)
+                        && composition::usable(i, false).is_ok()
+                })
+            }) {
+                *slot = None;
+            }
+        }
+        for slot in &mut self.compose_slots[1..=2] {
+            if let Some(id) = *slot
+                && !owned.iter().any(|i| {
+                    i.identity == id && i.slot == 0 && composition::validate_minor(main, i).is_ok()
+                })
+            {
+                *slot = None;
+            }
+        }
     }
 
     pub fn slot_item_id(&self, panel: Panel, action: Action) -> Option<u32> {
@@ -276,13 +311,18 @@ impl CraftUiState {
                     && !self.compose_slots.contains(&Some(item.identity)) =>
             {
                 self.compose_slots[0] = Some(item.identity);
-                self.limit_gems(sandbox_net::items::composition::gem_slots(item));
+                self.refresh_composition(item, owned);
                 Ok(true)
             }
             (Panel::Compose, Action::CraftComposeSlot(i @ 1..=2))
                 if (is_equipment(item.kind) || is_compose_stone(item.kind))
                     && !self.compose_slots.contains(&Some(item.identity)) =>
             {
+                if let Some(main) = self.compose_slots[0]
+                    .and_then(|id| owned.iter().find(|i| i.identity == id && i.slot == 0))
+                {
+                    sandbox_net::items::composition::validate_minor(main, item)?;
+                }
                 self.compose_slots[i] = Some(item.identity);
                 Ok(true)
             }
@@ -363,33 +403,17 @@ impl CraftUiState {
                 if self.compose_slots.contains(&Some(item.identity)) {
                     return Ok(false);
                 }
-                sandbox_net::items::composition::usable(
-                    item,
-                    self.compose_slots[0].is_none() && is_equipment(item.kind),
-                )?;
-                if self.compose_slots[0].is_none() && is_equipment(item.kind) {
-                    self.compose_slots[0] = Some(item.identity);
-                    self.limit_gems(sandbox_net::items::composition::gem_slots(item));
-                    Ok(true)
+                let index = if self.compose_slots[0].is_none() && is_equipment(item.kind) {
+                    Some(0)
                 } else if is_equipment(item.kind) || is_compose_stone(item.kind) {
-                    if let Some(slot) = self.compose_slots[1..=2].iter_mut().find(|s| s.is_none()) {
-                        *slot = Some(item.identity);
-                        Ok(true)
-                    } else {
-                        Ok(false)
-                    }
+                    (1..=2).find(|&i| self.compose_slots[i].is_none())
                 } else if is_gem(item.kind) {
-                    let end = 3 + self.compose_gems(owned);
-                    if let Some(slot) = self.compose_slots[3..end].iter_mut().find(|s| s.is_none())
-                    {
-                        *slot = Some(item.identity);
-                        Ok(true)
-                    } else {
-                        Ok(false)
-                    }
+                    (3..3 + self.compose_gems(owned)).find(|&i| self.compose_slots[i].is_none())
                 } else {
-                    Ok(false)
-                }
+                    None
+                };
+                let Some(index) = index else { return Ok(false) };
+                self.assign_drop(panel, Action::CraftComposeSlot(index), item, owned)
             }
             _ => Ok(false),
         }

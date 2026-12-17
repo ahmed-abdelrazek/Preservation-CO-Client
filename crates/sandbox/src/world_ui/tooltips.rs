@@ -88,7 +88,7 @@ impl View {
                     .and_then(|s| s.items.iter().find(|i| i.identity == item_id))
                     .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
             } else if let Some(kind) = self.embedded_kind(action) {
-                Some(self.catalog.offer_tooltip(kind, 0, self.status.as_ref()))
+                Some(self.catalog.embedded_tooltip(kind, self.status.as_ref()))
             } else if let Action::Offer(kind) = action {
                 let currency = if let Some(Panel::Shop(id)) = self.panel {
                     self.catalog.shops.get(&id).map_or(0, |s| s.currency)

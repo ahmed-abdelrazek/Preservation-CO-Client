@@ -6,6 +6,23 @@ impl Catalog {
         currency: u32,
         status: Option<&sandbox_net::state::Snapshot>,
     ) -> Vec<TooltipLine> {
+        self.preview_tooltip(kind, Some(currency), status)
+    }
+
+    pub fn embedded_tooltip(
+        &self,
+        kind: u32,
+        status: Option<&sandbox_net::state::Snapshot>,
+    ) -> Vec<TooltipLine> {
+        self.preview_tooltip(kind, None, status)
+    }
+
+    fn preview_tooltip(
+        &self,
+        kind: u32,
+        currency: Option<u32>,
+        status: Option<&sandbox_net::state::Snapshot>,
+    ) -> Vec<TooltipLine> {
         let Some(meta) = self.items.get(&kind) else {
             return vec![TooltipLine {
                 text: self.name(kind),
@@ -25,6 +42,9 @@ impl Catalog {
             return Vec::new();
         };
         let mut lines = self.tooltip(&item, status);
+        let Some(currency) = currency else {
+            return lines;
+        };
         if slot(kind) == 0 {
             lines.insert(
                 1,

@@ -78,6 +78,25 @@ fn composition_subtypes_follow_the_main_item() {
     assert!(!compatible(420239, 510067));
 }
 
+pub fn validate_minor(main: &ItemInfo, item: &ItemInfo) -> Check {
+    usable(item, false)?;
+    let plus = main.raw[28];
+    let level = if (730_001..=730_008).contains(&item.kind) {
+        (item.kind - 730_000) as u8
+    } else {
+        if !compatible(main.kind, item.kind) {
+            return Err("Items of different types can't be composed!");
+        }
+        item.raw[28]
+    };
+    if level < plus.max(1) {
+        return Err(
+            "Each minor item must be at least +1 and match or exceed the main item's bonus.",
+        );
+    }
+    Ok(())
+}
+
 pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
     let find = |id: u32| {
         items
@@ -87,7 +106,6 @@ pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
     };
     let main = find(*ids.first().ok_or("Please put in the main element!")?)?;
     usable(main, true)?;
-    let plus = main.raw[28];
     let count = 3 + gem_slots(main);
     if ids.len() != count {
         return Err(match count {
@@ -101,26 +119,14 @@ pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
             return Err("Select distinct items in your inventory.");
         }
         let item = find(id)?;
-        usable(item, false)?;
         if n > 2 {
+            usable(item, false)?;
             if !super::is_gem(item.kind) {
                 return Err("The minor elements must be gems!");
             }
             continue;
         }
-        let level = if (730_001..=730_008).contains(&item.kind) {
-            (item.kind - 730_000) as u8
-        } else {
-            if !compatible(main.kind, item.kind) {
-                return Err("Items of different types can't be composed!");
-            }
-            item.raw[28]
-        };
-        if level < plus.max(1) {
-            return Err(
-                "Each minor item must be at least +1 and match or exceed the main item's bonus.",
-            );
-        }
+        validate_minor(main, item)?;
     }
     Ok(())
 }

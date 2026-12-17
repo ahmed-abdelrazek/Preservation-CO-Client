@@ -202,3 +202,58 @@ equipment gem count. Image511 and the two control positions now follow
 that count. Replacing the main item clears excess selections only.
 These are UI and validation tests. No additional live composition,
 rebirth, gate destruction or reward transaction was performed.
+
+## Ranking messages and gate repairs
+
+The follow-up rechecked the hashes at the top of this file. Docker REA
+7.1.0 shows MsgServer 0x44f983 iterating ranked entries 1 through 5,
+formatting STR_TOP_LIST_dsd from ini/Cn_Res.ini and sending 1004 via
+0x458669 as SYSTEM to ALLUSERS. The first message uses channel 2108,
+subsequent messages 2109. Keep their order and text. Neither a list
+of local hits nor a guild roster establishes the score.
+
+Conquer 0x4d3bc3 calls 0x4c774e to clear on 2108. Both channels append
+via 0x4c77a7 and reset the display timestamp. 0x4c77fa draws yellow
+text at screen width minus 300, starting at y=5 plus one row, with
+five pixels of spacing and a 60,000 ms inclusive lifetime. The rewrite
+uses the 12px chat font and removes stale rows on transfer or timeout.
+Only the native SYSTEM/ALLUSERS pair is treated as a ranking. The tests
+cover reset, order, bounds and timeout. Live war scoring, font match
+and the interaction with the minimap still need comparison.
+
+Gate NPC responses go through the existing 2031/2032 link check.
+Tasks 5030150–157 and 5030210–216 check ownership via their callers,
+leader rank and 100,000 guild silver. The rewritten confirmation makes
+the price explicit. Tasks 402770–771 and 402790–791 delete the damaged
+gate and create a closed gate at (163,210) or (223,177). The replacement
+1109 supersedes an old gate at that tile even if the old despawn is late.
+The old ID is no longer a combat target. Both the initial projectile
+estimate and the tracked flight use the structure tile when present.
+See the [missile evidence](dec16-combat-crafting-quests.md) for 0x492b93.
+Server tasks 5030160–161 and 5030220–221 use an open appearance and
+100 life after damage. Do not assume zero HP is the new appearance,
+change collision from an estimated hit or charge the guild locally.
+
+## Rebirth, composition and sharing follow-up
+
+* First rebirth options 9519141–144 lead to the two branches and help.
+  9519153 and 9519163 lead to 5100100, which checks two free spaces.
+  5100101 checks item 721259. 5100110–151 check final promotion and
+  level, with 110 for job 135. Ordinary 303650 checks three spaces.
+  The display distinguishes both and preserves the offered link on the
+  confirmation. Actions 5100245–251 recheck the stone and perform the
+  equipment selection server-side on the tested script path. This pass
+  inspected the scripts without performing a live blessed rebirth.
+* In MsgServer 0x46ad54, the non-weapon branch compares both equipment
+  subtypes via 0x4513ae (item ID modulo 1,000,000 divided by 1,000).
+  The bow check 0x426736 and 0x4285e1 with 0x45134b further restrict
+  main families 500 and 421 respectively. The restrictions are directional.
+  Stones bypass the subtype check. Both UI confirmation and the session
+  use the same validator before submitting 2036. Client comparisons
+  at 0x41b2eb and 0x41b6b4 are documented in the composition notes.
+* The mentor panel now respects explicit 2066/6 removal even when
+  2066/1 still lists a positive share. The roster fallback is limited
+  to an online mentor. A late 2065/16 for a different mentor cannot
+  remove the current fallback icon. See [sharing](nobility-social.md)
+  for Guide 0x100010f8 and Conquer 0x4c7d66. No combat bonus is applied
+  locally. Verification in this pass used packet fixtures only.

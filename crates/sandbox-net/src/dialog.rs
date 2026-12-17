@@ -285,17 +285,26 @@ impl Conversation {
                     let prompt = next.text.replace('~', " ");
                     let action = match prompt.trim() {
                         "The gate has been damaged. Do you want to fix it?" => {
+                            next.text = "Repair the damaged gate for 100,000 guild silver?".into();
                             Some("Repair for 100,000 guild silver")
                         }
                         "Do you want to close the gate?" => Some("Close the gate"),
                         "Do you want to get into the gang map?"
-                        | "Are you going to join the gang?" => Some("Enter the guild grounds"),
+                        | "Are you going to join the gang?" => {
+                            next.text = "What would you like to do at the guild gate?".into();
+                            Some("Enter the guild grounds")
+                        }
                         _ => None,
                     };
                     if let Some(label) = action {
                         for (_, option) in &mut next.options {
-                            if option.trim() == "Yeah." {
-                                *option = label.into();
+                            match option.replace('~', " ").trim() {
+                                "Yeah." => *option = label.into(),
+                                "Open the gate." => *option = "Open the gate".into(),
+                                "No, I'm just passing by." | "No, I'm fine." => {
+                                    *option = "Cancel".into()
+                                }
+                                _ => {}
                             }
                         }
                     }

@@ -86,6 +86,21 @@ pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> 
     };
     let free = 40usize.saturating_sub(s.items.iter().filter(|i| i.slot == 0).count());
     match (npc, stat(23)) {
+        (1550, _) => {
+            let held = |id| {
+                s.items
+                    .iter()
+                    .filter(|i| i.slot == 0 && i.kind == id)
+                    .count()
+            };
+            format!(
+                "\nIn your bag\n{} {}/12, {} {}/7",
+                name(1088000),
+                held(1088000),
+                name(1200006),
+                held(1200006)
+            )
+        }
         (30156, _) => format!(
             "\nBuy: {}, 300,000 silver.\nUpgrade: {}, 500,000 silver.",
             item(721170),

@@ -108,6 +108,30 @@ fn server_service_pages_keep_their_links_input_limits_and_scope() {
     let mut c = Conversation::default();
     for (service, prompt, option, expected) in [
         (
+            Service::HillSeal,
+            "Are you sure you want to open the seal and call the mountain boy?",
+            "Yeah.",
+            "Summon HillSpirit",
+        ),
+        (
+            Service::Rebirth,
+            "Will you be willing to be reborn as a soldier, with cyclones and blood and new XP-skilled iron cloths?",
+            "I~do.",
+            "Choose Warrior",
+        ),
+        (
+            Service::Trojan,
+            "The career of warriors is a battle warrior, and the advantages of life are more obvious. What, promotion? If you have notlearned the xp skills, you can now study.",
+            "Promotion",
+            "Promote to VeteranTrojan",
+        ),
+        (
+            Service::Trojan,
+            "Congratulations, Your Excellency, who is now a warrior of all ages, and as long as you continue to work, you will achieve agreat deal.",
+            "Thank~you.",
+            "Thank~you.",
+        ),
+        (
             Service::Trojan,
             "The promotion to the battle warrior requires strength. 60 Above, smart. 25 Above, physical. 25 You have to do more than that ifyou don't meet your demands.",
             "Got~it.",
@@ -206,6 +230,34 @@ fn gate_contact_waits_for_an_actual_page_and_expires_only_if_unanswered() {
     c.begin_gate(now, &gate);
     c.gate_update(105199, 163, 210, 251);
     assert!(!c.gate_unanswered(now + Duration::from_secs(10)));
+}
+#[test]
+fn gate_entry_and_rotation_use_different_server_links() {
+    let mut c = Conversation::default();
+    c.begin(105151, 0);
+    c.begin_gate(
+        std::time::Instant::now(),
+        &crate::packet::NpcInfo::fixture(105151, 223, 177, 277, 26),
+    );
+    c.receive(message(1, 0, "Are you going to join the gang?"))
+        .unwrap();
+    for (link, label) in [
+        (0, "Yeah."),
+        (1, "Open~the~gate."),
+        (255, "No,~I'm~just~passing~by."),
+    ] {
+        c.receive(message(2, link, label)).unwrap();
+    }
+    c.receive(message(100, 255, "")).unwrap();
+    assert_eq!(
+        c.view.options,
+        [
+            (0, "Enter the guild grounds".into()),
+            (1, "Open the gate".into()),
+            (255, "Cancel".into())
+        ]
+    );
+    c.reply(c.view.revision, 1, "").unwrap();
 }
 #[test]
 fn repair_cost_only_appears_for_the_offered_gate_action() {

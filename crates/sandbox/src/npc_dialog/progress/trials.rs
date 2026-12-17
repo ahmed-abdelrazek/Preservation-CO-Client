@@ -38,7 +38,8 @@ pub(super) fn describe(npc: u32, items: &[ItemInfo], name: &impl Fn(u32) -> Stri
     let stage = if npc == 3608 {
         "stage 3"
     } else {
-        "stage 1 or later"
+        // 5031743, 5031803, 5031863 and 5031923 route >= 1 to refusal.
+        "stage 0"
     };
     let mut text = format!(
         "\nRequires level 120, one rebirth and {stage}.\nSummoning {boss} consumes one of each. In your bag"
@@ -76,6 +77,8 @@ fn seals_follow_bag_changes_without_claiming_completion() {
         assert!(!hint.contains("722721"));
     }
     assert!(show(3603, item.clone()).contains("nine steps"));
-    assert!(show(3605, item.clone()).contains("stage 1 or later"));
+    for npc in [3605, 3606, 3607, 3609] {
+        assert!(show(npc, item.clone()).contains("stage 0"));
+    }
     assert!(show(3608, item).contains("stage 3"));
 }

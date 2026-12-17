@@ -74,6 +74,14 @@ impl View {
         let knob = self.chat_slider_knob_rect();
         let ceiling = knob[1] + knob[3];
         let font = crate::labels::chat_row_font().unwrap_or_else(|_| self.font.clone());
+        // 0x4c77fa uses a 300px right inset and a five-pixel row gap.
+        for (index, row) in s.social.score_rows.iter().enumerate() {
+            let pos = [
+                (image.width() as f32 - 300.).max(0.),
+                22. + index as f32 * 17.,
+            ];
+            crate::labels::write_chat(image, &font, row, pos, 12., [255, 255, 0]);
+        }
         if let Some(msg) = s.broadcasts.last() {
             let y = self.broadcast_row_y();
             if self.social_ui.highlighted_row == Some(self.chat_lines) {

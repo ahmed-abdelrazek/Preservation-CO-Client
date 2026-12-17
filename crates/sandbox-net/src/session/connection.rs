@@ -369,6 +369,7 @@ impl Worker {
                             .lock()
                             .map_err(|_| "Character state lock failed")?;
                         state.clear_team_locations();
+                        state.clear_scores();
                         state.clear_proposal();
                         state.storage_clear();
                         state.training = Default::default();

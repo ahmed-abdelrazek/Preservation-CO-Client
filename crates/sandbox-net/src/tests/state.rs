@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn rankings_replace_append_and_expire_outside_chat() {
+    let mut s = State::default();
+    let row = |channel, text: &str| crate::creation::Talk {
+        sender_lookface: 0,
+        sender: "SYSTEM".into(),
+        recipient: "ALLUSERS".into(),
+        message: text.into(),
+        channel,
+        color: 0xffffff,
+        trailer: vec![],
+    };
+    s.talk(row(2108, "1.~Guild")).unwrap();
+    for _ in 0..6 {
+        s.talk(row(2109, "Other")).unwrap();
+    }
+    assert!(s.messages.is_empty());
+    assert_eq!(s.social.score_rows.len(), 5);
+    assert_eq!(s.social.score_rows[0], "1. Guild");
+    s.talk(row(2108, "New")).unwrap();
+    let at = s.scores_updated.unwrap();
+    s.expire_scores(at + std::time::Duration::from_secs(60));
+    assert_eq!(s.social.score_rows, ["New"]);
+    s.expire_scores(at + std::time::Duration::from_millis(60001));
+    assert!(s.social.score_rows.is_empty());
+    s.talk(row(2108, "Next")).unwrap();
+    s.clear_scores();
+    assert!(s.scores_updated.is_none() && s.social.score_rows.is_empty());
+}
+#[test]
 fn sent_lines_consume_one_matching_echo_without_hiding_repeated_messages() {
     let mut state = State::default();
     let message = |sender: &str| crate::creation::Talk {

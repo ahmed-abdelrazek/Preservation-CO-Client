@@ -209,6 +209,7 @@ impl WhisperProfile {
 }
 #[derive(Clone, Debug, Default)]
 pub struct SocialLists {
+    pub score_rows: Vec<String>,
     pub guild_names: BTreeMap<u32, String>,
     pub mentor_power: Option<(u32, u32)>,
     pub contribution: crate::nobility::Ranking,
@@ -225,6 +226,7 @@ pub struct SocialLists {
 
 impl SocialLists {
     pub fn clear(&mut self) {
+        self.score_rows.clear();
         self.board_body = None;
         self.contribution = Default::default();
         self.friends.clear();

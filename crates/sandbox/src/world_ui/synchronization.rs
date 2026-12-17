@@ -184,6 +184,8 @@ impl View {
                 || old.social.partners != status.social.partners
                 || old.pending_prompt != status.pending_prompt
                 || old.pk_mode != status.pk_mode
+                || old.social.score_rows != status.social.score_rows
+                || old.social.mentor_power != status.social.mentor_power
                 || old.messages != status.messages
                 || old.system_notices != status.system_notices
                 || old.broadcasts != status.broadcasts

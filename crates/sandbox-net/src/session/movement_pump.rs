@@ -52,6 +52,7 @@ impl Worker {
                 .map_err(|_| "Character state lock failed")?;
             let now = Instant::now();
             state.expire_listings(now)?;
+            state.expire_scores(now);
             (state.expire_xp(now), state.due_ghost_request(now))
         };
         if let Some(mut action) = xp_clear {

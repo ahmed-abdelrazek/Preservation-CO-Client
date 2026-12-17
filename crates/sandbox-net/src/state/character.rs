@@ -32,6 +32,7 @@ impl State {
         self.revive_started = None;
         self.weather = None;
         self.social.clear();
+        self.scores_updated = None;
         self.team.clear();
         self.trade.clear();
         self.booth.clear();

@@ -1,5 +1,31 @@
 use super::*;
 impl State {
+    pub(crate) fn clear_scores(&mut self) {
+        self.scores_updated = None;
+        if !self.social.score_rows.is_empty() {
+            self.social.score_rows.clear();
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+    pub(crate) fn expire_scores(&mut self, now: std::time::Instant) {
+        // Conquer 0x4c77fa draws through elapsed millisecond 60,000.
+        if self
+            .scores_updated
+            .is_some_and(|at| now.saturating_duration_since(at).as_millis() > 60_000)
+        {
+            self.clear_scores();
+        }
+    }
+    fn score_row(&mut self, first: bool, text: String) {
+        if first {
+            self.clear_scores();
+        }
+        if !text.is_empty() && self.social.score_rows.len() < 5 {
+            self.social.score_rows.push(text);
+            self.scores_updated = Some(std::time::Instant::now());
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
     pub(crate) fn invalidate_queue(&mut self) {
         self.queue.clear();
         self.revision = self.revision.wrapping_add(1);
@@ -153,6 +179,10 @@ impl State {
         let text = talk.message.replace('~', " ");
         if text.len() > 2048 {
             return Err("Excessive server message".into());
+        }
+        if matches!(talk.channel, 2108 | 2109) && talk.system() {
+            self.score_row(talk.channel == 2108, text);
+            return Ok(());
         }
         if talk.channel == 2005 {
             return self.push_system_notice(text);

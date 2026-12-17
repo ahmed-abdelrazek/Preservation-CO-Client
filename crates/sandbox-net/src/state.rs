@@ -150,6 +150,7 @@ const LUCKY_FLAGS: u64 = 0xC000_0000;
 #[derive(Default)]
 pub struct State {
     pub(crate) training: crate::session::training::Training,
+    scores_updated: Option<std::time::Instant>,
     team_scan: Option<std::time::Instant>,
     team_requests: BTreeMap<(u32, u32), std::time::Instant>,
     status_icons: BTreeMap<u32, StatusIcon>,

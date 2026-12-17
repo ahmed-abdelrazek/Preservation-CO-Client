@@ -33,8 +33,8 @@ fn request(action: u16) -> Vec<u8> {
 impl Training {
     fn receive(&mut self, b: &[u8]) -> Result<Option<Vec<u8>>> {
         let event = match packet::word(b, 2)? {
-            2044 if b.len() == 12 => {
-                packet::sized(b, 2044, 12)?;
+            2044 if matches!(b.len(), 12 | 16) => {
+                packet::sized(b, 2044, b.len())?;
                 match packet::word(b, 4)? {
                     0 if !self.starting => TrainingEvent::Offer(Offer::Start(packet::dword(b, 8)?)),
                     1 if self.starting => TrainingEvent::Logout,
@@ -46,8 +46,8 @@ impl Training {
                     _ => return Ok(None),
                 }
             }
-            2043 if b.len() == 16 => {
-                packet::sized(b, 2043, 16)?;
+            2043 if matches!(b.len(), 16 | 20) => {
+                packet::sized(b, 2043, b.len())?;
                 TrainingEvent::Offer(Offer::Settle {
                     trained: packet::word(b, 4)?,
                     remaining: packet::word(b, 6)?,
@@ -154,8 +154,8 @@ mod tests {
         let mut t = Training::default();
         t.receive(&request(1)).unwrap();
         assert_eq!(t.event, None);
-        let mut b = request(0);
-        b[8..12].copy_from_slice(&900u32.to_le_bytes());
+        let b = [16, 0, 252, 7, 0, 0, 0, 0, 132, 3, 0, 0, 0, 0, 0, 0];
+        assert!(t.receive(&b[..12]).is_err());
         t.receive(&b).unwrap();
         let o = Offer::Start(900);
         assert_eq!(t.event.take(), Some(TrainingEvent::Offer(o)));
@@ -181,6 +181,24 @@ mod tests {
         assert!(t.submit(None, |_| panic!("duplicate request")).is_err());
         t.receive(&request(1)).unwrap();
         assert_eq!(t.event, Some(TrainingEvent::Logout));
+    }
+    #[test]
+    fn server_preview_with_allocation_tail() {
+        let mut t = Training::default();
+        let b = [
+            20, 0, 251, 7, 0, 0, 132, 3, 100, 0, 0, 0, 86, 155, 112, 0, 0, 0, 0, 0,
+        ];
+        assert!(t.receive(&b[..16]).is_err());
+        assert!(t.receive(&b).unwrap().is_none());
+        assert_eq!(
+            t.event,
+            Some(TrainingEvent::Offer(Offer::Settle {
+                trained: 0,
+                remaining: 900,
+                level: 100,
+                fraction: 0x709b56
+            }))
+        );
     }
     #[test]
     fn preview_does_not_claim_rewards() {

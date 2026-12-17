@@ -31,7 +31,7 @@ GameServer adapter_cfg.ini Module1 registers Training.dll. The main
 Conquer 0x4e09b6, 0x4e0a11 and the 2043 receiver near 0x4e4ab4.
 
 * Exit button 1463 at 0x41e00c checks blessing and calls 0x4aaabb. Type
-  2044 is 12 bytes, with u16 action at 4 and u32 data at 8. Action 0 asks
+  2044 requests are 12 bytes, with u16 action at 4 and u32 data at 8. Action 0 asks
   for time. Training 0x100016fb caps the accumulated units at 90 and
   multiplies by ten minutes. Client 0x41e3eb shows the returned time.
 * Explicit confirmation sends action 1 (0x4aaa5c). Server 0x10001a21
@@ -40,13 +40,23 @@ Conquer 0x4e09b6, 0x4e0a11 and the 2043 receiver near 0x4e4ab4.
   returns the rewrite to login.
 * OfflineTGAdmin 3836 on map 601, task 1214000, uses action 1046 data 44.
   Client 0x4c1244 and 2044 action 2 call 0x4aab5f to request a calculation
-  (action 3). Training 0x10001632 supplies a 16-byte 2043 with u16 trained
+  (action 3). Training 0x10001632 supplies a 2043 with u16 trained
   minutes, remaining minutes and projected level at 4, 6, 8, plus u32
   fractional level in ten-millionths at 12. Client 0x44514f compares that
   result with level plus current EXP divided by required EXP.
 * Accepting sends action 4 via 0x4aab0d. Training 0x100018ab rechecks
   training, computes rewards, updates remaining time and relocates the
   character. Cancel sends nothing. No client-side XP grant or CP purchase.
+
+December 17 isolated server check. The live 2044 start offer was 16 bytes
+and the 2043 preview was 20 bytes. Both have four trailing bytes beyond
+the earlier 12 and 16 byte fixtures. Accept those two sizes per type with
+an exact header length check. The server returned 900 minutes, acknowledged
+start and placed the character on 601 after reconnect. Contacting 3836
+returned a projection of level 100 plus 7379798 ten-millionths with zero
+trained minutes and 900 remaining. Confirming returned the character to
+1002 (397,393) with EXP unchanged at 50471869. A positive award still
+needs a longer run.
 
 GUI 285 uses PublicInfoBG, ExeConfirm01, ExerciseHelp01 and ExeCancel.
 Control 1665 at 0x41e334 calls 0x4aaa5c. Control 1664 cancels.
@@ -60,7 +70,7 @@ retains the offer only while it is still valid for the active session.
 Controls 1180 and 1478 use 0x4450d7 (StrRes 11003), 1465 uses 0x44510a
 (collection), and 1479 uses 0x445122 (0x464 selector 0x79, argument 3).
 Continue returns to login without requesting settlement. The exact OS
-window transition and live training persistence still need comparison.
+window transition still needs comparison.
 
 ## Team targeting and RapidFire
 

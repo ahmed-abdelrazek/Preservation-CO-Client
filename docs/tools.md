@@ -220,7 +220,7 @@ frame/contact-sheet evidence under private-validation. See
 | scripts/linux/ | Bash equivalents for Debian, Ubuntu, Fedora, Arch and Bazzite |
 | tools/client-tools/ | Rust importer, reference checker, asset/DAT auditors, ZIP writer, REA JSON validator, lab network probes, SQL baseline and server-catalog tools, and the localization, market and monster review utilities |
 | tools/Dockerfile.rust | Rust 1.100.1, Linux libraries and Windows GNU/MSVC target support |
-| tools/rea/Dockerfile | Pinned REA/rea-agents 7.1.0, Ghidra 12.2, Java, Node and archive-inspection environment |
+| tools/rea/Dockerfile | Pinned REA/rea-agents 7.2.0, Ghidra 12.2, Java, Node and archive-inspection environment |
 | tools/source-package.txt | Explicit public source-package allowlist |
 | assets/5065/ | Imported original game installation, ignored |
 | references/ | Imported tools/source/server/archive/cache inputs, ignored |
@@ -407,10 +407,10 @@ Decompile/decompile, Function/function and Xrefs/xrefs use Ghidra;
 Imports/imports reads PE imports directly. Function returns a complete dossier
 including instructions; Xrefs accepts an address, while Trace searches literals.
 Search is literal. For advanced regex, mapping, instruction, bulk-export or
-archive work use the [REA 7.1.0 CLI](https://github.com/morluto/rea/blob/rea-agents-7.1.0/docs/getting-started/cli.md)
+archive work use the [REA 7.2.0 CLI](https://github.com/morluto/rea/blob/rea-agents-7.2.0/docs/getting-started/cli.md)
 inside the local image. Addresses above belong to the executable in the audit.
 
-The image is preservation-co-rea:7.1.0 and its maintained recipe is here.
+The image is preservation-co-rea:7.2.0 and its maintained recipe is here.
 The `rea` and `rea-agents` commands come from the same pinned npm package.
 See [REA version and local documentation](rea.md) for the release identity,
 offline docs/workflow snapshot and version-specific evidence paths.

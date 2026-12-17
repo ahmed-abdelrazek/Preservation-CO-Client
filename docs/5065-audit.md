@@ -453,12 +453,12 @@ uses no container network, and retains separate hash-keyed 5065 checkpoints:
 ./scripts/windows/rea.ps1 -BinaryPath 'assets/5065/Conquer.exe' -Action Decompile -Query 0x004e34ce
 ```
 
-Read [REA 7.1.0's documentation](https://github.com/morluto/rea/blob/rea-agents-7.1.0/README.md)
+Read [REA 7.2.0's documentation](https://github.com/morluto/rea/blob/rea-agents-7.2.0/README.md)
 for the CLI/provider model. Keep raw decompilation and game files in ignored local
 storage; the report and tools contain no bundled game assets.
-The maintained toolchain has since moved to REA/rea-agents 7.1.0; see
+The maintained toolchain has since moved to REA/rea-agents 7.2.0; see
 [the current tool guide](rea.md). Earlier analysis observations above remain
-attributed to 6.10.1 rather than being relabeled as fresh 7.1.0 evidence.
+attributed to 6.10.1 rather than being relabeled as fresh 7.2.0 evidence.
 
 ## Verification results
 

@@ -1,4 +1,5 @@
 use crate::{chase::Target, combat::Event};
+mod attributes;
 
 impl super::NpcInfo {
     /// Visual target only. Keep the 1109 anchor for reach and server requests.
@@ -27,6 +28,13 @@ impl super::Entities {
     // Preserve the wire bytes. Use closed terrain for picking and movement.
     // See docs/dec17-gates-trials.md for the observed crossing and limits.
     pub(crate) fn world_npc(&mut self, map: u32, mut npc: super::NpcInfo) -> crate::Result<()> {
+        if map == 1039
+            && matches!(npc.kind, 21 | 22)
+            && npc.sort == 17
+            && let Some((0, max)) = npc.siege_hp
+        {
+            npc.siege_hp = Some((max, max));
+        }
         if map == 1038
             && (npc.kind, npc.sort, npc.x, npc.y) == (26, 21, 163, 210)
             && let Some((life, 10_000_000)) = npc.siege_health()
@@ -142,16 +150,28 @@ impl super::Entities {
             alive: hp > 0,
         })
     }
-    pub(super) fn siege_damage(&mut self, event: &Event, now: std::time::Instant) {
+    pub(crate) fn training_stake(&self, map: u32, target: u32) -> bool {
+        self.npcs
+            .get(&target)
+            .is_some_and(|npc| npc.kind == 21 && npc.training_target(map))
+    }
+    pub(super) fn siege_damage(&mut self, map: u32, event: &Event, now: std::time::Instant) {
         let key = (self.event_sequence.wrapping_add(1), now);
         let mut hit = |id: u32, value: u32| {
             let Some(npc) = self.npcs.get_mut(&id) else {
                 return;
             };
-            if let Some((hp, _)) = npc.siege_hp.as_mut() {
-                let delta = (*hp).min(value);
-                *hp -= delta;
-                if delta > 0 && matches!(event, Event::Spell(_)) {
+            let training = npc.training_target(map);
+            if let Some((hp, max)) = npc.siege_hp.as_mut() {
+                let before = *hp;
+                *hp = before.saturating_sub(value);
+                // Training objects refill in place. Never carry excess damage
+                // into the next bar or apply this rule to guild structures.
+                if training && *hp == 0 {
+                    *hp = *max;
+                }
+                let delta = i64::from(before) - i64::from(*hp);
+                if delta != 0 && matches!(event, Event::Spell(_)) {
                     if npc.impacts.len() >= 64 {
                         npc.impacts.pop_front();
                     }
@@ -161,6 +181,14 @@ impl super::Entities {
         };
         match event {
             Event::Interaction(p) if matches!(p.kind, 2 | 25) => hit(p.target, p.value),
+            Event::Interaction(p) if p.kind == 14 && map == 1039 => {
+                if let Some(npc) = self.npcs.get_mut(&p.target)
+                    && npc.training_target(map)
+                    && let Some((hp, max)) = npc.siege_hp.as_mut()
+                {
+                    *hp = *max;
+                }
+            }
             Event::Spell(p) if !self.heal_skills.contains(&p.skill) => {
                 for &(id, value, _) in &p.targets {
                     hit(id, value);
@@ -288,7 +316,7 @@ fn siege_npc_is_targetable_only_while_visible_on_the_war_map() {
     }
 }
 #[test]
-fn training_targets_require_map_profile_and_live_health() {
+fn training_targets_refill_without_losing_visibility_or_missile_timing() {
     let mut entities = super::Entities::default();
     for (kind, look) in [(21u16, 1507u16), (22, 437)] {
         let mut bytes = [0u8; 28];
@@ -306,28 +334,48 @@ fn training_targets_require_map_profile_and_live_health() {
         }
         let npc = super::NpcInfo::decode(&bytes).unwrap();
         assert!(npc.training_target(1039));
-        entities.upsert(npc).unwrap();
+        entities.world_npc(1039, npc).unwrap();
+        assert_eq!(entities.training_stake(1039, 42), kind == 21);
+        assert!(!entities.training_stake(1038, 42));
         assert!(!entities.attack_target(1038, 42));
         assert_eq!(
             entities.combat_target(1039, 42).unwrap().position,
             [462, 512]
         );
-        entities.combat(Event::Spell(crate::combat::SpellEffect {
-            actor: 123,
-            skill: 1000,
-            level: 0,
-            position: [462, 512],
-            source_position: None,
-            targets: vec![(42, 5237, 0)],
-            raw: vec![],
-        }));
-        assert!(!entities.attack_target(1039, 42));
-        assert!(!entities.spell_target(1039, 1, 42, 1000));
+        entities.combat_on_map(
+            1039,
+            Event::Spell(crate::combat::SpellEffect {
+                actor: 123,
+                skill: 1000,
+                level: 0,
+                position: [462, 512],
+                source_position: None,
+                targets: vec![(42, 5237, 0)],
+                raw: vec![],
+            }),
+        );
+        assert!(entities.attack_target(1039, 42));
+        assert!(entities.spell_target(1039, 1, 42, 1000));
         let (seq, start, _) = entities.events.back().unwrap();
         let key = (*seq, *start);
         let target = &entities.npcs[&42];
         assert_eq!(target.display_health(|k| k == key), Some((5237, 10000)));
-        assert_eq!(target.display_health(|_| false), Some((0, 10000)));
+        assert_eq!(target.display_health(|_| false), Some((10000, 10000)));
+        let mut p =
+            crate::combat::Interaction::decode(&crate::combat::attack(1, 42, [462, 511]).unwrap())
+                .unwrap();
+        for (action, damage, expected) in [(2, 11000, 10000), (14, 1, 10000), (25, 250, 9750)] {
+            p.kind = action;
+            p.value = damage;
+            entities.combat_on_map(1039, Event::Interaction(p.clone()));
+            assert_eq!(entities.npcs[&42].siege_health(), Some((expected, 10000)));
+        }
+        bytes[12..14].fill(0);
+        entities
+            .world_npc(1039, super::NpcInfo::decode(&bytes).unwrap())
+            .unwrap();
+        assert_eq!(entities.npcs[&42].siege_health(), Some((10000, 10000)));
+        assert_eq!(&entities.npcs[&42].raw[12..16], &[0; 4]);
         bytes[12..14].copy_from_slice(&3000u16.to_le_bytes());
         entities
             .upsert(super::NpcInfo::decode(&bytes).unwrap())

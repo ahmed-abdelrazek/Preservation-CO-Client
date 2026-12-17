@@ -1,6 +1,26 @@
 use super::*;
 #[path = "jump_walls.rs"]
 mod jump_walls;
+
+#[test]
+fn training_ground_accepts_the_server_entry_and_nearby_stakes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/GameMap.dat").exists() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let map = Map::load(&mut assets, 1039).unwrap();
+    assert_eq!((map.data.width, map.data.height), (560, 560));
+    let steps = [std::time::Duration::from_millis(300); 4];
+    let spawn = [544, 475];
+    let player = Player::new(&map, Some(spawn), steps).unwrap();
+    assert_eq!(player.cell(), spawn);
+    for (x, y) in [(532, 462), (514, 460)] {
+        assert!(map.data.cell(x, y).is_some());
+    }
+    assert!(Player::new(&map, Some([560, 475]), steps).is_err());
+}
+
 #[test]
 fn destination_snapshot_before_map_install_keeps_the_old_pose_but_bad_same_map_coordinates_fail() {
     use sandbox_data::{

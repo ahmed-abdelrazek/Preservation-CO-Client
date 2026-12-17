@@ -127,6 +127,30 @@ fn late_walk_cannot_restart_a_killed_creature() {
     }
 }
 #[test]
+fn remote_revival_waits_for_both_human_form_and_living_flags() {
+    let start = Instant::now();
+    for clear_flags_first in [true, false] {
+        let mut a = Actor::new(Spawn::decode(&spawn_packet(1_000_055)).unwrap(), start);
+        a.status_flags(0x20, start);
+        a.status_flags(0x400, start);
+        assert_eq!(a.motion, Motion::Idle);
+        a.update_form(0x400, 980_001_003, start);
+        if clear_flags_first {
+            a.status_flags(0, start);
+        } else {
+            a.update_form(0x400, 1003, start);
+        }
+        assert!(a.is_ghost());
+        assert_ne!(a.motion, Motion::Revive);
+        let end = start + std::time::Duration::from_secs(25);
+        a.update_form(0, 1003, end);
+        assert_eq!(a.motion, Motion::Revive);
+        let seq = a.sequence;
+        a.status_flags(0, end + std::time::Duration::from_secs(1));
+        assert_eq!((a.sequence, a.changed), (seq, end));
+    }
+}
+#[test]
 fn ghost_status_and_transform_float_instead_of_lying_dead() {
     let now = Instant::now();
     let mut raw = spawn_packet(1_000_055);

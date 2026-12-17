@@ -53,7 +53,9 @@ pub fn progress(distance: f32, elapsed: f32) -> Option<f32> {
     if whole >= MAXIMUM_FRAMES {
         return None;
     }
-    let next = covered + step(whole + 1) * position.fract();
+    // Interpolate between tick endpoints. An oversized last step must not
+    // despawn the missile before the impact tick used by numbers and sounds.
+    let next = covered + step(whole + 1).min(distance - covered) * position.fract();
     (next < distance).then_some(next / distance)
 }
 

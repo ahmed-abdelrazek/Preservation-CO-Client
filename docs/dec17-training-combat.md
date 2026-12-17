@@ -15,6 +15,26 @@ following their exports. Raw evidence remains under private-validation.
 
 ## Training Ground
 
+### Map selection and the entry tile
+
+The supplied client and server disagree on map 1039. The client's
+ini/GameMap.dat names map/map/playground.DMap (496 by 496). The
+server's ini/GameMap.dat and GameMap.ini both specify map/map/target.DMap
+(560 by 560). Both catalogs use 256-pixel puzzle tiles. The supplied
+client includes target.DMap, map/puzzle/target.pul and the corresponding
+MiniMap.Ani section 1039 pointing to data/MiniMap/target.jpg.
+
+Server action 16222 and the [recorded transfer](dec17-online-followup.md)
+place the player at (544,475). That X coordinate is outside playground.
+The earlier packet probe did not load the graphical map. The shared map
+loader now resolves the specific 1039 playground entry to the client's
+target.DMap, retaining the server map ID and exact coordinates. This
+compatibility rule does not change either original catalog. All normal
+collision and bounds checks still apply. The two target files have
+different hashes, but both grids mark the spawn accessible.
+
+### Attack targets
+
 The supplied cq_dynanpc table places 416 stakes (type 21) and 416
 magic targets (type 22) in map 1039. Examples include look 1507 at
 (40,114) and 437 at (462,512), both sort 17. The ordinary NPC catalog
@@ -27,8 +47,8 @@ and can lead to the 1014 builder at 0x46e39c. The 1109 builder
 20, position to 16/18 and the two life values to 8/12. Other branches
 can use 0x482ce2. Conquer 0x4e5fdb has a general NPC fallback for
 these types. The Rust decoder now accepts 1109 types 21 and 22.
-Combat requires the training map, sort 17 and a valid positive HP
-pair. A booth's extra words never become target life.
+Combat requires the training map, sort 17 and a valid HP pair with
+a positive maximum. A booth's extra words never become target life.
 
 Left click reuses approach, reach and attack scheduling. Targeted
 offensive magic reuses range and learned-skill checks. Ground,
@@ -37,8 +57,30 @@ the latest visibility before queuing a targeted cast. Training does
 not locally grant skill experience, proficiency or rewards.
 The [second disposable character](dec17-online-followup.md#second-disposable-character)
 confirmed physical stake damage, repeated Thunder hits against a magic
-target and Boxing level 1. Reset timing and experience rates remain open.
+target and Boxing level 1. Experience rates remain open.
 No physical versus magic exclusion was inferred from the two names.
+
+### Keeping the same stake targeted
+
+On the isolated original server a 250-point hit against stake 100339
+with 61 HP produced 1022 action 14. On returning, the same ID had
+10,000 HP. A single ordinary attack then left it at 9,750 without
+further hits. Conquer's 1022 receiver (0x4be685) and damage handling
+(0x4b7cb4, 0x4b7cce) provide the combat context. The immediate refill
+is a requested client display rule. Exact native refill timing is unknown.
+
+On map 1039, project zero life as the received maximum for both training
+types, preserving the raw 1109 bytes. Keep signed changes for missiles
+so a refill appears on impact. Ordinary physical attacks on type 21 use
+the existing timed repeat loop without Ctrl. Each sent attack starts a
+swing. Only server results count as hits. Target removal and player
+movement still interrupt the loop.
+
+The follow-up worker probe on stake 100333 recorded 30 swing starts
+at a configured 600 ms interval and 23 server damage results. Display
+HP went from 37 to 10,000 across lethal damage and action 14, then
+to 9,750 on the next hit. Jumping ended the chase. The probe exercised
+the network worker without rendering the character.
 
 ## Projectile timing and audio
 

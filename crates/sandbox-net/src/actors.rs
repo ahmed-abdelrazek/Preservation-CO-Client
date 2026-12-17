@@ -248,13 +248,20 @@ impl Actor {
         })
     }
     pub fn status_flags(&mut self, flags: u64, now: Instant) {
+        self.update_form(flags, self.spawn.lookface, now);
+    }
+    pub(crate) fn update_form(&mut self, flags: u64, lookface: u32, now: Instant) {
         let was_dead = self.spawn.flags & 0x20 != 0;
         let was_ghost = self.is_ghost();
+        self.spawn.lookface = lookface;
         self.spawn.flags = flags;
-        if was_dead != (flags & 0x20 != 0) {
+        if was_dead != (flags & 0x20 != 0) || was_ghost != self.is_ghost() {
             self.reset_spell_changes();
         }
-        if was_dead && flags & 0x20 == 0 && (self.motion == Motion::Dead || was_ghost) {
+        if !self.is_ghost()
+            && flags & 0x20 == 0
+            && (was_ghost || was_dead && self.motion == Motion::Dead)
+        {
             self.motion = Motion::Revive;
             self.fade_started = None;
             self.changed = now;

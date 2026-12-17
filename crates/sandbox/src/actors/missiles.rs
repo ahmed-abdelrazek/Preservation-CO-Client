@@ -30,7 +30,7 @@ impl Track {
         let dy = self.target[1] - self.source[1];
         let x = (dx - dy) * 32. - self.offset[0];
         let y = (dx + dy) * 16. + TARGET_HEIGHT - self.offset[1];
-        let f = (step(self.frame + 1) * t / x.hypot(y).max(0.001)).min(1.);
+        let f = (step(self.frame + 1) / x.hypot(y).max(0.001)).min(1.) * t;
         [
             self.offset[0] + x * f,
             self.offset[1] + y * f - TARGET_HEIGHT,
@@ -207,6 +207,7 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     scene.siege_tiles.insert(42, [14, 10]);
     let mut siege = p;
     siege.targets = vec![(42, 28, 0)];
+    siege.actor = scene.local_identity;
     let magic = &scene.magic.as_ref().unwrap().records[&(1160, 3)];
     let (_, vector, distance) = scene.flight(&siege, magic).unwrap();
     assert_eq!(vector, [4., 0.]);
@@ -214,6 +215,11 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
         .events
         .push((43, start, sandbox_net::combat::Event::Spell(siege.clone())));
     scene.steer([1., 1.], start + Duration::from_secs(1));
+    let dir = crate::motion_math::direction_towards([10., 10.], [14., 10.]);
+    assert_eq!(
+        scene.spell_target_facing([10., 10.], 1.),
+        -(f32::from(dir) + 1.) * std::f32::consts::FRAC_PI_4
+    );
     let delay = scene.missile_delay((43, start)).unwrap();
     assert!((delay - crate::projectile::arrival(distance)).abs() < 0.001);
     assert_eq!(scene.spell_numbers((43, start), &siege), [(42, 28, delay)]);
@@ -222,6 +228,7 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
         .push((44, start, sandbox_net::combat::Event::Spell(siege)));
     scene.steer([1., 1.], start);
     scene.siege_tiles.clear();
+    assert_eq!(scene.spell_target_facing([10., 10.], 1.), 1.);
     scene.steer([1., 1.], start + Duration::from_secs(1));
     assert!(scene.missiles[&(44, start)].lost);
     assert_eq!(scene.missile_delay((44, start)), None);
@@ -259,6 +266,24 @@ fn area_hit_reaches_the_last_native_target() {
         .events
         .push((1, start, sandbox_net::combat::Event::Spell(p)));
     assert!(scene.visuals().iter().any(|v| v.actor == 82));
+}
+#[test]
+fn final_partial_step_meets_its_impact_tick() {
+    use std::time::Duration;
+    let tile = [11., 10.];
+    let mut shot = Track::new([10., 10.], tile);
+    let distance = 32f32.hypot(16. + TARGET_HEIGHT);
+    let hit = Duration::from_millis((crate::projectile::arrival(distance) * 1000.).round() as u64);
+    let before = hit - Duration::from_millis(1);
+    shot.advance(before, Some(tile));
+    let offset = shot.draw_offset(before);
+    let progress = crate::projectile::progress(distance, before.as_secs_f32()).unwrap();
+    assert!(offset[0] < 32.);
+    assert!((offset[0] - 32. * progress).abs() < 0.001);
+    assert!(shot.landed.is_none());
+    shot.advance(hit, Some(tile));
+    assert!(shot.landed.is_some());
+    assert_eq!(shot.draw_offset(hit), [32., 16.]);
 }
 #[test]
 fn despawned_target_cannot_restart_a_flight() {

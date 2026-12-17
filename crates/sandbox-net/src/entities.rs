@@ -263,8 +263,11 @@ impl Entities {
         self.actors.get(&identity)
     }
     pub fn combat(&mut self, event: crate::combat::Event) {
+        self.combat_on_map(0, event);
+    }
+    pub(crate) fn combat_on_map(&mut self, map: u32, event: crate::combat::Event) {
         let now = std::time::Instant::now();
-        self.siege_damage(&event, now);
+        self.siege_damage(map, &event, now);
         if let crate::combat::Event::Pickup { actor, position } = &event
             && let Some(a) = self.actors.get_mut(actor)
             && a.motion != crate::actors::Motion::Dead
@@ -422,8 +425,10 @@ impl Entities {
             let flags = batch
                 .updates
                 .iter()
+                .rev()
                 .find(|(kind, _)| *kind == 26)
                 .map(|(_, value)| *value);
+            let form_changed = batch.updates.iter().any(|(kind, _)| *kind == 12);
             let replaces_hp = batch.updates.iter().any(|(k, _)| *k == 0);
             let mut attributes = a.attributes.clone();
             for (kind, value) in batch.updates {
@@ -455,17 +460,13 @@ impl Entities {
                     "1017 actor={} flags={flags:#x}",
                     batch.identity
                 ));
-                a.status_flags(flags, std::time::Instant::now());
             }
-            if let Some(value) = lookface {
-                a.spawn.lookface = value;
-                if a.motion == crate::actors::Motion::Dead
-                    && crate::actors::is_ghost(value, a.spawn.flags)
-                {
-                    a.motion = crate::actors::Motion::Idle;
-                    a.changed = std::time::Instant::now();
-                    a.sequence = a.sequence.wrapping_add(1);
-                }
+            if flags.is_some() || form_changed {
+                a.update_form(
+                    flags.unwrap_or(a.spawn.flags),
+                    lookface.unwrap_or(a.spawn.lookface),
+                    std::time::Instant::now(),
+                );
             }
             if let Some(value) = hair {
                 a.spawn.hair = value;

@@ -52,6 +52,13 @@ impl Map {
             .get(id)
             .ok_or_else(|| format!("Map {id} is not in GameMap.dat"))?;
         let path = record.dmap_path.as_str();
+        // The supplied catalog points 1039 at the smaller playground.
+        // MsgServer's target map matches the entry script and MiniMap.Ani.
+        let path = if id == 1039 && path.eq_ignore_ascii_case("map/map/playground.DMap") {
+            "map/map/target.DMap"
+        } else {
+            path
+        };
         let bytes = assets
             .read(path)
             .map_err(|err| format!("Unable to load map {id} ({path}): {err}"))?;

@@ -58,7 +58,10 @@ impl Scene {
         now: Instant,
     ) -> Option<(Action, f32)> {
         for (sequence, received, event) in self.events.iter().rev() {
-            if self.suppressed.contains(sequence) {
+            if self.suppressed.contains(sequence)
+                || (identity == self.local_identity
+                    && !self.life.can_react(self.local_flags, *received))
+            {
                 continue;
             }
             let (action, delay) = match event {
@@ -152,15 +155,25 @@ impl Scene {
         None
     }
     pub(super) fn spell_target_facing(&self, position: [f32; 2], fallback: f32) -> f32 {
-        for (_, _, event) in self.events.iter().rev() {
+        for (_, received, event) in self.events.iter().rev() {
             if let sandbox_net::combat::Event::Spell(p) = event
                 && p.actor == self.local_identity
+                && self.life.can_react(self.local_flags, *received)
             {
                 let target_pos = p
                     .targets
                     .first()
-                    .and_then(|(id, _, _)| self.records.get(id).map(|a| a.position.map(f32::from)))
+                    .and_then(|(id, _, _)| {
+                        self.records
+                            .get(id)
+                            .map(|a| a.position)
+                            .or_else(|| self.siege_tiles.get(id).copied())
+                    })
+                    .map(|p| p.map(f32::from))
                     .or_else(|| {
+                        if p.position == [0, 0] {
+                            return None;
+                        }
                         let pos = p.position.map(f32::from);
                         ((pos[0] - position[0]).abs() > 0.1 || (pos[1] - position[1]).abs() > 0.1)
                             .then_some(pos)
@@ -189,7 +202,10 @@ impl Scene {
         health: u32,
         now: Instant,
     ) -> (Action, Option<f32>, f32) {
-        if !local_ghost && let Some((clip, t)) = self.life_pose(now, health, action, model) {
+        if local_ghost {
+            return (action, None, player_facing);
+        }
+        if let Some((clip, t)) = self.life_pose(now, health, action, model) {
             return (clip, Some(t), player_facing);
         }
         let mut attack_facing = player_facing;
@@ -197,6 +213,7 @@ impl Scene {
         for (_, received, event) in self.events.iter().rev() {
             if let sandbox_net::combat::Event::AttackStarted(p) = event
                 && p.actor == self.local_identity
+                && self.life.can_react(self.local_flags, *received)
             {
                 let elapsed = now.saturating_duration_since(*received).as_secs_f32();
                 let attack = Action::Attack;

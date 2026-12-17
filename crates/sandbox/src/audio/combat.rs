@@ -211,9 +211,18 @@ fn one_cast_and_independent_positional_impacts() {
     catalog.records.get_mut(&(1160, 0)).unwrap().raw[144..148]
         .copy_from_slice(&800u32.to_le_bytes());
     q.clear();
-    queue(&mut q, (7, Instant::now()), &p, &actors);
+    let key = (7, Instant::now());
+    queue(&mut q, key, &p, &actors);
     assert_eq!(
         q.iter().map(|c| c.target).collect::<Vec<_>>(),
         [Some(1), Some(7), Some(7)]
     );
+    // One cast sound, then one impact per displayed split on the first victim.
+    let hits = actors.spell_numbers(key, &p);
+    assert_eq!(hits.len(), q.len() - 1);
+    for ((victim, _, delay), cue) in hits.into_iter().zip(q.iter().skip(1)) {
+        assert_eq!(cue.target, Some(victim));
+        assert_eq!(cue.due, key.1 + Duration::from_secs_f32(delay));
+    }
+    assert_eq!(q[2].due.duration_since(q[1].due).as_millis(), 150);
 }

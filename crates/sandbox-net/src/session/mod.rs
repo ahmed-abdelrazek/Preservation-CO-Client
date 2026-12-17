@@ -360,6 +360,7 @@ mod trading;
 pub mod training;
 mod travel;
 mod worker;
+mod world_attributes;
 mod world_packets;
 
 #[cfg(test)]

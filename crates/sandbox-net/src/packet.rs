@@ -209,7 +209,7 @@ pub struct World {
 pub struct NpcInfo {
     /// Current and maximum HP, separate from the original 1109 bytes.
     pub siege_hp: Option<(u32, u32)>,
-    pub(crate) impacts: std::collections::VecDeque<((u64, std::time::Instant), u32)>,
+    pub(crate) impacts: std::collections::VecDeque<((u64, std::time::Instant), i64)>,
     pub identity: u32,
     pub x: u16,
     pub y: u16,
@@ -258,8 +258,8 @@ impl NpcInfo {
             .impacts
             .iter()
             .filter(|(key, _)| pending(*key))
-            .fold(hp, |sum, (_, delta)| sum.saturating_add(*delta));
-        Some((shown.min(max), max))
+            .fold(i64::from(hp), |sum, (_, delta)| sum + delta);
+        Some((shown.clamp(0, i64::from(max)) as u32, max))
     }
     pub fn siege_health(&self) -> Option<(u32, u32)> {
         self.siege_hp

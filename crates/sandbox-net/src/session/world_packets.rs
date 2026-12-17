@@ -93,7 +93,7 @@ impl Worker {
             self.entities
                 .lock()
                 .map_err(|_| "Entity state lock failed")?
-                .combat(crate::combat::Event::Interaction(interaction));
+                .combat_on_map(map, crate::combat::Event::Interaction(interaction));
         } else if packet::word(packet, 2)? == 1105 {
             let mut spell = crate::combat::SpellEffect::decode(packet)?;
             {
@@ -110,7 +110,7 @@ impl Worker {
             if spell.source_position.is_none() {
                 spell.source_position = entities.actor(spell.actor).map(|a| a.position);
             }
-            entities.combat(crate::combat::Event::Spell(spell));
+            entities.combat_on_map(map, crate::combat::Event::Spell(spell));
         } else if packet::word(packet, 2)? == 1025 {
             let proficiency = crate::combat::Proficiency::decode(packet)?;
             crate::trace::line(format_args!(
@@ -142,10 +142,7 @@ impl Worker {
                 .map_err(|_| "Character state lock failed")?
                 .flush_exp(flush);
         } else if packet::word(packet, 2)? == 1017 {
-            self.entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?
-                .attributes(packet)?;
+            self.world_attributes(map, packet)?;
             let mut state = self
                 .state
                 .lock()

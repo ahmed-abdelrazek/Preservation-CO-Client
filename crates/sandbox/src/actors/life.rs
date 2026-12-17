@@ -16,10 +16,13 @@ impl HeroLife {
         if current == 0 {
             return;
         }
-        if new & 0x20 != 0 {
-            self.fallen.get_or_insert(now);
+        // The server can replace the fallen flag with ghost before revival.
+        if new & 0x420 != 0 {
+            if new & 0x20 != 0 {
+                self.fallen.get_or_insert(now);
+            }
             self.revived = None;
-        } else if previous == current && old & 0x20 != 0 {
+        } else if previous == current && old & 0x420 != 0 {
             self.fallen = None;
             self.revived = Some(now);
         }
@@ -71,6 +74,19 @@ pub(super) fn fall_sample(
     }
 }
 
+#[test]
+fn entering_ghost_form_does_not_play_the_revive_effect() {
+    let mut scene = Scene::default();
+    scene.sync_status(42, 0x20);
+    scene.sync_status(42, 0x400);
+    assert!(scene.life.revived.is_none());
+    assert!(!scene.visuals().iter().any(|v| v.name == "bless"));
+    let before = Instant::now();
+    scene.sync_status(42, 0);
+    assert!(!scene.life.can_react(0, before));
+    assert!(scene.life.fallen.is_none());
+    assert!(scene.visuals().iter().any(|v| v.name == "bless"));
+}
 #[test]
 fn hostile_spell_before_death_cannot_stun_a_new_life() {
     let start = Instant::now();

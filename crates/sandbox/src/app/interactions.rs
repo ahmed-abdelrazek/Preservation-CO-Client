@@ -403,16 +403,17 @@ impl App {
                 self.spell_stun_until =
                     Some(self.spell_stun_until.map_or(until, |prev| prev.max(until)));
             }
-            let flags = self
-                .world_ui
-                .status
-                .as_ref()
-                .and_then(|s| s.attributes.get(&26))
-                .copied()
-                .unwrap_or(0);
+            let flags = self.local_flags();
+            // Form 98/99 and the ghost flag can return to normal in separate
+            // packets. Delay only the presentation, never the server status.
+            let pose_flags = if self.is_ghost() {
+                flags | 0x400
+            } else {
+                flags
+            };
             self.npcs
                 .actors
-                .sync_status(self.npcs.local_identity, flags);
+                .sync_status(self.npcs.local_identity, pose_flags);
             self.npcs
                 .actors
                 .sync_nobility(self.world_ui.status.as_ref());

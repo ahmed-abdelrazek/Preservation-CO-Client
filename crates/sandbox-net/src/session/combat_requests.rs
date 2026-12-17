@@ -184,14 +184,16 @@ impl Session {
             attack_clip,
             Instant::now(),
         );
-        chase.repeating = repeating;
         chase.running = running;
         chase.durations = durations;
-        chase.reach = self
-            .entities
-            .lock()
-            .map_err(|_| "Entity state lock failed")?
-            .attack_reach(movement.location.map, target, reach);
+        {
+            let entities = self
+                .entities
+                .lock()
+                .map_err(|_| "Entity state lock failed")?;
+            chase.repeating = repeating || entities.training_stake(movement.location.map, target);
+            chase.reach = entities.attack_reach(movement.location.map, target, reach);
+        }
         *self.chase.lock().map_err(|_| "Chase lock failed")? = Some(chase);
         Ok(())
     }

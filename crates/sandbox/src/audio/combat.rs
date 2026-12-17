@@ -68,6 +68,16 @@ fn queue(
     spell: &SpellEffect,
     actors: &Scene,
 ) {
+    // RapidFire splits the first result only, just like its numbers and visuals.
+    let split = actors
+        .magic
+        .as_ref()
+        .and_then(|c| {
+            c.records
+                .get(&(u32::from(spell.skill), u32::from(spell.level)))
+        })
+        .is_some_and(|d| d.number(144) == 800);
+    let limit = if split { 1 } else { SpellEffect::MAX_TARGETS };
     for (path, delay, offset) in actors.spell_sounds(spell) {
         let mut add = |target| {
             if queue.len() >= CAPACITY {
@@ -82,12 +92,12 @@ fn queue(
                     .map(|s| (key, Duration::from_secs_f32(s))),
             });
         };
-        if offset.is_some() {
-            for &(id, _, _) in spell.targets.iter().take(SpellEffect::MAX_TARGETS) {
+        if offset.is_some() && !spell.targets.is_empty() {
+            for &(id, _, _) in spell.targets.iter().take(limit) {
                 add(Some(id));
             }
         } else {
-            add(None);
+            add(Some(spell.actor));
         }
     }
 }
@@ -179,9 +189,31 @@ fn one_cast_and_independent_positional_impacts() {
     let mut q = Default::default();
     queue(&mut q, (5, Instant::now()), &p, &actors);
     assert_eq!(q.len(), 3);
-    assert_eq!(q[0].target, None);
+    assert_eq!(q[0].target, Some(1));
+    assert!(q[0].gain(&actors, 1, [10., 10.]).is_some());
+    assert!(q[0].gain(&actors, 7, [10., 10.]).is_none());
     let listener = [10., 10.];
     assert!(q[1].gain(&actors, 7, listener).unwrap() > q[2].gain(&actors, 7, listener).unwrap());
     actors.siege_tiles.clear();
     assert!(q[2].gain(&actors, 7, listener).is_none());
+    let catalog = std::sync::Arc::get_mut(actors.magic.as_mut().unwrap()).unwrap();
+    let d = catalog.records.get_mut(&(1160, 0)).unwrap();
+    d.raw[140] = 1;
+    d.raw[1508..1512].fill(0);
+    q.clear();
+    queue(&mut q, (6, Instant::now()), &p, &actors);
+    assert_eq!(
+        q.iter().map(|c| c.target).collect::<Vec<_>>(),
+        [Some(1), Some(7), Some(8)]
+    );
+    assert!(q.iter().all(|c| c.missile.is_none()));
+    let catalog = std::sync::Arc::get_mut(actors.magic.as_mut().unwrap()).unwrap();
+    catalog.records.get_mut(&(1160, 0)).unwrap().raw[144..148]
+        .copy_from_slice(&800u32.to_le_bytes());
+    q.clear();
+    queue(&mut q, (7, Instant::now()), &p, &actors);
+    assert_eq!(
+        q.iter().map(|c| c.target).collect::<Vec<_>>(),
+        [Some(1), Some(7), Some(7)]
+    );
 }

@@ -88,7 +88,8 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
         scene.spell_numbers((0, Instant::now()), &role),
         vec![(7, 100, 0.25), (8, 40, 0.25)]
     );
-    assert_eq!(scene.spell_sounds(&role), vec![("hit".into(), 0.25, None)]);
+    let hit = ("hit".into(), 0.25, Some(0.));
+    assert_eq!(scene.spell_sounds(&role), vec![hit]);
     let mut bolt = spell(1160);
     bolt.source_position = Some([8, 2]);
     let delay = scene.spell_numbers((0, Instant::now()), &bolt)[0].2;
@@ -119,7 +120,7 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     assert_eq!(sounds.len(), 5);
     assert_eq!(impacts.len(), 5);
     for (i, (id, _, time)) in rapid.iter().enumerate() {
-        assert_eq!(sounds[i], ("bow".to_string(), *time, None));
+        assert_eq!(sounds[i], ("bow".to_string(), *time, Some(i as f32 * 0.15)));
         assert_eq!(impacts[i].actor, *id);
         assert_eq!(impacts[i].delay, *time);
     }

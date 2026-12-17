@@ -48,7 +48,7 @@ impl Scene {
             .map(|(name, delay, _)| (name, delay))
             .collect()
     }
-    /// Path, fallback delay from receipt, and optional offset from tracked impact.
+    /// Path, delay from receipt, and impact offset (absent for caster sounds).
     pub fn spell_sounds(
         &self,
         spell: &sandbox_net::combat::SpellEffect,
@@ -80,19 +80,18 @@ impl Scene {
             sounds.push((name, 0., None));
         }
         if let Some(name) = d.asset(1184) {
-            let missile = d.projectile().is_some();
             if d.number(144) == 800
                 && let Some(p) = spell
             {
                 if let Some(first) = p.targets.first() {
                     sounds.extend(
-                        volley(first.1, d.level).into_iter().map(|(delay, _)| {
-                            (name.clone(), delay + hit, missile.then_some(delay))
-                        }),
+                        volley(first.1, d.level)
+                            .into_iter()
+                            .map(|(delay, _)| (name.clone(), delay + hit, Some(delay))),
                     );
                 }
             } else {
-                sounds.push((name, hit, missile.then_some(0.)));
+                sounds.push((name, hit, Some(0.)));
             }
         }
         sounds

@@ -95,7 +95,14 @@ impl Session {
         Ok(())
     }
     pub fn broadcast_queue(&self, mine: bool, index: u32) -> Result<()> {
-        self.transaction(crate::communication::query(mine, index))
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| "Character state lock failed")?;
+        self.transaction(crate::communication::query(mine, index))?;
+        // A silent or empty reply must not leave a previous page actionable.
+        state.invalidate_queue();
+        Ok(())
     }
     pub fn send_chat(&self, channel: u16, recipient: &str, message: &str) -> Result<()> {
         let sender = self

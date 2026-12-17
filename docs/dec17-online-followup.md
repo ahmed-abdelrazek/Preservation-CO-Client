@@ -144,7 +144,9 @@ names job 12 VeteranTrojan. Only that complete, recognized page changes.
 The reply link remains 255. No promotion was taken.
 
 On map 1700, actions 5031740–43, 5031800–03, 5031860–63 and
-5031920–23 check rebirth count, level 120 and stage at least 1.
+5031920–23 check rebirth count and level 120. The stage comparison
+routes stage 1 or higher to refusal. The [stage 0 test](dec17-guild-trials.md)
+corrects the earlier interpretation of this branch.
 5031980–83 requires stage 3. The additional seal hints describe
 prerequisites without claiming the player's stage. See the
 [trial task chain](dec17-gates-trials.md) for Smokey's counter and

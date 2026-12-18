@@ -148,6 +148,13 @@ impl App {
         // topmost control again in case a panel opened under a still cursor.
         self.route_world_pointer();
         let portrait = self.world_ui.portrait_target();
+        if self.snapshot_preview()
+            && self.scene_under_cursor()
+            && let Some(skill) = self.world_ui.selected_skill
+        {
+            self.preview_skill(skill);
+            return;
+        }
         if self.front.online
             && !self.world_ui.vending()
             && !self.world_transfer
@@ -414,7 +421,10 @@ impl App {
             }
             return;
         }
-        let hit = if state == ElementState::Pressed && self.front.online && !self.is_dead() {
+        let hit = if state == ElementState::Pressed
+            && (self.front.online || self.snapshot_preview())
+            && !self.is_dead()
+        {
             self.world_target()
         } else {
             None
@@ -490,7 +500,11 @@ impl App {
             {
                 return;
             }
-            self.engage_target(target);
+            if self.snapshot_preview() {
+                self.begin_preview_attack(target);
+            } else {
+                self.engage_target(target);
+            }
             return;
         }
         if let Some(WorldTarget::Drop(target)) = hit {
@@ -513,6 +527,11 @@ impl App {
         }
         if let Some(WorldTarget::Npc(id)) = hit {
             self.held = false;
+            if self.snapshot_preview() {
+                // A spawn record contains no dialog or offered links.
+                self.player.stop();
+                return;
+            }
             self.cancel_auto_path();
             self.online_goal = None;
             self.pending_pickup = None;

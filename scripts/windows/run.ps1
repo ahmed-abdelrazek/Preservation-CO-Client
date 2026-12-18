@@ -16,6 +16,7 @@ param(
     [string]$ExportNpcDialog,
     [switch]$Scene,
     [switch]$Offline,
+    [string]$OfflineSnapshot,
     [switch]$Online,
     [string]$ServerCatalog,
     [switch]$HelpOnly
@@ -48,6 +49,10 @@ if (-not $HelpOnly) {
     if ($ExportNpcDialog) { $clientArgs += @('--export-npc-dialog',(Resolve-ProjectPath $ExportNpcDialog)) }
     if ($Scene) { $clientArgs += '--scene' }
     if ($Offline) { $clientArgs += '--offline' }
+    if ($OfflineSnapshot) {
+        if (!$Offline -or $Online) { throw '-OfflineSnapshot requires -Offline and excludes -Online.' }
+        $clientArgs += @('--offline-snapshot',(Resolve-ProjectPath $OfflineSnapshot -MustExist))
+    }
     if ($Online) { $clientArgs += '--online' }
     if ($ServerCatalog) { $clientArgs += @('--server-catalog',(Resolve-ProjectPath $ServerCatalog -MustExist)) }
 }

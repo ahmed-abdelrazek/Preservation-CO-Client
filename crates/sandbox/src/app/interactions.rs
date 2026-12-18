@@ -27,6 +27,9 @@ impl App {
         }
     }
     pub(super) fn cancel_attack_intent(&mut self) {
+        if !self.front.online && self.pending_attack.is_some() {
+            self.player.stop();
+        }
         self.pending_attack = None;
         if let Some(session) = &self.session {
             // An approach stops its future steps (the committed step finishes);
@@ -77,6 +80,10 @@ impl App {
             self.move_online_to(target, true);
         }
         if self.pending_attack.is_none() {
+            return;
+        }
+        if !self.front.online {
+            self.update_preview_attack();
             return;
         }
         if !self.focused
@@ -336,6 +343,8 @@ impl App {
                 self.map.gates =
                     sandbox_net::pathing::Gates::visible(self.map.id, self.npcs.records.values());
             }
+        }
+        if self.session.is_some() || self.snapshot_preview() {
             if self.npcs.actors.action_delay.is_none() {
                 self.npcs.actors.action_delay = Some(self.world_ui.action_delay.clone());
             }
@@ -404,7 +413,9 @@ impl App {
                 self.queued_jump = None;
                 self.pending_pickup = None;
                 self.player.stop();
-                session.stun_stop();
+                if let Some(session) = &self.session {
+                    session.stun_stop();
+                }
                 self.cancel_auto_path();
                 self.spell_stun_until =
                     Some(self.spell_stun_until.map_or(until, |prev| prev.max(until)));
@@ -438,7 +449,7 @@ impl App {
             self.npcs
                 .actors
                 .set_xp_fire(fire, std::time::Instant::now());
-            if self.world_ready
+            if (self.world_ready || self.snapshot_preview())
                 && self.front.page == frontend::Page::World
                 && let Some(audio) = &mut self.audio
             {
@@ -449,12 +460,13 @@ impl App {
                     &self.npcs.actors,
                 );
             }
-            if self.front.page == frontend::Page::World
+        }
+        if (self.session.is_some() || self.snapshot_preview())
+            && (self.front.page == frontend::Page::World
                 || self.world_job.is_some()
-                || self.world_handoff.is_some()
-            {
-                self.npcs.poll(&self.asset_root);
-            }
+                || self.world_handoff.is_some())
+        {
+            self.npcs.poll(&self.asset_root);
         }
     }
     /// Discards every piece of per-session state so nothing from a finished

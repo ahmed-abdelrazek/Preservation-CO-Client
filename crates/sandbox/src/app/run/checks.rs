@@ -5,44 +5,19 @@ pub(super) fn world(
     input: PathBuf,
     output: PathBuf,
 ) -> Result<()> {
-    let (world, _) = online_world::read_snapshot(&input)?;
+    let (world, captured) = online_world::read_snapshot(&input)?;
     let character = character::Character::load_online(&mut assets, &world)?;
-    let mut state = sandbox_net::state::State::default();
-    state.initialize(world.character)?;
-    for item in world.items {
-        state.item(item)?;
-    }
-    let captured: serde_json::Value = serde_json::from_slice(&std::fs::read(&input)?)?;
-    if let Some(skills) = captured["skills"].as_array() {
-        if skills.len() > 256 {
-            return Err("Too many captured skills".into());
-        }
-        for skill in skills {
-            // Visual reconstruction from observed fields; not a wire replay.
-            state.skill(sandbox_net::combat::Skill {
-                identity: u16::try_from(
-                    skill["identity"]
-                        .as_u64()
-                        .ok_or("Missing captured skill ID")?,
-                )?,
-                level: u16::try_from(
-                    skill["level"]
-                        .as_u64()
-                        .ok_or("Missing captured skill level")?,
-                )?,
-                experience: u32::try_from(
-                    skill["experience"]
-                        .as_u64()
-                        .ok_or("Missing captured skill EXP")?,
-                )?,
-                raw: [0; 12],
-            })?;
-        }
-    }
-    let status = state.snapshot().ok_or("Missing UI snapshot")?;
     let mut view = world_ui::View::load(&mut assets, root.join("nonpersistent-ui-check.json"))?;
-    view.catalog
-        .prepare_colored(&mut assets, status.items.iter().map(|i| (i.kind, i.color)));
+    super::apply_capture(&mut view, &mut assets, world, &captured)?;
+    export(assets, character, view, output)
+}
+
+fn export(
+    mut assets: Assets,
+    character: character::Character,
+    mut view: world_ui::View,
+    output: PathBuf,
+) -> Result<()> {
     let shop_items = view
         .catalog
         .shops
@@ -52,7 +27,6 @@ pub(super) fn world(
     view.catalog.prepare(&mut assets, shop_items);
     view.catalog.prepare(&mut assets, [480239, 700003, 700013]);
     view.set_viewport([1366.0, 768.0]);
-    view.update(status);
     view.panel = Some(world_ui::Panel::Equipment);
     view.prepare_portrait(&mut assets, &character);
     view.panel = None;

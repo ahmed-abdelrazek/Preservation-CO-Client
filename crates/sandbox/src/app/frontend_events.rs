@@ -251,6 +251,9 @@ impl App {
             }
             frontend::Event::Disconnect => self.reset_online_session(),
             frontend::Event::Connect(login) => {
+                if !self.front.online {
+                    return;
+                }
                 self.reset_online_session();
                 match sandbox_net::session::Session::start(
                     self.asset_root.join("Conquer.exe"),
@@ -273,6 +276,16 @@ impl App {
             }
             frontend::Event::Prepare(created) => {
                 self.world_ready = false;
+                if !self.front.online && self.map.id == 1002 {
+                    let path = self.profile_path.with_file_name("offline-town.json");
+                    if path.is_file() {
+                        let mut town = npc::Scene::default();
+                        match super::run::town::populate(&path, &self.map, &mut town) {
+                            Ok(()) => self.npcs = town,
+                            Err(error) => eprintln!("Offline Twin City unavailable: {error}"),
+                        }
+                    }
+                }
                 let root = self.asset_root.clone();
                 self.character_job = Some(std::thread::spawn(move || {
                     if ![10, 20, 40, 100].contains(&created.profession) {

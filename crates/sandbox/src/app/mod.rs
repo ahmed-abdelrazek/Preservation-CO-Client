@@ -101,6 +101,7 @@ struct App {
     pending_booth: Option<pickup::Intent<pickup::Booth>>,
     /// Target of the chase the session worker is running (UI mirror only).
     pending_attack: Option<u32>,
+    preview_repeat: bool,
     last_npc_id: Option<u32>,
     movement_epoch: u64,
     auto_path: Option<AutoPathState>,
@@ -118,6 +119,7 @@ mod mouse;
 mod navigation;
 mod network;
 mod pathfinding;
+mod preview_combat;
 mod redraw;
 mod run;
 mod service_commands;

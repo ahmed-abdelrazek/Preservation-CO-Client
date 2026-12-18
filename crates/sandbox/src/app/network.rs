@@ -18,7 +18,9 @@ impl App {
     }
     /// The pointer is over the game world, not a window, dialog or the minimap.
     pub(super) fn pointer_in_world(&self) -> bool {
-        self.front.online && self.world_ready && self.scene_under_cursor()
+        (self.front.online || self.snapshot_preview())
+            && self.world_ready
+            && self.scene_under_cursor()
     }
     pub(super) fn scene_under_cursor(&self) -> bool {
         !self.world_ui.pointer_captured() && self.drop_surface_under_cursor()

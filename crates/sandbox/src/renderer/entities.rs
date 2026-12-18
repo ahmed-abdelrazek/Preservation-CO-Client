@@ -316,9 +316,6 @@ impl Renderer {
             {
                 continue;
             }
-            let Some(model) = scene.npcs.models.get(&(npc.lookface / 10)) else {
-                continue;
-            };
             let tile = [f32::from(npc.x), f32::from(npc.y)];
             let point = scene.map.project(tile);
             let ground = [point[0] - camera[0], point[1] - camera[1]];
@@ -329,6 +326,25 @@ impl Renderer {
             {
                 continue;
             }
+            let Some(model) = scene.npcs.models.get(&(npc.lookface / 10)) else {
+                if let Some(name) = scene.npcs.offline_label(npc) {
+                    self.draw_npc_label(npc, name, ground, 0., overlays, &scene.npcs.actors)?;
+                    let half = (name.chars().count() as f32 * 4.).min(128.);
+                    picks.push(NpcPick {
+                        id: npc.identity,
+                        tile: [npc.x, npc.y],
+                        lookface: npc.lookface,
+                        kind: npc.kind,
+                        bounds: [
+                            ground[0] - half,
+                            ground[1] - 18.,
+                            ground[0] + half,
+                            ground[1],
+                        ],
+                    });
+                }
+                continue;
+            };
             let mut npc_draws = Vec::new();
             if npc.kind != 14
                 && let Some(shadow) = self.textures.get("@shadow")

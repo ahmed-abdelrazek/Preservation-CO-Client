@@ -22,6 +22,8 @@ pub(crate) fn run() -> Result<()> {
     let mut export_npc_dialog = None;
     let mut scene = false;
     let mut offline = false;
+    let mut offline_snapshot = None;
+    let mut custom_scene = false;
     let mut requested_online = false;
     let mut server_catalog = None;
     let mut ui_root = None;
@@ -35,6 +37,7 @@ pub(crate) fn run() -> Result<()> {
                 ))
             }
             "--map" => {
+                custom_scene = true;
                 map_id = args
                     .next()
                     .ok_or("--map requires an ID")?
@@ -43,6 +46,7 @@ pub(crate) fn run() -> Result<()> {
                     .parse()?
             }
             "--body" => {
+                custom_scene = true;
                 body = args
                     .next()
                     .ok_or("--body requires 1..4")?
@@ -51,6 +55,7 @@ pub(crate) fn run() -> Result<()> {
                     .parse()?
             }
             "--spawn" => {
+                custom_scene = true;
                 let x = args
                     .next()
                     .ok_or("--spawn requires X Y")?
@@ -115,6 +120,13 @@ pub(crate) fn run() -> Result<()> {
             }
             "--scene" => scene = true,
             "--offline" => offline = true,
+            "--offline-snapshot" => {
+                offline_snapshot = Some(PathBuf::from(
+                    args.next()
+                        .ok_or("--offline-snapshot requires a capture file")?,
+                ));
+                scene = true;
+            }
             "--online" => requested_online = true,
             "--server-catalog" => {
                 server_catalog = Some(PathBuf::from(
@@ -138,7 +150,7 @@ pub(crate) fn run() -> Result<()> {
                     "Experimental text: --experimental-unicode enables Arabic shaping, bidi, fallback fonts and emoji; --check-unicode <new-directory> exports local text/NPC fixtures. Legacy server encoding remains GBK."
                 );
                 println!(
-                    "You must supply your own Conquer Online 5065 installation.\nconquer-sandbox --assets <installation> [--online | --offline] [--server-catalog <file>] [--map 1002] [--spawn X Y] [--body 1..4] [--scene] [--ui-assets <directory>] [--preview-screens <new-directory>] [--check-assets] [--check-online-world <private-probe.json>] [--check-actor-assets <private-probe.json> <new-directory>] [--check-online-warmup <new-private-report.json>] [--check-world-ui <private-probe.json> <new-directory>]\nOnline is the default: real login, server characters/maps, movement, NPC dialogs, portals, shops, warehouse and inventory. Native moving actors and initial attacks/learned-skill casting are implemented; full multiplayer combat, spells and death/revive remain unfinished. --offline enables the independent local login/creation/world preview; --offline --scene opens Twin City directly. --check-online-world and --check-actor-assets replay private captured assets without sockets or audio. --check-online-warmup runs an explicit loopback admin/Test[PM] window/GPU startup check, without movement or grants. No bundled assets."
+                    "You must supply your own Conquer Online 5065 installation.\nconquer-sandbox --assets <installation> [--online | --offline [--offline-snapshot PROBE.json]] [--server-catalog <file>] [--map 1002] [--spawn X Y] [--body 1..4] [--scene] [--ui-assets <directory>] [--preview-screens <new-directory>] [--check-assets] [--check-online-world <private-probe.json>] [--check-actor-assets <private-probe.json> <new-directory>] [--check-online-warmup <new-private-report.json>] [--check-world-ui <private-probe.json> <new-directory>]\nOnline is the default: real login, server characters/maps, movement, NPC dialogs, portals, shops, warehouse and inventory. Native moving actors and initial attacks/learned-skill casting are implemented; full multiplayer combat, spells and death/revive remain unfinished. --offline enables the independent local login/creation/world preview; --offline --scene opens Twin City directly. --offline --offline-snapshot opens a captured character locally without a connection. --check-online-world and --check-actor-assets replay private captured assets without sockets or audio. --check-online-warmup runs an explicit loopback admin/Test[PM] window/GPU startup check, without movement or grants. No bundled assets."
                 );
                 return Ok(());
             }
@@ -147,6 +159,11 @@ pub(crate) fn run() -> Result<()> {
     }
     if offline && requested_online {
         return Err("Choose --online or --offline, not both".into());
+    }
+    if offline_snapshot.is_some() && (!offline || custom_scene) {
+        return Err(
+            "--offline-snapshot requires --offline and supplies its own map, spawn and body".into(),
+        );
     }
     if offline && check_online_warmup.is_some() {
         return Err("The explicit warm-up check requires online mode".into());
@@ -200,14 +217,58 @@ pub(crate) fn run() -> Result<()> {
     if check_creation {
         return checks::creation(assets);
     }
+    let capture = offline_snapshot
+        .as_deref()
+        .map(online_world::read_snapshot)
+        .transpose()?;
+    let mut portrait_character = None;
+    let mut character = if let Some((world, _)) = &capture {
+        map_id = world.location.map;
+        spawn = Some([world.location.x.into(), world.location.y.into()]);
+        if sandbox_net::actors::is_ghost(world.character.lookface, 0) {
+            portrait_character = Some(character::Character::load_online_human(&mut assets, world)?);
+        }
+        character::Character::load_online(&mut assets, world)?
+    } else {
+        character::Character::load(&mut assets, body)?
+    };
     let map = map::Map::load(&mut assets, map_id)?;
-    let character = character::Character::load(&mut assets, body)?;
     let spawn = spawn.or(if map_id == 1002 {
         Some([430, 380])
     } else {
         None
     });
-    let player = movement::Player::new(&map, spawn, character.step_durations())?;
+    let mut player = movement::Player::new(&map, spawn, character.step_durations())?;
+    let mut captured_ui = None;
+    let mut npcs = npc::Scene::default();
+    if let Some((world, report)) = capture {
+        npcs.local_identity = world.character.identity;
+        npcs.replace(online_world::captured_entities(
+            &report,
+            npcs.local_identity,
+            map.data.width,
+            map.data.height,
+        )?);
+        player.facing = -(f32::from(world.location.facing) + 1.0) * std::f32::consts::FRAC_PI_4;
+        // Shortcut, chat and saved-name files are siblings of the preferences.
+        let profile = ui_root.join("offline-snapshots");
+        if !check {
+            std::fs::create_dir_all(&profile)?;
+        }
+        let mut view = world_ui::View::load(&mut assets, profile.join("settings.json"))?;
+        apply_capture(&mut view, &mut assets, world, &report)?;
+        character.maximum_health = view.maximum_health().unwrap_or(0).min(u32::MAX as u64) as u32;
+        captured_ui = Some(view);
+    }
+    if offline && (scene || check) && map.id == 1002 {
+        let cache = ui_root.join("offline-town.json");
+        if cache.is_file() {
+            town::populate(&cache, &map, &mut npcs)?;
+            if check {
+                town::check_models(&mut assets, &npcs)?;
+            }
+        }
+    }
     let frontend_audio = frontend_audio::FrontendAudio::load(&mut assets)?;
     let world_audio = world_audio::WorldAudio::load(&mut assets)?;
     let mut audio = match audio::MovementAudio::load(&mut assets, &character) {
@@ -246,7 +307,9 @@ pub(crate) fn run() -> Result<()> {
             map.sprites.len(),
             player.cell()
         );
-        return Ok(());
+        if captured_ui.is_none() {
+            return Ok(());
+        }
     }
     let catalog_bytes = if let Some(path) = server_catalog {
         std::fs::read(path)?
@@ -280,7 +343,7 @@ pub(crate) fn run() -> Result<()> {
     } else {
         "online-account-history.json"
     });
-    if preview_screens.is_none() && !benchmark_ui {
+    if !check && preview_screens.is_none() && !benchmark_ui {
         match account_history::read(&profile_path) {
             Ok(names) => front.history = names,
             Err(_) => front.error = Some("Saved account history could not be read.".into()),
@@ -293,7 +356,7 @@ pub(crate) fn run() -> Result<()> {
     if let Some(output) = preview_screens {
         return previews::screens(assets, front_view, front, output);
     }
-    if let Some(audio) = &mut audio {
+    if !check && let Some(audio) = &mut audio {
         audio.open_device();
     }
     let previous_pose = player.pose();
@@ -302,7 +365,10 @@ pub(crate) fn run() -> Result<()> {
     let mut app = App {
         appearance_revision: None,
         appearance_job: None,
-        world_ui: world_ui::View::load(&mut assets, ui_root.join("settings.json"))?,
+        world_ui: match captured_ui {
+            Some(view) => view,
+            None => world_ui::View::load(&mut assets, ui_root.join("settings.json"))?,
+        },
         warmup_check: None,
         world_dialog: world_dialog::View::load(&mut assets)?,
         npc_dialog: npc_dialog::View::load(&mut assets)?,
@@ -320,19 +386,19 @@ pub(crate) fn run() -> Result<()> {
         world_job: None,
         world_progress: None,
         world_textures: None,
-        world_ready: false,
+        world_ready: scene,
         world_transfer: false,
         transfer_view: Default::default(),
         transfer_presented: false,
         world_started: None,
         texture_floor: 0,
         world_handoff: None,
-        npcs: npc::Scene::default(),
+        npcs,
         initial_spawn,
         assets,
         map,
         character,
-        portrait_character: None,
+        portrait_character,
         player,
         pre_ghost_running: None,
         audio,
@@ -359,6 +425,7 @@ pub(crate) fn run() -> Result<()> {
         pending_pickup: None,
         pending_booth: None,
         pending_attack: None,
+        preview_repeat: false,
         last_npc_id: None,
         movement_epoch: 0,
         auto_path: None,
@@ -366,6 +433,9 @@ pub(crate) fn run() -> Result<()> {
         autorun_end: None,
         region_tracker,
     };
+    if check {
+        return app.check_preview_combat();
+    }
     if let Some(output) = check_online_warmup {
         app.warmup_check = Some(warmup_check::Check::new(output, &app.asset_root)?);
         app.front.page =
@@ -389,5 +459,28 @@ pub(crate) fn run() -> Result<()> {
     }
     Ok(())
 }
+fn apply_capture(
+    view: &mut world_ui::View,
+    assets: &mut Assets,
+    world: sandbox_net::packet::World,
+    report: &serde_json::Value,
+) -> Result<()> {
+    let status = online_world::captured_status(world, report)?;
+    view.catalog.prepare_colored(
+        assets,
+        status.items.iter().map(|i| (i.kind, i.color)).chain(
+            status
+                .items
+                .iter()
+                .flat_map(|i| i.raw[24..26].iter().copied())
+                .filter(|code| !matches!(code, 0 | 255))
+                .map(|code| (700_000 + u32::from(code), 3)),
+        ),
+    );
+    view.update(status);
+    Ok(())
+}
+
 mod checks;
 mod previews;
+pub(super) mod town;

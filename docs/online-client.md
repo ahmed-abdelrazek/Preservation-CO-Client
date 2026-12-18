@@ -43,6 +43,72 @@ login/creation/world preview. Both modes use the same executable and original
 native Rust interface. There is no automatic preview fallback after a failed
 login, disconnect or timeout.
 
+## Explore a saved character offline
+
+Use a private world capture with the same format as `--check-online-world`.
+For example, on a machine with the existing Twin City capture, run one of
+these commands from the repository root.
+
+```powershell
+./scripts/windows/run.ps1 -Offline -OfflineSnapshot private-validation/protocol/native-actors-town-01.json
+```
+
+```bash
+bash scripts/linux/run.sh --offline --offline-snapshot private-validation/protocol/native-actors-town-01.json
+```
+
+This opens the world directly. The capture supplies the map, position, facing
+and character, so omit map, spawn and body overrides. Add `-CheckAssets` or
+`--check-assets` for a headless startup check. Regular offline creation and
+`--offline --scene` still use their own preview characters.
+
+The preview reuses the existing 1006 character, 1008 item, 2030 NPC and
+1014 actor decoders described in [the packet notes](protocol-packets.md)
+and [actor evidence](actors-combat.md). Recorded skill rows supply the
+skill list when present. Nearby models use recorded spawn positions and
+local animation. Movement, zoom, the minimap and panel inspection are local.
+Twin City can also use the optional population cache below. No session starts and no account, item or quest
+changes are saved to the capture. Settings, shortcuts and chat caches use
+the separate `offline-snapshots` directory under the UI cache.
+
+Left-click a recorded creature to approach and preview a swing. Ctrl-click
+repeats it and Space stops the approach or future swings. Right-click with
+an eligible skill selected to preview its caster and ground effects. The
+preview uses the swing and cast cues described in [actor evidence](actors-combat.md).
+Here a local click replaces the online request as the trigger. No hits,
+damage numbers, drops, target effects or stat changes are generated.
+Clicking an ordinary recorded NPC stops movement without opening a dialog.
+
+This is a local inspection mode. It does not replay server decisions, NPC
+replies, combat outcomes, purchases, map transfers or progression. The original
+server has no role in this mode. Keep captures private.
+
+### Twin City population
+
+After building the tools and preparing UI assets, generate the local cache
+with the following command on Windows. The same subcommand works with the
+Linux client-tools binary.
+
+```powershell
+dist/tools/windows-x64/client-tools.exe export-offline-town server/baseline/cq.sql assets/ui/5065
+```
+
+Only offline map 1002 reads the resulting ignored `offline-town.json`.
+The December 18 baseline supplies 50 cq_npc and four cq_dynanpc records.
+Their IDs, coordinates, looks, types and sorts use the existing 2030 display
+path and original npc.ini names. A recorded spawn takes precedence by ID.
+When a model cannot load, the offline preview draws the cache's baseline
+name above the NPC's tile. The client does not need SQL access at runtime.
+
+The [guard types](monster-names.md) come from cq_monstertype 900, 910 and
+911. The 27 single-cell cq_generator rows use their exact tiles. The other
+three rows supply rectangles with maxnpc values 105, 91 and 100. For preview
+only, populate each rectangle to capacity on separate walkable tiles.
+Existing guards on matching fixed posts are retained. The local identities,
+initial facings and distribution within rectangles are preview choices.
+Guards animate in place. These counts describe the baseline at capacity,
+without predicting live patrol routes, respawns or current server population.
+
 ## Verified connection boundary
 
 The shared `sandbox-net` crate owns a cancellable worker with real TCP sockets,

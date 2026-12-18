@@ -309,6 +309,8 @@ pub fn read_snapshot(input: &Path) -> Result<(World, serde_json::Value)> {
 }
 
 pub use validation::check_snapshot;
+mod capture;
+pub use capture::{captured_entities, captured_status};
 #[cfg(test)]
 #[path = "tests/online_world.rs"]
 mod tests;

@@ -259,6 +259,21 @@ impl Player {
             self.route = route.into();
         }
     }
+    pub fn approach_preview(&mut self, map: &Map, target: [i32; 2], reach: i32) {
+        self.stop();
+        let start = self
+            .segment
+            .as_ref()
+            .map_or(self.cell(), |s| s.target.map(|v| v as i32));
+        let near = |p: [i32; 2]| (p[0] - target[0]).abs().max((p[1] - target[1]).abs()) <= reach;
+        if near(start) {
+            return;
+        }
+        self.go(map, target);
+        if let Some(index) = self.route.iter().position(|&p| near(p)) {
+            self.route.truncate(index + 1);
+        }
+    }
     pub fn jump(
         &mut self,
         map: &Map,

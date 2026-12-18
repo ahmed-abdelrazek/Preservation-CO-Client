@@ -263,6 +263,7 @@ pub struct Scene {
     pub revision: Option<u64>,
     pub records: BTreeMap<u32, NpcInfo>,
     pub models: HashMap<u16, Model>,
+    pub offline_names: BTreeMap<u32, String>,
     pub furniture: furniture::Furniture,
     // Invalidate only when a server snapshot replaces the NPC records.
     scanned: bool,
@@ -270,6 +271,12 @@ pub struct Scene {
     job: Option<JoinHandle<Vec<ModelResult>>>,
 }
 impl Scene {
+    pub fn offline_label(&self, npc: &NpcInfo) -> Option<&str> {
+        if !self.failed.contains(&(npc.lookface / 10)) {
+            return None;
+        }
+        self.offline_names.get(&npc.identity).map(String::as_str)
+    }
     /// At the 256-appearance cap, free appearances no visible NPC uses so new
     /// ones can still load instead of staying invisible for the whole session.
     fn evict_unneeded(&mut self) {

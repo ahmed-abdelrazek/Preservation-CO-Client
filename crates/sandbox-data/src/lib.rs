@@ -10,6 +10,7 @@ pub mod ini;
 pub mod magic;
 pub mod map;
 pub mod map_destination;
+pub mod offline_town;
 mod reader;
 pub mod region;
 pub mod servers;

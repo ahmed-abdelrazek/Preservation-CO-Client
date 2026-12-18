@@ -488,6 +488,75 @@ fn load_plan(root: &Path) -> Result<(Plan, Vec<u8>)> {
 }
 
 pub(crate) use migration::*;
+pub fn offline_town(args: &[OsString]) -> Result<()> {
+    use sandbox_data::offline_town::{Post, Resident, Town};
+    let [input, directory] = args else {
+        return Err("Expected baseline SQL and UI cache directory".into());
+    };
+    let sql = read(Path::new(input))?;
+    let mut town = Town {
+        map: 1002,
+        npcs: Vec::new(),
+        guards: Vec::new(),
+    };
+    for table in ["cq_npc", "cq_dynanpc"] {
+        for row in catalog(&sql, table)? {
+            if row.get("mapid") == Some(&Value::Null) || n(&row, "mapid")? != town.map {
+                continue;
+            }
+            town.npcs.push(Resident {
+                id: n(&row, "id")?,
+                name: text(row.get("name").ok_or("Missing NPC name")?),
+                position: [n(&row, "cellx")?.try_into()?, n(&row, "celly")?.try_into()?],
+                look: n(&row, "lookface")?.try_into()?,
+                kind: n(&row, "type")?.try_into()?,
+                sort: n(&row, "sort")?.try_into()?,
+            });
+        }
+    }
+    let mut types = BTreeMap::new();
+    for row in catalog(&sql, "cq_monstertype")? {
+        types.insert(n(&row, "id")?, row);
+    }
+    for row in catalog(&sql, "cq_generator")? {
+        let kind = n(&row, "npctype")?;
+        if n(&row, "mapid")? != town.map || !matches!(kind, 900 | 910 | 911) {
+            continue;
+        }
+        let guard = types.get(&kind).ok_or("Missing guard type")?;
+        town.guards.push(Post {
+            id: n(&row, "id")?,
+            origin: [
+                n(&row, "bound_x")?.try_into()?,
+                n(&row, "bound_y")?.try_into()?,
+            ],
+            size: [
+                n(&row, "bound_cx")?.try_into()?,
+                n(&row, "bound_cy")?.try_into()?,
+            ],
+            count: n(&row, "maxnpc")?.try_into()?,
+            look: n(guard, "lookface")?,
+            name: text(guard.get("name").ok_or("Missing guard name")?),
+            level: n(guard, "level")?.try_into()?,
+            health: n(guard, "life")?.try_into()?,
+        });
+    }
+    if town.npcs.is_empty() || town.guards.is_empty() {
+        return Err("Incomplete Twin City baseline".into());
+    }
+    let out = Path::new(directory).join("offline-town.json");
+    fs::write(out, serde_json::to_vec(&town)?)?;
+    println!(
+        "Twin City: {} NPCs, {} generators, {} guards",
+        town.npcs.len(),
+        town.guards.len(),
+        town.guards
+            .iter()
+            .map(|g| usize::from(g.count))
+            .sum::<usize>()
+    );
+    Ok(())
+}
 mod migration;
 pub(crate) use relocations::*;
 mod relocations;

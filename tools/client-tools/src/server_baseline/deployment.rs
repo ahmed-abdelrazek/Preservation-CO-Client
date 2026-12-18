@@ -1,6 +1,6 @@
 use super::*;
 pub(super) fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sandbox_net::crypto::digest_hex(Sha256::digest(bytes))
 }
 
 /// Make native GBK dumps ASCII SQL without re-encoding database string bytes.

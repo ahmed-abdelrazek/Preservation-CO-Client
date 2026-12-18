@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sandbox_net::crypto::digest_hex(Sha256::digest(bytes))
 }
 fn frozen_read(assets: &mut Assets, path: &str, frozen: &Value) -> Result<Vec<u8>> {
     let expected = frozen["files"]

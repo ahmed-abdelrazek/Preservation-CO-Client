@@ -2,9 +2,27 @@
 use crate::Result;
 use sha2::{Digest, Sha256};
 
+/// File fingerprints use exactly two lowercase digits per byte.
+pub fn digest_hex(digest: sha2::digest::Output<Sha256>) -> String {
+    use std::fmt::Write;
+    let mut text = String::with_capacity(64);
+    for byte in digest {
+        write!(text, "{byte:02x}").expect("writing to String");
+    }
+    text
+}
+
+#[test]
+fn fingerprint_preserves_zeroes_and_lowercase() {
+    assert_eq!(
+        digest_hex(Sha256::digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
 pub const CLIENT_SHA: &str = "97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89";
 pub fn native_seed(bytes: &[u8]) -> Result<Blowfish> {
-    if format!("{:x}", Sha256::digest(bytes)) != CLIENT_SHA {
+    if digest_hex(Sha256::digest(bytes)) != CLIENT_SHA {
         return Err("Original 5065 cipher reference fingerprint mismatch".into());
     }
     if bytes.get(0x135a34..0x135a44) != Some(PASSWORD_KEY.as_slice()) {

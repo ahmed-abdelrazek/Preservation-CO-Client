@@ -76,14 +76,15 @@ pub fn run(args: &[OsString]) -> Result<()> {
                         .and_then(|s| s.strip_suffix("/1.png"))
                         .ok_or("Unexpected UI frame layout")?;
                     let source = format!("data/main/flash/{source}");
-                    manifest["sources"][&source] =
-                        json!(format!("{:x}", Sha256::digest(input.read(&source)?)));
-                    manifest["files"][&relative] =
-                        json!(format!("{:x}", Sha256::digest(fs::read(entry.path())?)));
+                    manifest["sources"][&source] = json!(sandbox_net::crypto::digest_hex(
+                        Sha256::digest(input.read(&source)?)
+                    ));
+                    manifest["files"][&relative] = json!(sandbox_net::crypto::digest_hex(
+                        Sha256::digest(fs::read(entry.path())?)
+                    ));
                 }
             }
-            manifest["sources"]["Server.dat"] = json!(format!(
-                "{:x}",
+            manifest["sources"]["Server.dat"] = json!(sandbox_net::crypto::digest_hex(
                 Sha256::digest(fs::read(installation.join("Server.dat"))?)
             ));
             manifest["staticFrameRenderer"] = json!(
@@ -96,18 +97,17 @@ pub fn run(args: &[OsString]) -> Result<()> {
                     if bytes.len() > 16 * 1024 * 1024 {
                         return Err("Body component exceeds bound".into());
                     }
-                    manifest["files"][&relative] = json!(format!("{:x}", Sha256::digest(bytes)));
+                    manifest["files"][&relative] =
+                        json!(sandbox_net::crypto::digest_hex(Sha256::digest(bytes)));
                 }
             }
-            manifest["sources"]["data/main/role.dat"] = json!(format!(
-                "{:x}",
+            manifest["sources"]["data/main/role.dat"] = json!(sandbox_net::crypto::digest_hex(
                 Sha256::digest(input.read("data/main/role.dat")?)
             ));
             for (id, count) in [(68, 13), (111, 22)] {
                 for frame in 1..=count {
                     let name = format!("effects/DefineSprite_{id}/{frame}.png");
-                    manifest["files"][&name] = json!(format!(
-                        "{:x}",
+                    manifest["files"][&name] = json!(sandbox_net::crypto::digest_hex(
                         Sha256::digest(fs::read(output.join(&name))?)
                     ));
                 }
@@ -118,12 +118,12 @@ pub fn run(args: &[OsString]) -> Result<()> {
                 ("region-effects", 51, 28, "data/main/flash/rsDragon.swf"),
                 ("group-fire", 60, 25, "data/main/flash/Group1.swf"),
             ] {
-                manifest["sources"][source] =
-                    json!(format!("{:x}", Sha256::digest(input.read(source)?)));
+                manifest["sources"][source] = json!(sandbox_net::crypto::digest_hex(
+                    Sha256::digest(input.read(source)?)
+                ));
                 for frame in 1..=count {
                     let name = format!("{folder}/DefineSprite_{id}/{frame}.png");
-                    manifest["files"][&name] = json!(format!(
-                        "{:x}",
+                    manifest["files"][&name] = json!(sandbox_net::crypto::digest_hex(
                         Sha256::digest(fs::read(output.join(&name))?)
                     ));
                 }
@@ -131,18 +131,16 @@ pub fn run(args: &[OsString]) -> Result<()> {
             for id in [274, 284, 300, 306, 311, 336, 343, 350] {
                 for state in ["1_up", "2_over", "3_down"] {
                     let name = format!("login-buttons/DefineButton2_{id}/{state}.png");
-                    manifest["files"][&name] = json!(format!(
-                        "{:x}",
+                    manifest["files"][&name] = json!(sandbox_net::crypto::digest_hex(
                         Sha256::digest(fs::read(output.join(&name))?)
                     ));
                 }
             }
             for frame in 0..98 {
                 let name = format!("loading/{frame}.png");
-                manifest["files"][&name] = json!(format!(
-                    "{:x}",
-                    Sha256::digest(fs::read(output.join(&name))?)
-                ));
+                manifest["files"][&name] = json!(sandbox_net::crypto::digest_hex(Sha256::digest(
+                    fs::read(output.join(&name))?
+                )));
             }
             for (folder, count) in [
                 ("portrait-border", 13),
@@ -151,18 +149,15 @@ pub fn run(args: &[OsString]) -> Result<()> {
             ] {
                 for frame in 1..=count {
                     let name = format!("{folder}/{frame}.png");
-                    manifest["files"][&name] = json!(format!(
-                        "{:x}",
+                    manifest["files"][&name] = json!(sandbox_net::crypto::digest_hex(
                         Sha256::digest(fs::read(output.join(&name))?)
                     ));
                 }
             }
-            manifest["files"]["dialog-panel.png"] = json!(format!(
-                "{:x}",
+            manifest["files"]["dialog-panel.png"] = json!(sandbox_net::crypto::digest_hex(
                 Sha256::digest(fs::read(output.join("dialog-panel.png"))?)
             ));
-            manifest["files"]["logo-native.png"] = json!(format!(
-                "{:x}",
+            manifest["files"]["logo-native.png"] = json!(sandbox_net::crypto::digest_hex(
                 Sha256::digest(fs::read(output.join("logo-native.png"))?)
             ));
             fs::write(
@@ -191,7 +186,10 @@ pub fn run(args: &[OsString]) -> Result<()> {
             if bytes.len() > 32 * 1024 * 1024 {
                 return Err("UI source exceeds size bound".into());
             }
-            sources.insert(source.to_owned(), format!("{:x}", Sha256::digest(&bytes)));
+            sources.insert(
+                source.to_owned(),
+                sandbox_net::crypto::digest_hex(Sha256::digest(&bytes)),
+            );
             let (image, label) = extract(&bytes, id).map_err(|error| {
                 format!("UI bitmap extraction failed for {source} id {id:?}: {error}")
             })?;
@@ -203,7 +201,10 @@ pub fn run(args: &[OsString]) -> Result<()> {
                     fs::create_dir_all(parent)?;
                 }
                 fs::write(output.join(name), &data)?;
-                files.insert(name.to_owned(), format!("{:x}", Sha256::digest(&data)));
+                files.insert(
+                    name.to_owned(),
+                    sandbox_net::crypto::digest_hex(Sha256::digest(&data)),
+                );
             } else if required {
                 return Err(format!("Required UI bitmap missing in {source}").into());
             }
@@ -356,7 +357,7 @@ pub(super) fn finish_intro(output: &Path, installation: &Path) -> Result<()> {
     fs::write(
         output.join("login-intro/provenance.json"),
         serde_json::to_vec_pretty(
-            &json!({"source":"data/main/flash/loginFlash.swf","sha256":format!("{:x}",Sha256::digest(&source)),"sprite":11,"fps":30,"frames":27,"videoFrames":24,"actionScriptExecuted":false,"handoffMatrices":"native frames 25-27; opaque masks at depths 3/6"}),
+            &json!({"source":"data/main/flash/loginFlash.swf","sha256":sandbox_net::crypto::digest_hex(Sha256::digest(&source)),"sprite":11,"fps":30,"frames":27,"videoFrames":24,"actionScriptExecuted":false,"handoffMatrices":"native frames 25-27; opaque masks at depths 3/6"}),
         )?,
     )?;
     println!("Prepared 27 original login intro frames at 30 Hz");

@@ -390,7 +390,7 @@ pub(super) fn build_mode(args: &[OsString], events_only: bool) -> Result<()> {
         if errors {
             return Err("Unencodable English resource".into());
         }
-        resources.push(serde_json::json!({"name":resource.name,"beforeSha256":resource.sha256,"afterSha256":format!("{:x}",Sha256::digest(&bytes))}));
+        resources.push(serde_json::json!({"name":resource.name,"beforeSha256":resource.sha256,"afterSha256":sandbox_net::crypto::digest_hex(Sha256::digest(&bytes))}));
         resource_outputs.push((resource.name.clone(), bytes.into_owned()));
     }
     fs::create_dir_all(output)?;
@@ -412,7 +412,7 @@ pub(super) fn build_mode(args: &[OsString], events_only: bool) -> Result<()> {
         output.join("untranslated-logic.json"),
         serde_json::to_vec_pretty(&skipped)?,
     )?;
-    let manifest = serde_json::json!({"schema":1,"rows":changes.len(),"insertedActionIds":inserted,"checks":checks.lines().count()-1,"resources":resources,"patchSha256":format!("{:x}",Sha256::digest(sql.as_bytes())),"preconditionsSha256":format!("{:x}",Sha256::digest(checks.as_bytes())),"postconditionsSha256":format!("{:x}",Sha256::digest(after_checks.as_bytes()))});
+    let manifest = serde_json::json!({"schema":1,"rows":changes.len(),"insertedActionIds":inserted,"checks":checks.lines().count()-1,"resources":resources,"patchSha256":sandbox_net::crypto::digest_hex(Sha256::digest(sql.as_bytes())),"preconditionsSha256":sandbox_net::crypto::digest_hex(Sha256::digest(checks.as_bytes())),"postconditionsSha256":sandbox_net::crypto::digest_hex(Sha256::digest(after_checks.as_bytes()))});
     fs::write(
         output.join("manifest.json"),
         serde_json::to_vec_pretty(&manifest)?,

@@ -3,7 +3,7 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect()
 }
 pub(super) fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sandbox_net::crypto::digest_hex(Sha256::digest(bytes))
 }
 
 /// Correct only supported identities and exact name operands; preserve all links.

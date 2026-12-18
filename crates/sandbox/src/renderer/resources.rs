@@ -246,6 +246,7 @@ impl Renderer {
                 format: self.config.format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             self.warm_target = Some(texture.create_view(&Default::default()));
         }
@@ -309,6 +310,7 @@ impl Renderer {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             },
             wgpu::util::TextureDataOrder::LayerMajor,
             image.as_raw(),

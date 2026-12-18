@@ -14,10 +14,12 @@ license = "Apache-2.0"
 sandbox-data = { path = "crates/sandbox-data" }
 sandbox-net = { path = "crates/sandbox-net" }
 serde = { version = "1.0", features = ["derive"] }
-wgpu = { version = "30.0.0", default-features = false, features = ["std", "dx12", "vulkan", "metal", "wgsl"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "dx12", "vulkan", "metal", "wgsl"] }
 winit = { version = "0.30.12", default-features = false, features = ["rwh_06", "x11", "wayland"] }
 image = { version = "0.25.9", default-features = false, features = ["dds", "tga", "png", "jpeg", "bmp"] }
-pollster = "0.4.0"
+pollster = "1.0.3"
+sha2 = "0.11.3"
+num-bigint = "0.5.1"
 bytemuck = { version = "1.24", features = ["derive"] }
 
 [profile.release]

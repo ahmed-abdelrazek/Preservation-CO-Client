@@ -12,7 +12,7 @@ const CLIENT: &str = "97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e
 const SERVER: &str = "38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351";
 const PRIME: &str = "E7A69EBDF105F2A6BBDEAD7E798F76A209AD73FB466431E2E7352ED262F8C558F10BEFEA977DE9E21DCEE9B04D245F300ECCBBA03E72630556D011023F9E857F";
 fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sandbox_net::crypto::digest_hex(Sha256::digest(bytes))
 }
 fn bounded(path: &Path, limit: u64) -> Result<Vec<u8>> {
     if fs::metadata(path)?.len() > limit {

@@ -285,7 +285,7 @@ pub fn prepare(args: &[OsString]) -> Result<()> {
         }
         resources.push(Resource {
             name: name.into(),
-            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            sha256: sandbox_net::crypto::digest_hex(Sha256::digest(&bytes)),
             text,
         });
     }

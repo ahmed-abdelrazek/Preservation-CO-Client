@@ -91,7 +91,7 @@ pub fn receive(args: &[OsString]) -> Result<()> {
     }
     file.sync_all()?;
     drop(file);
-    let actual = format!("{:x}", digest.finalize());
+    let actual = sandbox_net::crypto::digest_hex(digest.finalize());
     if actual != expected {
         return Err("VM export digest mismatch".into());
     }

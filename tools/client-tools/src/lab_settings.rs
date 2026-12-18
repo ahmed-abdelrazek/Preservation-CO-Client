@@ -95,7 +95,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
         return Err("Prepared private lab required".into());
     }
     let exe = root.join("MsgServer.exe");
-    let digest = format!("{:x}", Sha256::digest(fs::read(&exe)?));
+    let digest = sandbox_net::crypto::digest_hex(Sha256::digest(fs::read(&exe)?));
     if digest != "38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351" {
         return Err("Native server identity differs from the reviewed punishment profile".into());
     }

@@ -33,7 +33,7 @@ pub fn enable(assets: &std::path::Path) -> crate::assets::Result<()> {
             .next()
             .and_then(|line| line.split('\t').nth(2))
             .ok_or("Invalid font manifest")?;
-        if format!("{:x}", Sha256::digest(&bytes)) != expected {
+        if sandbox_net::crypto::digest_hex(Sha256::digest(&bytes)) != expected {
             return Err("Emoji font fingerprint mismatch; run unicode-fonts script".into());
         }
         let _ = EMOJI_FONT.set(bytes);

@@ -25,7 +25,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     Ok(fs::read(path)?)
 }
 fn sha(b: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(b))
+    sandbox_net::crypto::digest_hex(Sha256::digest(b))
 }
 fn space(b: &[u8], i: &mut usize) {
     while *i < b.len() && b[*i].is_ascii_whitespace() {

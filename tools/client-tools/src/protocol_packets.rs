@@ -144,7 +144,7 @@ pub fn run(args: &[OsString]) -> Result<()> {
         return Err("Plaintext packet exceeds research bound".into());
     }
     let fields = decode(profile, &bytes)?;
-    let report = json!({"schema":1,"profile":profile,"sourceSha256":format!("{:x}",Sha256::digest(&bytes)),"declaredLength":bytes.len(),"packetType":word(&bytes,2)?,"plaintextOnly":true,"fullSessionVerified":false,"provenance":"unattested plaintext input; native static field layout only","fields":fields});
+    let report = json!({"schema":1,"profile":profile,"sourceSha256":sandbox_net::crypto::digest_hex(Sha256::digest(&bytes)),"declaredLength":bytes.len(),"packetType":word(&bytes,2)?,"plaintextOnly":true,"fullSessionVerified":false,"provenance":"unattested plaintext input; native static field layout only","fields":fields});
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)

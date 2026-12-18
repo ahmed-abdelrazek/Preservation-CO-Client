@@ -803,3 +803,159 @@ An ordinary click toggles the tray. Per the owner's clarification, any
 in-world release clears the slot, even over actors, NPCs or items. HUD
 elements including dialogs and the minimap protect the selection. The test covers
 click, drag capture, cancellation and floor release using the HUD fixture.
+
+## December 18 window overlap and text input
+
+Shared panel rectangles now control both world input blocking and status
+icon occlusion. The trade, Guild, booth, team and mentor reward panels
+use the same bounds as their background controls. Crafting panels use
+their individual sizes. The GPU and bitmap passes and tooltip lookup
+all receive the same filtered status cells.
+
+Editable bank and GUI290 purchase amounts now use the text cursor.
+The total-cost confirmation has no editable quantity. See the quantity
+handlers above and [trade GUI 137](inspection-trade.md). Controls 1570
+and 1573 use the text cursor only while editable. A server confirmation
+for silver or CPs clears that draft and releases its focus. Accepting
+the trade locks both fields. These are local presentation changes.
+Conquer 0x466750 and 0x466822 and MsgServer 0x4844ce still govern
+the two currency flows. No new currency request is generated.
+
+The Windows snapshot export produced 167 images. Its checks included
+covered status cells on Friends, Trade, Booth, Status, Compose and Guild,
+an uncovered icon beside Settings, the Guild announcement field and
+trade field focus before and after synthetic acknowledgements. This
+does not establish live trade settlement or original-client pixel parity.
+
+### NPC dialog stacking
+
+The [2031/2032 interaction rules](online-client.md) continue to apply.
+The NPC page receives pointer input before ordinary panels. Drawing now
+places it above those panels and below confirmation dialogs. Covered
+controls lose hover while captured drags keep the actual pointer
+coordinates. Escape closes the NPC page before an ordinary panel.
+Focused NPC text input takes precedence over an underlying editor.
+Modal windows block NPC typing, IME commits and wheel input. Leaving
+the window, losing focus or replacing the page cancels a pending click.
+These changes are local. No additional contact or reply is generated.
+
+An offline Windows GPU probe in private-validation/dialog-gpu-18 used
+the real dialog artwork and solid test layers. At (670,75) the green
+background showed through the translucent NPC page, an opaque confirmation
+covered it, and the frontend overlay path drew over the confirmation.
+At (670,174), outside the page, the background stayed unchanged.
+The pointer fixture covers losing and restoring a status tooltip without
+moving the cursor. This verifies the rewrite's layer order. An interactive
+comparison of overlapping windows with the original remains open.
+
+## December 18 communication windows over equipment
+
+The original chat entry points (Chat.dll 0x10006981 and 0x10006b1a,
+event 0xd4 through 0x1000932a) are documented in
+dec17-casting-whispers-crafting.md. The rewrite's window ordering here
+follows its pointer priority. Exact native overlap remains unverified.
+This is local drawing and hit testing. No chat packet or server action
+changes.
+
+With item slots active, open communication windows including Help use a
+cached transparent layer above the animated slots and portraits. NPC
+pages, confirmations and pointer overlays retain priority. The avatar
+strip alone needs no extra texture. The headless trade and inspection
+fixture checks broadcast hover inside the battle power rectangle, visible
+overlay content and removal of the layer when the window closes.
+
+## December 18 floor items and cursor priority
+
+Rechecked both SHA-256 values in [PK and chat](pk-chat.md) and reused
+the frozen REA evidence for Conquer.exe 0x493a94 (MapItemIcon centering),
+0x4dce50 (1101 construction) and 0x4dcfac (reception). The original
+server requires the player on the item's tile. The 20-byte 1101 packet
+has identity, type, X, Y, color and action at 4, 8, 12, 14, 16 and 18.
+Action 1 adds a drop, action 2 removes it, and outgoing action 3 requests
+pickup. Incoming action 3 identifies the picker for animation. See
+[protocol evidence](protocol-packets.md) and [pickup timing](actors-combat.md).
+
+The renderer publishes the centered bitmap rectangles only after a
+successful world presentation, together with the camera and zoom.
+An update can invalidate a rectangle immediately. A newly received drop
+must first draw, even when its texture is cached. Selection uses half-open
+rectangles and resolves overlapping drops by tile sum then identity.
+Hover and ordinary left click share the rewrite's existing priority of
+actor, floor item, then NPC. Ctrl bypasses drops. Shift keeps its separate
+facing and addressing behavior. Peace and Capture retain the ordinary
+cursor over attackable actors. This order and the rectangular hit area
+are local consistency choices. Exact original overlap rules remain open.
+
+The client compares identity, type, tile and color before walking, while
+waiting for arrival and when preparing the request. The existing movement
+epoch, map, displayed arrival and cancellation checks still apply to both
+item pickup and booth visits. Server acceptance and floor removal remain
+authoritative. No server code or wire layout changed.
+
+An offline Windows GPU check in private-validation/floor-gpu-18 used
+map 1002, tile (433,377), kind 1088000 and the resolved
+data/MapItemIcon/1080020.dds. At 1×, 1.5× and 2.5× zoom it compared
+paired readbacks at the same animation time with and without the item.
+The centroid of changed pixels selected the expected ID in all three
+cases. Pending zoom input preserved selection against the displayed
+frame. Replacing the ID at the same tile with the same artwork
+invalidated selection immediately. This check used synthetic drops
+without a connection. Live pickup and interactive cursor checks remain open.
+
+## December 18 minimap bounds and display scaling
+
+The frozen hashes in [PK and chat](pk-chat.md) were rechecked. The
+Check43 visibility and region evidence above and the [Guild War minimap
+check](gameplay-followup.md) cover Conquer.exe 0x435590, 0x437cdc and
+0x48e20d, MiniMap.Ani, Control.Ani Button00 through Button02 and region.ini.
+Window resizing and display scaling are local to the rewrite. They do
+not request map or team updates from MsgServer.
+
+The 753×512 Twin City image previously extended past the left and bottom
+edges of a 640×480 window when expanded. The renderer and pointer now
+share a top-right rectangle. The map keeps its normal dimensions where
+it fits and otherwise shrinks proportionally to stay above the full-width
+footer. The marker projection and clipping use that same rectangle.
+Region text uses measured font advances, moves below the two controls
+if needed, and is rasterized again after a display scale change. These
+are compatibility choices for resizable windows. The original client's
+single-frame expansion behavior remains unverified.
+
+The hidden Windows GPU run in private-validation/minimap-gpu-18b
+used map 1002 with the offline HUD and a 640×480 logical viewport at
+100% and 150% scaling. The first run showed the region name crossing
+the server banner. The renderer now uses the measured banner size to
+place the name below it when they overlap. Both corrected readbacks
+show separate lines. With the map expanded, x=3 at y=240 and y=434 at
+x=300 hit the map. At the same respective coordinates x=0 and y=435
+missed. Collapsing the map released the center. No live game connection
+or physical monitor switch was used.
+
+### Input over an expanded map
+
+The HUD draws teammate portraits above the minimap. The rewrite now
+rechecks the current control at right click and lets a valid Cure portrait
+take precedence over the minimap underneath it. An active press, drag,
+modal or covering NPC page excludes that target. The same minimap still
+blocks spells directed at the terrain. See the [team strip](item-lock-team.md)
+for Conquer 0x4d920a and the owner-requested y=192 placement, and
+[target selection](actors-combat.md) for 0x478bb2, MagicType.dat +36
+and MsgServer 0x476bd8. The existing 1022/21 cast path retains its actor,
+skill and range checks.
+
+For left clicks, NPC pages and minimap controls now handle the pointer
+before furniture and vending. A held minimap button also blocks world
+input when dragged away. The release destination for inventory drops
+and footer bindings must be inside the logical viewport on uncovered
+ground. No furniture or item packet changes are involved. The existing
+[furniture checks](inventory-settings-guild.md) apply at Conquer 0x4457be
+and MsgServer 0x482f8e, 0x44fdba and 0x44f1ef. Priority during overlap
+is a local consistency choice based on the rewrite's drawing order.
+
+The hidden Windows GPU check in private-validation/capture-gpu-18
+exercised the window event handler at 1366×768 with no session.
+Furniture removal stayed armed through a synthetic NPC page, minimap
+body clicks, expansion and a button release over the scene. A wheel
+event during that press left scene zoom unchanged. Outside coordinates
+failed the floor test. An exposed ground click consumed the mode.
+This covers pointer routing only. The test sent no furniture command.

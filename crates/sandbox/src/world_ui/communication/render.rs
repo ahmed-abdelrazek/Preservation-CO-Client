@@ -1,9 +1,15 @@
 use super::*;
 impl View {
     pub(in super::super) fn draw_communication(&self, image: &mut RgbaImage) {
+        self.draw_communication_controls(image, self.communication_controls());
+    }
+    pub(in super::super) fn draw_communication_controls(
+        &self,
+        image: &mut RgbaImage,
+        buttons: Vec<Button>,
+    ) {
         let ui = &self.social_ui;
         let c = &ui.comm;
-        let buttons = self.communication_controls();
         if buttons.is_empty() {
             return;
         }

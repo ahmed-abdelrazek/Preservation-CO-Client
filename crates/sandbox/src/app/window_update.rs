@@ -36,17 +36,19 @@ impl App {
         }
         let viewport = self.viewport();
         self.world_ui.set_viewport(viewport);
-        if self.front.has_modal() || self.front.page != frontend::Page::World {
+        let world_input = self.front.page == frontend::Page::World && !self.front.has_modal();
+        if !world_input {
             self.world_ui.cancel_pointer();
         }
-        self.world_ui.pointer(
-            if self.front.page == frontend::Page::World && !self.front.has_modal() {
-                self.cursor
-            } else {
-                [-1.0, -1.0]
-            },
-            viewport,
-        );
+        if (!world_input
+            || self.world_ui.modal()
+            || !self.world_ui.minimap_visible
+            || self.world_transfer)
+            && let Some(renderer) = &mut self.renderer
+        {
+            renderer.cancel_minimap_press();
+        }
+        self.route_world_pointer();
         self.world_ui.highlight_chat(
             self.focused
                 && self.modifiers.alt_key()
@@ -62,7 +64,6 @@ impl App {
             renderer.set_hud(layers, world_ui::viewport_rect(viewport), portrait);
             renderer.show_names = show_names;
             renderer.full_shadow = self.world_ui.preferences.full_shadow;
-            renderer.hud_above_dialog = !self.front.has_modal();
         }
         let preferences = &self.world_ui.preferences;
         if let Some(audio) = &mut self.audio {
@@ -113,56 +114,30 @@ impl App {
         self.update_interactions();
         self.frontend_audio
             .update(self.audio.as_ref().and_then(|a| a.mixer()), &self.front);
-        let floor = self.floor_hover();
+        use super::mouse::WorldTarget;
+        let world_hover_allowed = self.pointer_in_world();
+        let hit = world_hover_allowed.then(|| self.world_target()).flatten();
+        let (hover_npc, world_actor_hover, floor) = match hit {
+            Some(WorldTarget::Actor(id)) => (None, Some(id), None),
+            Some(WorldTarget::Npc(id)) => (Some(id), None, None),
+            Some(WorldTarget::Drop(item)) => (None, None, Some(item.identity)),
+            None => (None, None, None),
+        };
         let pickup_hover = floor.is_some();
+        let world_cursor = world_hover_allowed.then_some(self.cursor);
         if let Some(renderer) = &mut self.renderer {
             renderer.set_ground_hover(floor);
-        }
-        // With names disabled, an NPC, creature or other player shows its name
-        // only while the pointer is over it (like floor items).
-        let (hover_npc, world_actor_hover) = if self.pointer_in_world() {
-            self.renderer
-                .as_ref()
-                .map(|r| {
-                    let scene = renderer::Scene {
-                        map: &self.map,
-                        character: &self.character,
-                        portrait_character: None,
-                        player: &self.player.pose(),
-                        npcs: &self.npcs,
-                    };
-                    (
-                        if self.world_ui.preferences.show_names
-                            && !matches!(self.map.id, 1038 | 1039)
-                        {
-                            None
-                        } else {
-                            r.npc_at(scene, self.cursor, self.clock.presentation_seconds())
-                        },
-                        r.actor_at(scene, self.cursor),
-                    )
-                })
-                .unwrap_or_default()
-        } else {
-            (None, None)
-        };
-        let world_cursor = self.pointer_in_world().then_some(self.cursor);
-        if let Some(renderer) = &mut self.renderer {
             renderer.set_name_hover(hover_npc, world_actor_hover, world_cursor);
         }
-        if self.player.moving() || !self.world_ready {
-            self.npc_hover = false;
-        }
-        let world_hover_allowed = self.focused
-            && self.front.page == frontend::Page::World
-            && !self.front.has_modal()
-            && !self.world_ui.contains(self.cursor, self.viewport())
-            && !self.npc_dialog.contains(self.cursor, self.viewport());
+        // The pointer can stay still across camera, animation and spawn updates.
         let object = hover_npc
             .and_then(|id| self.npcs.records.get(&id))
             .is_some_and(|npc| npc.combat_object(self.map.id, self.world_ui.pk_mode()));
-        let npc_hover = !object && self.npc_hover && !self.player.moving() && world_hover_allowed;
+        let npc_hover = !object && hover_npc.is_some() && !self.player.moving();
         let attack_hover = world_hover_allowed
+            && !self.is_dead()
+            && !self.modifiers.shift_key()
+            && !self.world_ui.vending()
             && matches!(self.world_ui.pk_mode(), 0 | 2)
             && (object
                 || world_actor_hover

@@ -89,6 +89,9 @@ impl App {
             }
             world_ui::Command::ToggleMinimap(visible) => {
                 if let Some(renderer) = &mut self.renderer {
+                    if !visible {
+                        renderer.cancel_minimap_press();
+                    }
                     renderer.minimap_visible = visible;
                 }
             }
@@ -109,24 +112,20 @@ impl App {
             }
             world_ui::Command::Revive { here } => {
                 if let Some(session) = &self.session {
-                    let status = self.world_ui.status.as_ref();
-                    let flags = status
-                        .and_then(|s| s.attributes.get(&26).copied())
-                        .unwrap_or(0);
-                    let wait_20s = status.is_some_and(|s| {
-                        s.revive_started
-                            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(20))
-                    });
-                    if flags & 0x400 == 0 {
-                        // Ignore revive outside ghost state.
-                    } else if wait_20s {
+                    let Some(status) = self
+                        .world_ui
+                        .status
+                        .as_ref()
+                        .filter(|s| s.revive_controls_visible())
+                    else {
+                        return;
+                    };
+                    if !status.revive_ready_at(Instant::now()) {
                         let _ =
                             session.push_system_notice("You can't revive at the moment!".into());
                     } else if session.movement().is_some_and(|m| m.step.is_some()) {
                         let _ = session.push_system_notice("You can't revive while moving!".into());
-                    } else if here
-                        && !status.is_some_and(sandbox_net::state::Snapshot::has_heaven_blessing)
-                    {
+                    } else if here && !status.has_heaven_blessing() {
                         let _ = session.push_system_notice(
                             "You can't revive here unless blessed by a Praying Stone!".into(),
                         );
@@ -260,7 +259,6 @@ impl App {
                     let _ = session.push_system_notice(e.to_string());
                 }
             }
-            world_ui::Command::GuildDirector => self.guild_director(),
             world_ui::Command::GuildLookup(name) => {
                 if let Some(s) = &self.session {
                     let _ = s.request_whisper_profile(&name);

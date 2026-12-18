@@ -1,42 +1,131 @@
 use super::*;
+use sandbox_net::ground::Target;
+
+pub(super) struct GroundPick {
+    target: Target,
+    origin: [f32; 2],
+    size: [f32; 2],
+}
+
+fn pick_ground(picks: &[GroundPick], point: [f32; 2]) -> Option<Target> {
+    picks
+        .iter()
+        .filter(|p| (0..2).all(|i| (p.origin[i]..p.origin[i] + p.size[i]).contains(&point[i])))
+        .map(|p| p.target)
+        .max_by_key(|t| {
+            (
+                u32::from(t.position[0]) + u32::from(t.position[1]),
+                t.identity,
+            )
+        })
+}
+
+fn retain_ground(picks: &mut Vec<GroundPick>, items: &[(sandbox_net::ground::Item, String)]) {
+    if !picks.is_empty() {
+        let current: HashSet<_> = items.iter().map(|(i, _)| i.target()).collect();
+        picks.retain(|p| current.contains(&p.target));
+    }
+}
+
+#[test]
+fn floor_pick_requires_presented_art_and_matching_live_drop() {
+    let mut item = sandbox_net::ground::Item {
+        identity: 12,
+        kind: 9,
+        color: 2,
+        x: 11,
+        y: 10,
+        action: 1,
+        raw: [0; 20],
+    };
+    let target = item.target();
+    let pick = |target| GroundPick {
+        target,
+        origin: [10., 20.],
+        size: [32., 16.],
+    };
+    let mut picks = vec![];
+    retain_ground(&mut picks, &[(item.clone(), String::new())]);
+    assert_eq!(pick_ground(&picks, [10., 20.]), None);
+    picks.push(pick(target));
+    assert_eq!(pick_ground(&picks, [10., 20.]), Some(target));
+    assert_eq!(pick_ground(&picks, [42., 20.]), None);
+    assert_eq!(pick_ground(&picks, [10., 36.]), None);
+    item.identity = 13;
+    item.y += 1;
+    picks.push(pick(item.target()));
+    assert_eq!(pick_ground(&picks, [12., 24.]), Some(item.target()));
+    item.color += 1;
+    retain_ground(&mut picks, &[(item, String::new())]);
+    assert!(picks.is_empty());
+}
+
+// Screen-space bounds before zoom, published with the camera after present.
+// Only the base model participates, so a looping aura cannot steal a click.
+pub(super) struct NpcPick {
+    id: u32,
+    tile: [u16; 2],
+    lookface: u16,
+    kind: u16,
+    bounds: [f32; 4],
+}
+
+fn pick_npc(picks: &[NpcPick], npcs: &crate::npc::Scene, [x, y]: [f32; 2]) -> Option<u32> {
+    picks
+        .iter()
+        .filter_map(|p| {
+            let [left, top, right, bottom] = p.bounds;
+            if !(left..=right).contains(&x) || !(top..=bottom).contains(&y) {
+                return None;
+            }
+            let npc = npcs.records.get(&p.id)?;
+            (p.tile == [npc.x, npc.y] && p.lookface == npc.lookface && p.kind == npc.kind)
+                .then_some((u32::from(npc.x) + u32::from(npc.y), p.id))
+        })
+        .max()
+        .map(|(_, id)| id)
+}
+#[test]
+fn npc_selection_uses_the_displayed_pose_and_current_identity() {
+    let mut scene = crate::npc::Scene::default();
+    let mut picks = Vec::new();
+    for id in [1u8, 2] {
+        let mut packet = [0u8; 20];
+        packet[..16].copy_from_slice(&[20, 0, 238, 7, id, 0, 0, 0, 12, 0, id, 0, 150, 0, 2, 0]);
+        let npc = sandbox_net::packet::NpcInfo::decode(&packet).unwrap();
+        picks.push(NpcPick {
+            id: npc.identity,
+            tile: [npc.x, npc.y],
+            lookface: npc.lookface,
+            kind: npc.kind,
+            bounds: [90., 100., 130., 180.],
+        });
+        scene.records.insert(npc.identity, npc);
+    }
+    let at = |scene: &crate::npc::Scene| pick_npc(&picks, scene, [100., 120.]);
+    assert_eq!(at(&scene), Some(2));
+    assert_eq!(pick_npc(&picks, &scene, [131., 120.]), None);
+    scene.records.get_mut(&2).unwrap().x += 1;
+    assert_eq!(at(&scene), Some(1));
+    scene.records.remove(&1);
+    assert_eq!(at(&scene), None);
+    let npc = scene.records.get_mut(&2).unwrap();
+    npc.x -= 1;
+    npc.lookface += 1;
+    assert_eq!(at(&scene), None);
+    let npc = scene.records.get_mut(&2).unwrap();
+    npc.lookface -= 1;
+    npc.kind = 26;
+    assert_eq!(at(&scene), None);
+}
+
 impl Renderer {
-    pub fn npc_at(&self, scene: Scene<'_>, point: [f32; 2], time: f32) -> Option<u32> {
-        if let Some(id) = self.terrain_target(&scene, point, time, true) {
+    pub fn npc_at(&self, scene: Scene<'_>, point: [f32; 2]) -> Option<u32> {
+        if let Some(id) = self.terrain_target(&scene, point, true) {
             return Some(id);
         }
-        let point = self.zoom.unzoom_about(point, self.zoom_anchor);
-        let camera = self.camera(scene.map, scene.player.position);
-        scene
-            .npcs
-            .records
-            .values()
-            .filter(|npc| npc.lookface % 10 <= 7 && !matches!(npc.kind, 25 | 26))
-            .filter_map(|npc| {
-                let model = scene.npcs.models.get(&(npc.lookface / 10))?;
-                let ground = scene.map.project([f32::from(npc.x), f32::from(npc.y)]);
-                let mut bounds = [
-                    f32::INFINITY,
-                    f32::INFINITY,
-                    f32::NEG_INFINITY,
-                    f32::NEG_INFINITY,
-                ];
-                for part in &model.parts {
-                    for (v, _) in model.vertices(part, time, npc.lookface % 10) {
-                        bounds[0] = bounds[0].min(v[0]);
-                        bounds[1] = bounds[1].min(v[1]);
-                        bounds[2] = bounds[2].max(v[0]);
-                        bounds[3] = bounds[3].max(v[1]);
-                    }
-                }
-                let p = [
-                    point[0] - ground[0] + camera[0],
-                    point[1] - ground[1] + camera[1],
-                ];
-                (p[0] >= bounds[0] && p[0] <= bounds[2] && p[1] >= bounds[1] && p[1] <= bounds[3])
-                    .then_some((u32::from(npc.x) + u32::from(npc.y), npc.identity))
-            })
-            .max()
-            .map(|(_, id)| id)
+        let view = self.pick_view(scene.map)?;
+        pick_npc(&self.presented_npcs, scene.npcs, view.point(point))
     }
     pub fn reset_character(&mut self) {
         self.textures.remove("@label");
@@ -73,30 +162,14 @@ impl Renderer {
                 self.textures.remove(path);
             }
         }
+        retain_ground(&mut self.presented_ground, &items);
         self.ground_items = items;
     }
-    pub fn ground_at(&self, scene: Scene<'_>, point: [f32; 2]) -> Option<u32> {
-        let point = self.unzoom_cursor(point);
-        let camera = self.camera(scene.map, scene.player.position);
-        self.ground_items
-            .iter()
-            .filter_map(|(item, path)| {
-                let texture = self.textures.get(path)?;
-                let ground = scene.map.project([f32::from(item.x), f32::from(item.y)]);
-                let r = [
-                    ground[0] - camera[0] - texture.size[0] * 0.5,
-                    ground[1] - camera[1] - texture.size[1] * 0.5,
-                    texture.size[0],
-                    texture.size[1],
-                ];
-                (point[0] >= r[0]
-                    && point[0] < r[0] + r[2]
-                    && point[1] >= r[1]
-                    && point[1] < r[1] + r[3])
-                    .then_some((u32::from(item.x) + u32::from(item.y), item.identity))
-            })
-            .max()
-            .map(|(_, id)| id)
+    pub fn ground_at(&self, scene: Scene<'_>, point: [f32; 2]) -> Option<Target> {
+        pick_ground(
+            &self.presented_ground,
+            self.pick_view(scene.map)?.point(point),
+        )
     }
     pub(super) fn draw_ground(
         &mut self,
@@ -104,7 +177,8 @@ impl Renderer {
         scene: Scene<'_>,
         objects: &mut Vec<WorldObject>,
         overlays: &mut Vec<Draw>,
-    ) {
+    ) -> Vec<GroundPick> {
+        let mut picks = Vec::new();
         let camera = self.camera(scene.map, scene.player.position);
         let viewport = self.logical();
         let items = std::mem::take(&mut self.ground_items);
@@ -126,18 +200,20 @@ impl Renderer {
             }
             self.texture(assets, path);
             if let Some(texture) = self.textures.get(path) {
+                // Conquer.exe 0x493a94 centers both bitmap axes.
+                let origin = [p[0] - texture.size[0] * 0.5, p[1] - texture.size[1] * 0.5];
+                picks.push(GroundPick {
+                    target: item.target(),
+                    origin,
+                    size: texture.size,
+                });
                 objects.push(WorldObject {
                     tile,
                     base: [1.0, 1.0],
                     scene_part: false,
                     draws: vec![Draw {
                         texture: path.clone(),
-                        vertices: quad(
-                            // Native Conquer.exe 0x493a94 centers both bitmap axes.
-                            [p[0] - texture.size[0] * 0.5, p[1] - texture.size[1] * 0.5],
-                            texture.size,
-                            viewport,
-                        ),
+                        vertices: quad(origin, texture.size, viewport),
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -184,6 +260,7 @@ impl Renderer {
             self.textures.remove(&format!("@ground-name/{id}"));
         }
         self.ground_items = items;
+        picks
     }
     pub(super) fn draw_npcs(
         &mut self,
@@ -193,7 +270,8 @@ impl Renderer {
         objects: &mut Vec<WorldObject>,
         overlays: &mut Vec<Draw>,
         ground_draws: &mut Vec<Draw>,
-    ) -> Result<()> {
+    ) -> Result<Vec<NpcPick>> {
+        let mut picks = Vec::with_capacity(scene.npcs.records.len());
         let camera = self.camera(scene.map, scene.player.position);
         let viewport = self.logical();
         let stale: Vec<_> = self
@@ -206,6 +284,8 @@ impl Renderer {
             self.npc_labels.remove(&id);
             self.textures.remove(&format!("@npc-label/{id}"));
         }
+        let mut poses = FrameSamples::new();
+        let mut attachments = FrameSamples::new();
         for npc in scene.npcs.records.values() {
             if npc.kind == 26 && npc.siege_health().is_some() {
                 if let Some(parts) = scene.npcs.furniture.parts.get(&npc.lookface) {
@@ -269,14 +349,25 @@ impl Renderer {
                 });
             }
             let mut top = f32::INFINITY;
-            let blend = crate::weapon_effects::Blend::from_d3d(model.asb, model.adb);
+            let blend = model.blend();
+            let mut bounds = [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ];
             let depth_write = model.asb == 5 && model.adb == 6;
-            for part in &model.parts {
+            let facing = if model.fix_dir { 0 } else { npc.lookface % 10 };
+            for (part_index, part) in model.parts.iter().enumerate() {
                 self.texture(assets, &part.texture);
-                let vertices = model.vertices(part, time, npc.lookface % 10);
-                for (p, _) in &vertices {
-                    top = top.min(p[1]);
+                if !self.textures.contains_key(&part.texture) {
+                    continue;
                 }
+                let vertices = poses.sample(
+                    (npc.lookface / 10, facing, part_index),
+                    || model.vertices(part, time, facing),
+                    |v| v.len(),
+                );
                 npc_draws.push(Draw {
                     texture: part.texture.clone(),
                     vertices: part
@@ -286,9 +377,16 @@ impl Renderer {
                         .chain(&part.mesh.alpha_indices)
                         .map(|index| {
                             let (p, uv) = vertices[*index as usize];
+                            let xy = [ground[0] + p[0], ground[1] + p[1]];
+                            top = top.min(p[1]);
+                            bounds[0] = bounds[0].min(xy[0]);
+                            bounds[1] = bounds[1].min(xy[1]);
+                            bounds[2] = bounds[2].max(xy[0]);
+                            bounds[3] = bounds[3].max(xy[1]);
                             Vertex {
+                                brightness: 1.0,
                                 position: clip(
-                                    [ground[0] + p[0], ground[1] + p[1]],
+                                    xy,
                                     (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
                                     viewport,
                                 ),
@@ -304,20 +402,36 @@ impl Renderer {
                     blend,
                 });
             }
+            if bounds.iter().all(|v| v.is_finite()) {
+                picks.push(NpcPick {
+                    id: npc.identity,
+                    tile: [npc.x, npc.y],
+                    lookface: npc.lookface,
+                    kind: npc.kind,
+                    bounds,
+                });
+            }
             if !model.effect_parts.is_empty() || !model.effect_particles.is_empty() {
-                for batch in crate::world_effects::Model::sample_parts(
-                    &model.effect_parts,
-                    &model.effect_particles,
-                    time,
-                    true,
+                for batch in attachments.sample(
+                    npc.lookface / 10,
+                    || {
+                        crate::world_effects::Model::sample_parts(
+                            &model.effect_parts,
+                            &model.effect_particles,
+                            time,
+                            true,
+                        )
+                    },
+                    batch_vertices,
                 ) {
                     self.texture(assets, &batch.texture);
                     npc_draws.push(Draw {
-                        texture: batch.texture,
+                        texture: batch.texture.clone(),
                         vertices: batch
                             .vertices
-                            .into_iter()
-                            .map(|(p, uv, opacity)| Vertex {
+                            .iter()
+                            .map(|&(p, uv, opacity)| Vertex {
+                                brightness: 1.0,
                                 position: clip(
                                     [ground[0] + p[0], ground[1] + p[1]],
                                     (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
@@ -360,7 +474,7 @@ impl Renderer {
             };
             self.draw_npc_label(npc, name, ground, top, overlays, &scene.npcs.actors)?;
         }
-        Ok(())
+        Ok(picks)
     }
     fn draw_npc_label(
         &mut self,

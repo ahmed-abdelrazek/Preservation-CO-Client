@@ -94,7 +94,7 @@ impl Session {
             .lock()
             .map_err(|_| "Creation state lock failed")?
             .request(name, body, profession)?;
-        commands.push_back(bytes);
+        commands.push_back(bytes.into());
         Ok(())
     }
     pub fn status(&self, revision: Option<u64>) -> Option<crate::state::Snapshot> {
@@ -151,7 +151,7 @@ impl Session {
             .and_then(|s| s.snapshot())
             .map_or((false, false), |s| {
                 let flags = s.attributes.get(&26).copied().unwrap_or(0);
-                let ghost = crate::actors::is_ghost(s.character.lookface, flags);
+                let ghost = s.is_ghost();
                 (flags & 0x20 != 0 || ghost, ghost)
             })
     }

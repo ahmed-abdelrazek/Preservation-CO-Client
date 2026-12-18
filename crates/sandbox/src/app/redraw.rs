@@ -137,6 +137,7 @@ impl App {
         };
         self.world_ui.set_map(self.map.id);
         if let Some(renderer) = &mut self.renderer {
+            renderer.npc_overlay = !self.front.has_modal();
             renderer.minimap_visible = self.world_ui.minimap_visible;
             renderer.minimap_region = self.region_tracker.current_name().map(str::to_owned);
             renderer.region_banner = self
@@ -184,36 +185,25 @@ impl App {
                     },
                 )
             });
-            if self.world_ui.screen_move
-                && self.front.page == frontend::Page::World
+            // 0x469599 samples VK_MENU (Alt) and the Check46 flag together.
+            if !self.world_ui.screen_move {
+                renderer.camera_pan = [0.; 2];
+            } else if self.focused
+                && self.modifiers.alt_key()
                 && !self.front.has_modal()
-                && self.cursor[0] >= 0.0
-                && self.cursor[1] >= 0.0
-                && self.cursor[0] <= viewport[0]
-                && self.cursor[1] <= viewport[1]
+                && !self.world_ui.modal()
+                && !self.world_ui.pointer_captured()
+                && !renderer.minimap_captured()
+                && self.npc_pressed.is_none()
+                && !self.world_transfer
+                && (!self.front.online || self.world_ready)
             {
-                let edge = 24.0;
-                let step = 12.0;
-                let dx = if self.cursor[0] < edge {
-                    -step
-                } else if self.cursor[0] > viewport[0] - edge {
-                    step
-                } else {
-                    0.0
-                };
-                let dy = if self.cursor[1] < edge {
-                    -step
-                } else if self.cursor[1] > viewport[1] - edge {
-                    step
-                } else {
-                    0.0
-                };
-                renderer.camera_pan[0] =
-                    (renderer.camera_pan[0] + dx).clamp(-viewport[0] * 0.6, viewport[0] * 0.6);
-                renderer.camera_pan[1] =
-                    (renderer.camera_pan[1] + dy).clamp(-viewport[1] * 0.6, viewport[1] * 0.6);
-            } else if !self.world_ui.screen_move {
-                renderer.camera_pan = [0.0, 0.0];
+                crate::scene_zoom::pan_camera(
+                    &mut renderer.camera_pan,
+                    self.cursor,
+                    viewport,
+                    elapsed,
+                );
             }
             let draw_started = Instant::now();
             let result = renderer.set_world_info(&banner).and_then(|()| {

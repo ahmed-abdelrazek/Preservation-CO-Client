@@ -366,6 +366,21 @@ payload offsets are four bytes below wire offsets. The native Windows and Linux
 probes decoded 36 such packets before entry completion. Redux's 52-byte
 item-info buffer is not this native wire length and is rejected.
 
+On map 700 the supplied lottery service also produced a 48-byte 1008
+mode-3 notification after a valid 44-byte mode-1 prize addition. The
+observed identity, type and durability at +4 through +15 matched, but
+the words at +20 and +40 differed. Their meaning is unknown. The session
+ignores this notification only for an already owned matching bag add on
+that map with bytes 16–19 equal to 03 00 00 00. It never interprets the
+longer packet as an item or uses its color. The ordinary decoder remains
+strict. See [lottery evidence](gameplay-followup.md).
+
+The same service also sent a 28-byte 1010 with the local identity at
++8, data 6 at +12, value 1 at +20, subtype 242 at +22 and four trailing
+zero bytes. On map 700 after admission the session skips this length and
+subtype only for the hero. Its effect is unknown. The ordinary 24-byte
+action parser still rejects it. The prize comes from 1008.
+
 | Wire offset | Size | Initial appearance use |
 | --- | --- | --- |
 | 4 | 4 | Item identity; bounded snapshot keyed by this ID |
@@ -473,11 +488,81 @@ empty size would incorrectly put the count at 15. The native Conductress reply
 has been observed with this layout; a regression fixture keeps that shape.
 Unknown fields and trailing bytes are preserved in the raw record.
 
-Actions 1/2/3/4 supply text/choice/input/portrait; action 100 finishes a page.
+Actions 1/2/3/4 supply text/choice/input/portrait. Action 5 is also a choice.
+Action 100 finishes a page.
 Answers use action **101**, selected link at 10, and optional GBK input in the
 same string table. The native receive buffer requires fewer than 128 input bytes.
 The client only accepts offered links on the current page; 255 cancels.
 Page staging is capped at 128 packets, 8192 text bytes and 32 choices.
+
+### Alternate NPC choices, December 18
+
+REA on the two binaries identified below shows the same client row
+type for 2032 actions 2 and 5. Conquer 0x4e5215 copies the label and
+link into a type-1 row in both cases. The panel at 0x458bba counts it
+as a choice. The response builder 0x4cbace calls 0x4e51a7 with 101.
+The rewrite preserves the original received kind in the decoded packet
+and uses the same offered-link, revision and proximity checks for both.
+
+MsgServer 0x43fb65 handles script type 111 at 0x43fc8d. It reads two
+unsigned operands followed by the label, registers the pair at 0x4870c4,
+and passes action 5 and the resulting index to 0x48350d at 0x43fd41.
+The server resolves reply 101 at 0x4836c9 via 0x487114. The client
+returns the offered index at wire +10. It never submits the script
+operands as the answer or treats the second operand as an input limit.
+
+The disposable `npc-silent18/choice5` lab temporarily set Conductress
+action 11362 to type 111 with `10351 0 ReviewMenu`. The headless client
+received seven choices at revision 2, selected ReviewMenu using link 0,
+received seven choices again at revision 4 and cancelled. Position stayed
+unchanged. This verifies a staged server round trip, without establishing
+which unmodified NPCs offer action 5 or how the panel looks in game.
+
+### Silent NPC contacts, December 18
+
+REA 7.2.0 with Ghidra 12.2, verified SHA-256 inputs
+
+- `assets/5065/Conquer.exe` `97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`
+- `references/conquer/TQServer/GameServer/MsgServer.exe` `38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`
+
+Conquer click sites 0x46b811 and 0x476d50 call 0x4cbb39 with the NPC ID.
+For a nonzero ID this builds 2031 at 0x4e065c with event, data and kind
+zero and sends via 0x4ba628. There is no waiting page in this path.
+The 2032 receiver 0x4e5215 reads the action at wire +11. It appends
+records via 0x4cbbf0. Finish 100 appends its marker, sets the ready
+flag at +0x13a8 via 0x4cbb2e, then dispatches 0x3f9 via 0x4a3387
+(window message 0x464). The panel code at 0x458bba retrieves records
+via 0x4cbabc and 0x4d8803, concatenates text and counts choices and
+inputs. The local eight-second cleanup is a rewrite
+policy. This analysis did not establish a native timeout duration.
+
+MsgServer handles 2031 at 0x482f8e. Event zero checks the living user,
+nearby entity (0x42cd7c with 0x14), NPC interface and map before
+0x44e557 delegates to 0x48a06f. That routine clears previous response
+lists and records the NPC identity at user +0x5e0. It iterates the
+available tasks, checks eligibility with 0x486e56 and dispatches the
+first eligible task through 0x43f4b5. Empty or exhausted lists return
+false and the contact caller returns without a fallback page. The
+separate 0x483451 constructs a 2032 object and 0x4836c9 handles replies.
+
+The action interpreter calls the user interface slot +0xc0 at 0x43f59d.
+In tables 0x4d847c and 0x4d998c this resolves to the PM check 0x4266c7.
+The adjacent +0xbc check at 0x42668f accepts GM or PM. When +0xc0
+succeeds, 0x43f5f9 uses format 0x4fbff8 to report the action ID,
+success and failure links, type, data and parameter. 0x43f62b supplies
+channel 2000 to 0x458669. This diagnostic requires an executing action.
+
+Disposable tests in `private-validation/server-lab/npc-silent18`
+(`pm3`, `gm3`, `plain3`) used a headless Rust session, private bridge,
+original MsgServer and NpcServer, and separate copies of the prepared
+en18-final-validation data. Each copy cleared NPC 2001's sole task before
+startup and confirmed all eight task fields were zero. Over ten seconds
+no dialog, new chat or NPC ID notice appeared for Test[PM], Test[GM] or
+TestLab. The unrelated login blessing notice was already present.
+Each then opened NPC 10080 with seven choices in 81–111 ms and cancelled.
+Only Test[PM] received ten channel-2000 action traces starting at 11361.
+This tests an empty task list. Other scripts may send their own messages.
+No original GUI session was run. The working server was untouched.
 
 REA on the frozen client, `004a83c0` calling `004c060c` at `004a84c7`, shows
 portal detection across nine cells. General action 85 packs the entrance x/y at

@@ -22,6 +22,12 @@ fn blocked_decoder_cannot_block_ui_requests_and_duplicates_stay_bounded() {
     }
     assert_eq!(stream.pending.len(), 1);
     assert!(stream.poll().is_none());
+    assert!(!stream.prefetch("first"));
+    for n in 1..16 {
+        assert!(stream.prefetch(&format!("next-{n}")));
+    }
+    assert!(!stream.prefetch("excess"));
+    assert!(stream.request("visible"));
     for n in 0..200 {
         stream.request(&format!("texture-{n}"));
     }

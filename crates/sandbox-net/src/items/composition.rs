@@ -39,8 +39,15 @@ pub fn usable(item: &ItemInfo, main: bool) -> Check {
     if !main && item.locked() {
         return Err("This equipment is locked. It can't be composed as a minor item.");
     }
-    if main && (item.raw[28] >= 9 || category(item.kind).is_none()) {
+    if main && category(item.kind).is_none() {
         return Err("This item can't be composed!");
+    }
+    if main && item.raw[28] >= 9 {
+        return Err(if item.raw[28] < 12 {
+            "For +10 through +12, equip the item and talk to WuxingOven at level 130."
+        } else {
+            "This item has reached the maximum bonus."
+        });
     }
     Ok(())
 }
@@ -131,6 +138,94 @@ pub fn validate(items: &[ItemInfo], ids: &[u32]) -> Check {
     Ok(())
 }
 
+/// Repeat the 1009 service checks after inventory updates between clicks and writes.
+fn current_upgrade(bag: &[ItemInfo], action: super::Action) -> bool {
+    let find = |id| {
+        bag.iter()
+            .find(|i| i.identity == id && id != 0 && i.slot == 0 && !i.suspicious())
+    };
+    let (Some(equip), Some(material)) = (find(action.identity), find(action.parameter)) else {
+        return false;
+    };
+    if equip.identity == material.identity {
+        return false;
+    }
+    match action.kind {
+        19 | 20 => {
+            let level = action.kind == 20;
+            super::improvement_level(material.kind) == Some(level)
+                && (!level || enchantable(equip.kind))
+                && u16::from_le_bytes([equip.raw[12], equip.raw[13]]) / 100
+                    >= u16::from_le_bytes([equip.raw[14], equip.raw[15]]) / 100
+        }
+        28 => enchantable(equip.kind) && super::is_gem(material.kind),
+        _ => false,
+    }
+}
+
+/// Recheck queued crafting requests against the latest bag before writing.
+pub(crate) fn current_request(bag: &[ItemInfo], bytes: &[u8]) -> bool {
+    let (offset, count) = match crate::packet::word(bytes, 2) {
+        Ok(1009) => return super::Action::decode(bytes).is_ok_and(|a| current_upgrade(bag, a)),
+        Ok(2036) if bytes.len() >= 8 && bytes[4] == 0 => (8, usize::from(bytes[5])),
+        Ok(1028) if bytes.len() >= 12 && bytes[8..10] == [0, 0] => {
+            (12, usize::from(u16::from_le_bytes([bytes[10], bytes[11]])))
+        }
+        _ => return false,
+    };
+    if !(1..=20).contains(&count) || bytes.len() != offset + count * 4 {
+        return false;
+    }
+    let ids: Vec<_> = bytes[offset..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_le_bytes)
+        .collect();
+    if offset == 8 {
+        return validate(bag, &ids).is_ok();
+    }
+    ids.iter().enumerate().all(|(i, id)| {
+        *id != 0
+            && !ids[..i].contains(id)
+            && bag.iter().any(|item| {
+                item.identity == *id && item.slot == 0 && !item.suspicious() && item.raw[28] == 0
+            })
+    })
+}
+
+#[test]
+fn queued_upgrades_recheck_equipment_material_and_durability() {
+    let item = |identity, kind| ItemInfo {
+        identity,
+        kind,
+        mode: 1,
+        slot: 0,
+        color: 0,
+        raw: [0; 44],
+    };
+    let mut bag = [item(1, 160249), item(2, 1088000)];
+    let quality = super::improve_quality(1, 2);
+    let level = super::upgrade_level(1, 2);
+    let enchant = super::enchant(1, 2);
+    assert!(current_request(&bag, &quality));
+    assert!(!current_request(&bag, &level));
+    bag[1].kind = 1088002;
+    assert!(current_request(&bag, &level));
+    assert!(!current_request(&bag, &quality));
+    bag[0].raw[14..16].copy_from_slice(&1000u16.to_le_bytes());
+    assert!(!current_request(&bag, &level));
+    bag[1].kind = 700013;
+    assert!(current_request(&bag, &enchant));
+    bag[1].slot = 4;
+    assert!(!current_request(&bag, &enchant));
+    assert!(!current_request(&bag[..1], &enchant));
+    bag[0].raw[28] = 9;
+    assert!(usable(&bag[0], true).unwrap_err().contains("WuxingOven"));
+    bag[0].raw[28] = 12;
+    assert!(usable(&bag[0], true).unwrap_err().contains("maximum"));
+}
 #[test]
 fn composition_preserves_locked_main_and_rejects_unsafe_materials() {
     let mut bag = Vec::new();
@@ -153,11 +248,21 @@ fn composition_preserves_locked_main_and_rejects_unsafe_materials() {
         });
     }
     let ids = [1, 2, 3, 4, 5];
+    let request = super::compose_items(&ids).unwrap();
+    assert!(current_request(&bag, &request));
+    assert!(!current_request(&bag[..4], &request));
+    assert!(!current_request(&bag, &request[..24]));
+    let fuse = super::fuse_items(35016, &[4, 5]).unwrap();
+    assert!(current_request(&bag, &fuse));
+    bag[4].slot = 1;
+    assert!(!current_request(&bag, &fuse));
+    bag[4].slot = 0;
     bag[0].raw[38] = 1;
     assert!(validate(&bag, &ids).is_ok());
     assert!(validate(&bag, &ids[..4]).is_err());
     for i in 1..5 {
         bag[i].raw[38] = 3;
+        assert!(!current_request(&bag, &request));
         assert!(validate(&bag, &ids).is_err());
         bag[i].raw[38] = 0;
     }

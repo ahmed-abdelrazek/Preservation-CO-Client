@@ -164,6 +164,22 @@ impl Login {
     }
 }
 
+// Keep the guard off the wire. A dialog can be replaced while its answer
+// is waiting behind other commands, even at the same map coordinates.
+struct QueuedCommand {
+    bytes: Vec<u8>,
+    dialog_revision: Option<u64>,
+}
+impl From<Vec<u8>> for QueuedCommand {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            dialog_revision: None,
+        }
+    }
+}
+type Commands = Mutex<std::collections::VecDeque<QueuedCommand>>;
+
 pub struct Session {
     repeat: Arc<Mutex<Option<crate::combat::Repeat>>>,
     telemetry: Arc<Mutex<crate::telemetry::Telemetry>>,
@@ -177,7 +193,7 @@ pub struct Session {
     movement: Arc<Mutex<crate::movement::Movement>>,
     intent: Arc<Mutex<Option<crate::movement::Plan>>>,
     dialog: Arc<Mutex<crate::dialog::Conversation>>,
-    commands: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
+    commands: Arc<Commands>,
     paused: Arc<AtomicBool>,
     portals: Arc<Mutex<crate::portals::Portals>>,
     chase: Arc<Mutex<Option<crate::chase::Chase>>>,
@@ -196,7 +212,7 @@ struct Worker {
     movement: Arc<Mutex<crate::movement::Movement>>,
     intent: Arc<Mutex<Option<crate::movement::Plan>>>,
     dialog: Arc<Mutex<crate::dialog::Conversation>>,
-    commands: Arc<Mutex<std::collections::VecDeque<Vec<u8>>>>,
+    commands: Arc<Commands>,
     paused: Arc<AtomicBool>,
     portals: Arc<Mutex<crate::portals::Portals>>,
     chase: Arc<Mutex<Option<crate::chase::Chase>>>,
@@ -209,15 +225,13 @@ struct Output {
     cipher: Cfb,
     started: Instant,
 }
-fn cancel_attacks(
-    repeat: &Mutex<Option<crate::combat::Repeat>>,
-    commands: &Mutex<std::collections::VecDeque<Vec<u8>>>,
-) {
+fn cancel_attacks(repeat: &Mutex<Option<crate::combat::Repeat>>, commands: &Commands) {
     if let Ok(mut repeat) = repeat.lock() {
         *repeat = None;
     }
     if let Ok(mut commands) = commands.lock() {
-        commands.retain(|bytes| {
+        commands.retain(|command| {
+            let bytes = &command.bytes;
             !(packet::word(bytes, 2).ok() == Some(1022)
                 && matches!(packet::word(bytes, 20).ok(), Some(2 | 25)))
         });

@@ -47,18 +47,25 @@ impl Snapshot {
     pub fn calendar(self, now: Instant) -> Option<Calendar> {
         self.calendar_after(now, 0)
     }
-    /// The server calendar `extra` seconds from now (status expiry dates).
-    pub fn calendar_after(self, now: Instant, extra: u64) -> Option<Calendar> {
+    /// Map a fixed deadline to the server calendar, including when the
+    /// latest 1033 sample arrived after the status or its expiry.
+    pub fn calendar_after(self, received: Instant, extra: u64) -> Option<Calendar> {
         let clock = self.clock?;
-        let seconds = clock
-            .seconds
-            .checked_add(
-                now.saturating_duration_since(clock.received)
-                    .as_secs()
-                    .try_into()
-                    .ok()?,
-            )?
-            .checked_add(i64::try_from(extra).ok()?)?;
+        let deadline = received.checked_add(Duration::from_secs(extra))?;
+        let seconds = if deadline >= clock.received {
+            let ahead = deadline.duration_since(clock.received);
+            clock
+                .seconds
+                .checked_add(ahead.as_secs().try_into().ok()?)?
+        } else {
+            // A fraction of a second before midnight still belongs to yesterday.
+            let behind = clock.received.duration_since(deadline);
+            let whole = i64::try_from(behind.as_secs()).ok()?;
+            clock
+                .seconds
+                .checked_sub(whole)?
+                .checked_sub(i64::from(behind.subsec_nanos() != 0))?
+        };
         calendar(seconds)
     }
 }

@@ -18,6 +18,7 @@ struct Vertex {
     position: [f32; 3],
     uv: [f32; 2],
     opacity: f32,
+    brightness: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KoDisplay {
@@ -67,6 +68,7 @@ pub struct Renderer {
     ground_labels: HashMap<u32, String>,
     hud: Option<(u64, [f32; 4])>,
     hud_foreground: bool,
+    hud_communication: bool,
     hud_tooltip: Option<[f32; 4]>,
     hud_drag: Option<(String, [f32; 4])>,
     tooltip_revision: Option<u64>,
@@ -85,15 +87,20 @@ pub struct Renderer {
     equipment_started: Option<f32>,
     pub show_names: bool,
     pub full_shadow: bool,
-    pub hud_above_dialog: bool,
+    pub npc_overlay: bool,
     pub hero_level: u8,
-    hero_bounds: [f32; 4],
+    presented_view: Option<crate::scene_zoom::PresentedView>,
+    presented_actors: Vec<actor_draws::ActorPick>,
+    presented_ground: Vec<entities::GroundPick>,
+    presented_npcs: Vec<entities::NpcPick>,
+    presented_terrain: Vec<furniture::TerrainPick>,
     world_cursor: Option<[f32; 2]>,
     pub minimap_visible: bool,
     pub minimap_region: Option<String>,
     pub region_banner: Option<(String, std::time::Instant)>,
     pub autorun_effect: Option<(String, std::time::Instant, bool)>,
     pub camera_pan: [f32; 2],
+    camera_shake: [f32; 2],
     pub ko_display: Option<KoDisplay>,
     speech: HashMap<String, (String, std::time::Instant, String, u64)>,
     speech_last: u64,
@@ -123,6 +130,7 @@ pub struct Renderer {
     dest_additive: wgpu::RenderPipeline,
     alpha_dest: wgpu::RenderPipeline,
     inv_dest_inv_src: wgpu::RenderPipeline,
+    npc_blends: [wgpu::RenderPipeline; crate::npc::BLENDS.len()],
     depth: wgpu::TextureView,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: u64,
@@ -274,16 +282,19 @@ fn trail_ribbon_vertices(
         let center_opacity = 0.72 * (1.0 - frac).powf(1.35);
         slices.push((
             Vertex {
+                brightness: 1.0,
                 position: clip([cx + nx, cy + ny], 0.5, viewport),
                 uv: [u, 0.0],
                 opacity: 0.0,
             },
             Vertex {
+                brightness: 1.0,
                 position: clip([cx, cy], 0.5, viewport),
                 uv: [u, 0.5],
                 opacity: center_opacity,
             },
             Vertex {
+                brightness: 1.0,
                 position: clip([cx - nx, cy - ny], 0.5, viewport),
                 uv: [u, 1.0],
                 opacity: 0.0,
@@ -428,6 +439,7 @@ fn quad(p: [f32; 2], size: [f32; 2], viewport: [f32; 2]) -> Vec<Vertex> {
     ];
     [0, 1, 2, 0, 2, 3]
         .map(|i| Vertex {
+            brightness: 1.0,
             position: clip(points[i].0, 0.9, viewport),
             uv: points[i].1,
             opacity: 1.0,
@@ -452,6 +464,47 @@ fn depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::Te
             texture_binding_view_dimension: None,
         })
         .create_view(&Default::default())
+}
+
+/// A render call samples one time. Instances can reuse local vertices
+/// before translation, without sharing their draw order or depth buffers.
+struct FrameSamples<K, V> {
+    entries: HashMap<K, Vec<V>>,
+    remaining: usize,
+    scratch: Vec<V>,
+}
+impl<K: Eq + std::hash::Hash, V> FrameSamples<K, V> {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            remaining: 65_536,
+            scratch: Vec::new(),
+        }
+    }
+    fn sample(
+        &mut self,
+        key: K,
+        build: impl FnOnce() -> Vec<V>,
+        vertices: impl FnOnce(&[V]) -> usize,
+    ) -> &[V] {
+        match self.entries.entry(key) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let data = build();
+                let cost = vertices(&data).max(1);
+                if cost > self.remaining {
+                    self.scratch = data;
+                    &self.scratch
+                } else {
+                    self.remaining -= cost;
+                    entry.insert(data)
+                }
+            }
+        }
+    }
+}
+fn batch_vertices(batches: &[crate::paperdoll::Batch]) -> usize {
+    batches.iter().map(|b| b.vertices.len()).sum()
 }
 
 mod actor_draws;

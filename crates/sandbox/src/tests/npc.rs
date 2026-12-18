@@ -16,7 +16,10 @@ fn market_mat_loads_with_a_visible_footprint() {
     let Ok(mut assets) = Assets::open(&root) else {
         return;
     };
-    let mat = Model::load(&mut assets, 40).unwrap();
+    let mat = Catalog::load(&mut assets)
+        .unwrap()
+        .model(&mut assets, 40)
+        .unwrap();
     let mut min = [f32::INFINITY; 2];
     let mut max = [f32::NEG_INFINITY; 2];
     for part in &mat.parts {
@@ -69,9 +72,11 @@ fn blend_from_d3d_and_npc_fixdir_effect_profiles_load() {
     let Ok(mut assets) = Assets::open(&root) else {
         return;
     };
-    let catalog = SectionCatalog::parse(&assets.read("ini/npc.ini").unwrap());
+    let catalog = Catalog::load(&mut assets).unwrap();
     let mut checked = 0;
-    for section in catalog.sections() {
+    let mut blend_counts = [0; BLENDS.len()];
+    let mut failures = vec![];
+    for section in catalog.definitions.sections() {
         let fix_dir = section.first("FixDir").unwrap_or("0") != "0";
         let effect = section.first("Effect").unwrap_or("none");
         let asb = section.first("ASB").unwrap_or("5");
@@ -79,16 +84,53 @@ fn blend_from_d3d_and_npc_fixdir_effect_profiles_load() {
         if (fix_dir || !effect.eq_ignore_ascii_case("none") || asb != "5" || adb != "6")
             && let Some(id) = section
                 .name
-                .strip_prefix("NpcType")
-                .and_then(|s| s.parse::<u16>().ok())
-            && let Ok(model) = Model::load(&mut assets, id)
+                .get(.."NpcType".len())
+                .filter(|s| s.eq_ignore_ascii_case("NpcType"))
+                .and_then(|_| section.name["NpcType".len()..].parse::<u16>().ok())
         {
+            let model = match catalog.model(&mut assets, id) {
+                Ok(m) => m,
+                Err(e) => {
+                    failures.push(format!("{id}: {e}"));
+                    continue;
+                }
+            };
             assert_eq!(model.fix_dir, fix_dir);
-            checked += 1;
-            if checked >= 3 {
-                break;
+            if (model.asb, model.adb) != (5, 6) {
+                let Blend::Npc(index) = model.blend() else {
+                    panic!("Unhandled NPC blend for {id}")
+                };
+                blend_counts[index] += 1;
             }
+            assert_eq!(
+                (model.asb, model.adb),
+                (asb.parse().unwrap(), adb.parse().unwrap())
+            );
+            if !effect.eq_ignore_ascii_case("none")
+                && model.effect_parts.is_empty()
+                && model.effect_particles.is_empty()
+            {
+                failures.push(format!("{id}: missing {effect}"));
+            }
+            for part in &model.parts {
+                for (seconds, dir) in [(0., 0), (0.375, 3), (1.25, 7)] {
+                    let vertices = model.vertices(part, seconds, dir);
+                    assert!(
+                        vertices
+                            .iter()
+                            .all(|(p, uv)| p.iter().chain(uv).all(|v| v.is_finite())),
+                        "NPC {id}"
+                    );
+                    if fix_dir {
+                        assert_eq!(vertices, model.vertices(part, seconds, 0));
+                    }
+                }
+            }
+            checked += 1;
         }
     }
-    assert!(checked > 0);
+    assert!(failures.is_empty(), "{failures:?}");
+    assert_eq!(checked, 83);
+    assert_eq!(blend_counts, [4, 8, 1, 8, 10, 1]);
+    eprintln!("Checked {checked} special NPC profiles");
 }

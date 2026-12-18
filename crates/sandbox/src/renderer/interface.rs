@@ -25,13 +25,13 @@ impl Renderer {
         if !self.textures.contains_key("@build") {
             self.upload("@build", crate::labels::build_banner(&self.server_name)?);
         }
+        let banner_size = self.textures["@build"].size.map(|v| v / self.scale);
         draws.push(Draw {
             texture: "@build".into(),
             vertices: {
                 // Texture pixels are physical: draw 1:1 on whole device pixels.
-                let size = self.textures["@build"].size.map(|v| v / self.scale);
                 let origin = [4.0, 3.0].map(|v: f32| (v * self.scale).round() / self.scale);
-                quad(origin, size, viewport)
+                quad(origin, banner_size, viewport)
             },
             depth_test: false,
             depth_write: false,
@@ -94,7 +94,8 @@ impl Renderer {
                     || !self.textures.contains_key("@minimap-region");
                 if needs_upload && let Ok(font) = crate::labels::font() {
                     let s = self.scale;
-                    let w = ((region_name.chars().count() as f32 * 8.0 + 12.0) * s).ceil() as u32;
+                    let w = (crate::labels::width_at(font.as_ref(), &region_name, 12. * s) + 4. * s)
+                        .ceil() as u32;
                     let h = (20.0 * s).ceil() as u32;
                     let mut img = image::RgbaImage::new(w.max(16), h.max(16));
                     crate::labels::write_sized(
@@ -107,12 +108,16 @@ impl Renderer {
                     );
                     let logical_size = [img.width() as f32 / s, img.height() as f32 / s];
                     self.upload("@minimap-region", img);
-                    self.minimap_region_cached = Some((region_name, logical_size));
+                    self.minimap_region_cached = Some((region_name.clone(), logical_size));
                 }
-                if let Some((_, size)) = self.minimap_region_cached {
+                if let Some((cached, size)) = &self.minimap_region_cached
+                    && cached == &region_name
+                    && let Some([x, y, w, h]) =
+                        crate::minimap::region_rect(rect, *size, banner_size)
+                {
                     draws.push(Draw {
                         texture: "@minimap-region".into(),
-                        vertices: quad([rect[0] + 6.0, rect[1] + 4.0], size, viewport),
+                        vertices: quad([x, y], [w, h], viewport),
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -123,6 +128,7 @@ impl Renderer {
             }
         }
         let mut ui = Vec::new();
+        let mut npc_layer = 0;
         if let Some((_, rect)) = self.hud {
             // Beneath the HUD image: open windows (Status, Inventory, Options...)
             // cover status icons, the hero-overhead KO counter, and autorun effects.
@@ -219,6 +225,26 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
+            self.draw_xp_fire(assets, scene, &mut ui);
+            if let Some((name, started)) = self.region_banner.clone() {
+                let anchor = [viewport[0] * 0.5, viewport[1] * 0.48];
+                self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);
+            }
+            self.draw_revive_countdown(assets, &mut ui);
+            if self.hud_communication {
+                ui.push(Draw {
+                    texture: "@hud-communication".into(),
+                    vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
+            // NPC choices take input before ordinary windows. Confirmations
+            // and carried items stay above them, as in pointer dispatch.
+            npc_layer = ui.len();
             if self.hud_foreground {
                 ui.push(Draw {
                     texture: "@hud-foreground".into(),
@@ -231,12 +257,6 @@ impl Renderer {
                 });
             }
             ui.extend(modal_slots);
-            self.draw_xp_fire(assets, scene, &mut ui);
-            if let Some((name, started)) = self.region_banner.clone() {
-                let anchor = [viewport[0] * 0.5, viewport[1] * 0.48];
-                self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);
-            }
-            self.draw_revive_countdown(assets, &mut ui);
             let pointer_layers = self
                 .hud_tooltip
                 .map(|r| ("@hud-tooltip".to_owned(), r))
@@ -268,8 +288,8 @@ impl Renderer {
                 scissor: None,
                 blend: Blend::Alpha,
             };
-            if self.hud_above_dialog {
-                ui.insert(0, dialog);
+            if self.npc_overlay {
+                ui.insert(npc_layer, dialog);
             } else {
                 ui.push(dialog);
             }

@@ -162,6 +162,10 @@ fn transparent_pixels_and_outside_points_pass_through() {
     }
 }
 impl Shape {
+    #[cfg(test)]
+    pub(crate) fn set_test_mask(&mut self, path: &str, image: &image::RgbaImage) {
+        self.masks.insert(path.to_owned(), Mask::new(image));
+    }
     pub fn hit(&self, path: &str, point: [f32; 2], size: [f32; 2]) -> bool {
         // Keep oversized frames selectable when their mask exceeds the cache budget.
         (0..2).all(|axis| (0.0..size[axis]).contains(&point[axis]))

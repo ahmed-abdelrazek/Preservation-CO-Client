@@ -333,6 +333,16 @@ pub struct Action {
     pub subtype: u16,
 }
 impl Action {
+    // Map 700 sends a longer notification after a prize. It has no
+    // established movement or inventory semantics. Keep decode strict.
+    pub(crate) fn lottery_notice(bytes: &[u8], hero: u32) -> bool {
+        bytes.len() == 28
+            && sized(bytes, 1010, 28).is_ok()
+            && hero != 0
+            && dword(bytes, 8).ok() == Some(hero)
+            && word(bytes, 22).ok() == Some(242)
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         sized(bytes, 1010, 24)?;
         if bytes.len() != 24 {

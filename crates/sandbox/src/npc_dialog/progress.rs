@@ -69,6 +69,44 @@ fn count(items: &[ItemInfo], stage: Exchange) -> usize {
         .count()
 }
 
+// Work backwards from one deed until the next single exchange can be
+// made. The two routes are alternatives because copper also counts as ore.
+fn housing_step(items: &[ItemInfo], upgrade: bool, name: &impl Fn(u32) -> String) -> String {
+    let route: &[(u32, usize, &str)] = if upgrade {
+        &[
+            (30157, 1, "ChiefOfHousing"),
+            (30160, 1, "Stonesmith"),
+            (30160, 0, "Stonesmith"),
+        ]
+    } else {
+        &[
+            (30157, 0, "ChiefOfHousing"),
+            (30159, 1, "Carpenter"),
+            (30159, 0, "Carpenter"),
+            (30158, 0, "MarketCraftsmen"),
+        ]
+    };
+    let goal = offers(30157)[usize::from(upgrade)].reward;
+    if items.iter().any(|i| i.slot == 0 && i.kind == goal) {
+        return format!("Take {} to Housekeeper in Market.", name(goal));
+    }
+    for &(npc, index, who) in route {
+        let recipe = offers(npc)[index];
+        if count(items, recipe) >= recipe.need {
+            return format!("Visit {who} for {}.", name(recipe.reward));
+        }
+    }
+    let (ore, label) = if upgrade {
+        (offers(30160)[0], "Copper Ore")
+    } else {
+        (offers(30158)[0], "ore")
+    };
+    format!(
+        "Collect {} more {label} for one exchange.",
+        ore.need - count(items, ore)
+    )
+}
+
 mod requirements;
 mod trials;
 impl View {
@@ -105,6 +143,15 @@ impl View {
     }
     fn describe(npc: u32, items: &[ItemInfo], name: impl Fn(u32) -> String) -> String {
         let mut progress = trials::describe(npc, items, &name);
+        if matches!(npc, 30157..=30159) {
+            progress.push_str(&format!(
+                "\nHouse permit — {}",
+                housing_step(items, false, &name)
+            ));
+        }
+        if matches!(npc, 30157 | 30160) {
+            progress.push_str(&format!("\nUpgrade — {}", housing_step(items, true, &name)));
+        }
         if npc == 30112 {
             let blades = count(items, exchange(410302, 410302, 1, 0));
             progress.push_str(&format!(
@@ -264,6 +311,28 @@ fn counts_only_eligible_bag_items() {
     assert_eq!(count(&items, offers(30160)[1]), 1);
     assert_eq!(count(&items, offers(30158)[0]), 4);
     assert!(offers(30156).is_empty());
+    let chief = View::describe(30157, &items, |id| id.to_string());
+    assert!(chief.contains("1 more ore"));
+    assert!(chief.contains("10 more Copper Ore"));
+    let mut route = vec![items[0].clone(); 10];
+    for (index, item) in route.iter_mut().enumerate() {
+        item.identity = index as u32 + 1;
+    }
+    for (kind, upgrade, next) in [
+        (1072019, false, "MarketCraftsmen"),
+        (721171, false, "Carpenter"),
+        (721172, false, "Carpenter"),
+        (721173, false, "ChiefOfHousing"),
+        (721175, true, "Stonesmith"),
+        (721176, true, "ChiefOfHousing"),
+        (721174, true, "Housekeeper"),
+        (721170, false, "Housekeeper"),
+    ] {
+        for item in &mut route {
+            item.kind = kind;
+        }
+        assert!(housing_step(&route, upgrade, &|id| id.to_string()).contains(next));
+    }
 
     let mut bag = items;
     for i in &mut bag {

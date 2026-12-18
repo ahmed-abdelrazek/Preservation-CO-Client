@@ -3,6 +3,7 @@ use super::{
     trade_panel::{Buttons, amount},
     *,
 };
+pub(super) const BOUNDS: [f32; 4] = [0., 70., 449., 262.];
 impl View {
     pub(crate) fn vending(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.booth.own_booth)
@@ -24,7 +25,7 @@ impl View {
         let own = booth.own_booth;
         let rect = |id| self.market_rect(&format!("{}-{id}", if own { 233 } else { 234 }), 70.);
         let mut b = vec![
-            (Action::MarketBackground, [0., 70., 449., 262.], ""),
+            (Action::MarketBackground, BOUNDS, ""),
             (
                 if own {
                     Action::BoothHide
@@ -196,6 +197,25 @@ impl View {
                 self.panel = None;
             }
             ui.active_input = None;
+        }
+        for (field, amount, input) in [
+            (
+                SocialTextField::TradeSilver,
+                s.trade.own_silver,
+                &mut ui.trade_silver_input,
+            ),
+            (
+                SocialTextField::TradeEmoney,
+                s.trade.own_emoney,
+                &mut ui.trade_emoney_input,
+            ),
+        ] {
+            if amount != 0 || s.trade.own_accepted {
+                input.clear();
+                if ui.active_input == Some(field) {
+                    ui.active_input = None;
+                }
+            }
         }
         if s.booth.own_booth
             && let Some(old) = old

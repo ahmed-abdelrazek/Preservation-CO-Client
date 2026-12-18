@@ -116,40 +116,11 @@ impl View {
             origin,
             std::time::Instant::now(),
         );
-        if let Some([width, top, bottom]) = match self.panel {
-            Some(Panel::Friends) => Some([205., 65., 439.]),
-            Some(Panel::Trade) => Some([335., 65., 361.]),
-            Some(Panel::Booth) => Some([449., 70., 332.]),
-            _ => None,
-        } {
-            cells.retain(|c| {
-                c.rect[0] >= width || c.rect[1] >= bottom || c.rect[1] + c.rect[3] <= top
-            });
-        }
-        // Windows open at the left edge sit above the icons; a covered icon can
-        // be neither seen nor hovered.
-        if matches!(
-            self.panel,
-            Some(
-                Panel::Status
-                    | Panel::Equipment
-                    | Panel::Skills
-                    | Panel::Proficiencies
-                    | Panel::Shop(_)
-                    | Panel::Warehouse(_)
-                    | Panel::Improve
-                    | Panel::Embed(_)
-                    | Panel::Enchant
-                    | Panel::CraftItems
-                    | Panel::Compose
-            )
-        ) {
-            let window = [0.0, 65.0, self.left_panel_width() as f32, 438.0];
-            cells.retain(|c| {
-                c.rect[0] >= window[0] + window[2]
-                    || c.rect[1] >= window[1] + window[3]
-                    || c.rect[0] + c.rect[2] <= window[0]
-                    || c.rect[1] + c.rect[3] <= window[1]
+        // Both status passes and the tooltip hit targets use the same uncovered cells.
+        if let Some([x, y, w, h]) = self.panel_bounds(self.width, self.height) {
+            cells.retain(|cell| {
+                let [left, top, width, height] = cell.rect;
+                left >= x + w || top >= y + h || left + width <= x || top + height <= y
             });
         }
         cells
@@ -324,7 +295,7 @@ impl View {
         else {
             return Vec::new();
         };
-        let expiry = self.clock.calendar_after(now, icon.remaining(now));
+        let expiry = self.clock.calendar_after(icon.received, icon.seconds);
         let mut lines = crate::status_panel::lines(
             tip,
             icon,

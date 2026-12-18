@@ -124,6 +124,9 @@ impl State {
     pub fn take_level_up(&mut self) -> bool {
         std::mem::take(&mut self.level_up)
     }
+    pub(crate) fn pk_mode(&self) -> u8 {
+        self.pk_mode.unwrap_or(3)
+    }
     pub fn set_pk_mode(&mut self, mode: u8) {
         if mode <= 3 && self.pk_mode != Some(mode) {
             self.pk_mode = Some(mode);
@@ -212,7 +215,7 @@ impl State {
             team: self.team.clone(),
             trade: self.trade.clone(),
             booth: self.booth.clone(),
-            pk_mode: self.pk_mode.unwrap_or(3),
+            pk_mode: self.pk_mode(),
             whispers: self.whispers.clone(),
             board: self.board.clone(),
             queue: self.queue.clone(),

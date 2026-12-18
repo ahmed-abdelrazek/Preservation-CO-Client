@@ -174,7 +174,6 @@ pub enum Action {
     TeamForbidJoin,
     TeamCloseMoney,
     TeamCloseItem,
-    GuildDirector,
     GuildDonateFocus,
     GuildInvite,
     GuildBulletinFocus,
@@ -346,7 +345,6 @@ pub enum Command {
         action: u32,
         player_id: u32,
     },
-    GuildDirector,
     GuildLookup(String),
     GuildList(u32),
     GuildAction {

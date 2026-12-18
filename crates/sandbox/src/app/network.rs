@@ -11,42 +11,35 @@ impl App {
         self.local_flags() & 0x20 != 0 || self.is_ghost()
     }
     pub(super) fn is_ghost(&self) -> bool {
-        let lookface = self
-            .world_ui
+        self.world_ui
             .status
             .as_ref()
-            .map_or(0, |s| s.character.lookface);
-        sandbox_net::actors::is_ghost(lookface, self.local_flags())
+            .is_some_and(sandbox_net::state::Snapshot::is_ghost)
     }
     /// The pointer is over the game world, not a window, dialog or the minimap.
     pub(super) fn pointer_in_world(&self) -> bool {
+        self.front.online && self.world_ready && self.scene_under_cursor()
+    }
+    pub(super) fn scene_under_cursor(&self) -> bool {
+        !self.world_ui.pointer_captured() && self.drop_surface_under_cursor()
+    }
+    // The HUD owns the drag until release. Only the destination needs
+    // to be uncovered when deciding if the gesture ended on the floor.
+    pub(super) fn drop_surface_under_cursor(&self) -> bool {
+        let viewport = self.viewport();
         self.focused
-            && self.world_ready
-            && self.front.online
+            && !self.world_transfer
             && self.front.page == frontend::Page::World
             && !self.front.has_modal()
-            && !self.world_ui.contains(self.cursor, self.viewport())
-            && !self.npc_dialog.contains(self.cursor, self.viewport())
+            && !self.world_ui.modal()
+            && self.npc_pressed.is_none()
+            && crate::scene_zoom::inside_view(self.cursor, viewport)
+            && !self.world_ui.contains(self.cursor, viewport)
+            && !self.npc_dialog.contains(self.cursor, viewport)
             && self
                 .renderer
                 .as_ref()
-                .is_some_and(|r| !r.minimap_contains(self.cursor))
-    }
-    pub(super) fn floor_hover(&self) -> Option<u32> {
-        if !self.pointer_in_world() {
-            return None;
-        }
-        let renderer = self.renderer.as_ref()?;
-        renderer.ground_at(
-            renderer::Scene {
-                map: &self.map,
-                character: &self.character,
-                portrait_character: self.portrait_character.as_ref(),
-                player: &self.player.pose(),
-                npcs: &self.npcs,
-            },
-            self.cursor,
-        )
+                .is_some_and(|r| !r.minimap_captured() && !r.minimap_contains(self.cursor))
     }
     pub(super) fn poll_network(&mut self) {
         let events = self

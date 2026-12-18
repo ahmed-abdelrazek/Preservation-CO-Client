@@ -200,6 +200,7 @@ pub struct View {
     cache: Option<(u64, RgbaImage)>,
     underlay: Option<RgbaImage>,
     foreground: Option<RgbaImage>,
+    communication_layer: Option<RgbaImage>,
     /// Set once the GPU path drives this UI: tooltips and carried icons then
     /// follow the pointer as separate quads instead of being baked into the
     /// composed HUD (headless exports keep the baked path).
@@ -238,6 +239,7 @@ pub struct GpuLayers<'a> {
     pub xp_blocks: (&'a [RgbaImage], Option<crate::xp_timer::XpBlocks>),
     pub image: &'a RgbaImage,
     pub foreground: Option<&'a RgbaImage>,
+    pub communication: Option<&'a RgbaImage>,
     /// Hover tooltip and its HUD-space origin. The image only changes with
     /// `revision`; pointer movement just moves the quad.
     pub tooltip: Option<(&'a RgbaImage, [f32; 2])>,
@@ -300,6 +302,8 @@ fn keeps_normal_cursor(action: Action) -> bool {
         ) | Action::SelectSkill(_)
             | Action::Proficiency(_)
             | Action::StatusIcon(_)
+            | Action::TradeSilverFocus
+            | Action::TradeEmoneyFocus
             | Action::Revive
             | Action::ReviveHere
     )
@@ -317,6 +321,7 @@ mod panel_controls;
 mod synchronization;
 
 use formatting::*;
+pub(crate) use geometry::footer_top;
 pub use geometry::viewport_rect;
 use geometry::*;
 

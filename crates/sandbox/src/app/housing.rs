@@ -45,7 +45,6 @@ impl App {
                             npcs: &self.npcs,
                         },
                         self.cursor,
-                        self.clock.presentation_seconds(),
                     )
                 }) {
                     let command = self.world_ui.furniture_target(id);

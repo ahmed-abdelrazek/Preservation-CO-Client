@@ -37,14 +37,14 @@ impl View {
                 let max_dim = cropped.width().max(cropped.height()).max(1) as f32;
                 let w = ((cropped.width() as f32 * target / max_dim).round() as u32).max(1);
                 let h = ((cropped.height() as f32 * target / max_dim).round() as u32).max(1);
-                let scaled =
+                let mut scaled =
                     image::imageops::resize(&cropped, w, h, image::imageops::FilterType::Lanczos3);
-                image::imageops::overlay(
-                    image,
-                    &scaled,
-                    (cell.rect[0] + (cell.rect[2] - w as f32) * 0.5).round() as i64,
-                    (cell.rect[1] + (cell.rect[3] - h as f32) * 0.5).round() as i64,
-                );
+                let x = (cell.rect[0] + (cell.rect[2] - w as f32) * 0.5).round() as i64;
+                let y = (cell.rect[1] + (cell.rect[3] - h as f32) * 0.5).round() as i64;
+                // Match the GPU status pass underneath the HUD. Blend only the
+                // icon-sized intersection, preserving translucent window pixels.
+                image::imageops::overlay(&mut scaled, image, -x, -y);
+                image::imageops::replace(image, &scaled, x, y);
             }
         }
         // Left-edge chat line limiter [Slider0] + Check Broadcast [ad_query] above it.

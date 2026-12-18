@@ -250,7 +250,7 @@ impl View {
                 Action::WalkRunToggle => "Switch between Walk and Run",
                 Action::MinimapToggle => "Show / Hide Minimap",
                 Action::InspectEquipment => "Inspect Equipment",
-                Action::ScreenMoveToggle => "Screen Movement",
+                Action::ScreenMoveToggle => "Screen Movement (hold Alt near an edge)",
                 Action::ChatSlider => "Adjust visible chat lines",
                 Action::CheckBroadcast => "Check Broadcast messages.",
                 Action::CloseInspect => "Close",

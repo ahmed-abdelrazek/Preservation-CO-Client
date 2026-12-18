@@ -12,6 +12,31 @@ impl App {
         if self.front.page == frontend::Page::World
             && !self.front.has_modal()
             && !self.world_ui.modal()
+            && self.npc_dialog.visible()
+            && (self.npc_dialog.input_focused
+                || event.physical_key == PhysicalKey::Code(KeyCode::Escape))
+        {
+            if !event.repeat {
+                match event.physical_key {
+                    PhysicalKey::Code(KeyCode::Escape) => self.npc_answer(255),
+                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                        if let Some((link, _, _)) = self.npc_dialog.page.input {
+                            self.npc_answer(link);
+                        }
+                    }
+                    PhysicalKey::Code(KeyCode::Backspace) => self.npc_dialog.backspace(),
+                    _ => {
+                        if let Some(text) = event.text {
+                            self.npc_dialog.insert(&text);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if self.front.page == frontend::Page::World
+            && !self.front.has_modal()
+            && !self.world_ui.modal()
             && !self.npc_dialog.input_focused
             && self.modifiers.control_key()
             && !self.modifiers.alt_key()
@@ -96,34 +121,7 @@ impl App {
             }
             return;
         }
-        if self.front.page == frontend::Page::World
-            && self.npc_dialog.visible()
-            && (self.npc_dialog.input_focused
-                || event.physical_key == PhysicalKey::Code(KeyCode::Escape))
-            && !self.front.has_modal()
-        {
-            if !event.repeat {
-                match event.physical_key {
-                    PhysicalKey::Code(KeyCode::Escape) => self.npc_answer(255),
-                    PhysicalKey::Code(KeyCode::Enter) => {
-                        if let Some((link, _, _)) = self.npc_dialog.page.input {
-                            if self.npc_dialog.input_focused {
-                                self.npc_answer(link);
-                            } else {
-                                self.npc_dialog.input_focused = true;
-                            }
-                        }
-                    }
-                    PhysicalKey::Code(KeyCode::Backspace) => self.npc_dialog.backspace(),
-                    _ => {
-                        if let Some(text) = event.text {
-                            self.npc_dialog.insert(&text);
-                        }
-                    }
-                }
-            }
-            return;
-        }
+        // Frontend and modal input has priority over world shortcuts.
         if self.front.page != frontend::Page::World
             || self.front.has_modal()
             || event.physical_key == PhysicalKey::Code(KeyCode::Escape)

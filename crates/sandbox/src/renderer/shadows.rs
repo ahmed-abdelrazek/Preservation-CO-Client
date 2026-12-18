@@ -39,6 +39,7 @@ impl Renderer {
                 }
                 for v in tri {
                     vertices.push(Vertex {
+                        brightness: 1.0,
                         position: clip(project(v.position, origin, ground, size), z, size),
                         uv: [0.5, 0.5],
                         opacity: opacity * 0.36,

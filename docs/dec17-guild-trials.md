@@ -66,7 +66,7 @@ were not exercised.
 ## Socket creation and composition
 
 Market NPC 1550 at (263,249) uses ordinary 2031/2032 task links
-(MsgServer 0x483451 and 0x4836c9). The client translates known complete
+(MsgServer 0x482f8e and 0x4836c9). The client translates known complete
 pages and retains every server link. This is separate from inserting
 and removing gems at artisan 35. First socket tasks 5039202, 5039205,
 5039230 and 5041250–80 checked worn boots in slot 8, socket fields and

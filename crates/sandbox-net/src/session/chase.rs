@@ -26,7 +26,11 @@ impl Worker {
         let now = Instant::now();
         let (target, attacking, gates) = {
             let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
-            let target = entities.combat_target(movement.location.map, chase.target);
+            let target = entities
+                .combat_target(movement.location.map, chase.target)
+                .filter(|_| {
+                    entities.siege_permitted(movement.location.map, chase.target, status.pk_mode)
+                });
             (
                 target,
                 entities.attack_active(now),
@@ -110,7 +114,7 @@ impl Worker {
                     if queue.len() >= 16 {
                         return Ok(());
                     }
-                    queue.push_back(bytes);
+                    queue.push_back(bytes.into());
                 }
                 self.entities
                     .lock()
@@ -182,6 +186,7 @@ impl Worker {
                 !self.paused.load(Ordering::Relaxed)
                     && m.epoch == attack.epoch
                     && m.location.map == attack.map
+                    && entities.siege_permitted(attack.map, attack.target, s.pk_mode)
                     && s.attributes
                         .get(&0)
                         .copied()

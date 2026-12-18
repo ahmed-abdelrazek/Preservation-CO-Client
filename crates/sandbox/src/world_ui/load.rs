@@ -220,6 +220,7 @@ impl View {
             slot_frames: Vec::new(),
             underlay: None,
             foreground: None,
+            communication_layer: None,
             gpu_pointer: false,
             tooltip: None,
             battle_power: false,

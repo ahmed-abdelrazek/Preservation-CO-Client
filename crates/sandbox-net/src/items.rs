@@ -76,6 +76,13 @@ pub fn fuse_items(npc_id: u32, items: &[u32]) -> Result<Vec<u8>> {
     if items.is_empty() || items.len() > 20 {
         return Err("Select 1 to 20 items to craft".into());
     }
+    if items
+        .iter()
+        .enumerate()
+        .any(|(i, id)| *id == 0 || items[..i].contains(id))
+    {
+        return Err("Select distinct items in your inventory.".into());
+    }
     let size = 12 + items.len() * 4;
     let mut bytes = vec![0u8; size];
     bytes[..2].copy_from_slice(&(size as u16).to_le_bytes());
@@ -95,6 +102,13 @@ pub fn fuse_items(npc_id: u32, items: &[u32]) -> Result<Vec<u8>> {
 pub fn compose_items(items: &[u32]) -> Result<Vec<u8>> {
     if !(3..=5).contains(&items.len()) {
         return Err("Select main item and 2 to 4 bonus items".into());
+    }
+    if items
+        .iter()
+        .enumerate()
+        .any(|(i, id)| *id == 0 || items[..i].contains(id))
+    {
+        return Err("Select distinct items in your inventory.".into());
     }
     let size = 8 + items.len() * 4;
     let mut bytes = vec![0u8; size];

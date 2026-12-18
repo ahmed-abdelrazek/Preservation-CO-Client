@@ -120,8 +120,9 @@ impl Placement {
 #[derive(Clone, Default)]
 pub struct Conversation {
     pub(crate) service: Option<services::Service>,
+    pole_owner: Option<String>,
     gate: Option<(u16, u16, u16)>,
-    gate_request: Option<std::time::Instant>,
+    contact_started: Option<std::time::Instant>,
     pub view: Snapshot,
     pub(crate) placement: Option<Placement>,
     active: bool,
@@ -134,12 +135,12 @@ impl Conversation {
         self.placement = None;
         self.gate = None;
         self.service = None;
-        self.gate_request = None;
+        self.pole_owner = None;
+        self.contact_started = Some(std::time::Instant::now());
         self.view = Snapshot {
             revision,
             npc,
             epoch,
-            visible: true,
             awaiting: true,
             ..Snapshot::default()
         };
@@ -147,11 +148,50 @@ impl Conversation {
         self.active = true;
         self.parts = 0;
     }
+    pub(crate) fn begin_service(&mut self, map: u32, npc: &crate::packet::NpcInfo) {
+        self.service = services::Service::at(map, npc);
+        if matches!(self.service, Some(services::Service::Pole)) {
+            self.pole_owner.clone_from(&npc.name);
+        }
+    }
+    pub(crate) fn allow_write(
+        &mut self,
+        revision: u64,
+        movement: Option<crate::movement::Snapshot>,
+        entities: &crate::entities::Entities,
+    ) -> bool {
+        if !self.active || !self.view.awaiting || self.view.revision != revision {
+            return false;
+        }
+        if movement.is_some_and(|m| {
+            m.epoch == self.view.epoch
+                && entities.npc_in_range(self.view.npc, m.location.x, m.location.y)
+        }) {
+            return true;
+        }
+        self.forget_npc(self.view.npc);
+        false
+    }
+    pub(crate) fn forget_npc(&mut self, id: u32) {
+        if self.active && self.view.npc == id {
+            // A separate furniture-placement request can outlive its menu.
+            let placement = self.placement.take();
+            self.clear();
+            self.placement = placement;
+        }
+    }
+    pub(crate) fn pole_update(&mut self, npc: &crate::packet::NpcInfo) {
+        // A capture can reuse the same runtime identity for a different guild.
+        if matches!(self.service, Some(services::Service::Pole))
+            && npc.guild_pole(1038)
+            && (npc.identity != self.view.npc || npc.name != self.pole_owner)
+        {
+            self.clear();
+        }
+    }
     pub(crate) fn begin_gate(&mut self, now: std::time::Instant, npc: &crate::packet::NpcInfo) {
         self.gate = Some((npc.x, npc.y, npc.lookface));
-        self.gate_request = Some(now);
-        // Access checks can end the script with no dialog packets.
-        self.view.visible = false;
+        self.contact_started = Some(now);
     }
     pub(crate) fn gate_update(&mut self, id: u32, x: u16, y: u16, face: u16) {
         // The same tile may now hold a repaired gate with a new identity.
@@ -162,12 +202,18 @@ impl Conversation {
             self.clear();
         }
     }
-    pub(crate) fn gate_unanswered(&mut self, now: std::time::Instant) -> bool {
-        let Some(start) = self.gate_request else {
+    // A contact can end with a server chat message or no response at all.
+    // Discard incomplete initial pages locally without sending a reply.
+    pub(crate) fn expire_contact(&mut self, now: std::time::Instant) -> bool {
+        let Some(start) = self.contact_started else {
             return false;
         };
         if now.saturating_duration_since(start)
-            < std::time::Duration::from_secs(if self.parts == 0 { 3 } else { 8 })
+            < std::time::Duration::from_secs(if self.gate.is_some() && self.parts == 0 {
+                3
+            } else {
+                8
+            })
         {
             return false;
         }
@@ -188,7 +234,10 @@ impl Conversation {
             return Err("NPC dialog exceeds packet bound".into());
         }
         let mut text = message.strings.join("");
-        if self.view.npc == 30112 && message.kind == 2 {
+        // Conquer 0x4e5215 stages both kinds as a selectable row. The
+        // second operand of script action 111 stays server-owned.
+        let choice = matches!(message.kind, 2 | 5);
+        if self.view.npc == 30112 && choice {
             text = match text.replace('~', " ").trim() {
                 "Can not open message" => "Deliver the sealed message",
                 "Get the weapons." => "Supply a blade (levels 15–20)",
@@ -198,7 +247,7 @@ impl Conversation {
             .to_owned();
         }
         if matches!(self.view.npc, 400 | 10000 | 10001 | 10022)
-            && message.kind == 2
+            && choice
             && matches!(
                 text.replace('~', " ").trim(),
                 "I want to take up office." | "I'm taking up the post."
@@ -206,7 +255,7 @@ impl Conversation {
         {
             text = "Apply for promotion".to_owned();
         }
-        if matches!(self.view.npc, 300500 | 3600) && message.kind == 2 {
+        if matches!(self.view.npc, 300500 | 3600) && choice {
             text = match text.replace('~', " ").trim() {
                 "Warriors." => "Trojan",
                 "Soldiers." => "Warrior",
@@ -230,7 +279,7 @@ impl Conversation {
             }
             .to_owned();
         }
-        if self.view.npc == 10003 && matches!(message.kind, 2 | 3) {
+        if self.view.npc == 10003 && (choice || message.kind == 3) {
             // Keep the server-issued link and input limit on translated choices.
             text = match text.replace('~', " ").trim() {
                 "Creation of gangs" => "Create a guild",
@@ -259,7 +308,7 @@ impl Conversation {
         }
         match message.kind {
             1 => self.staging.text.push_str(&text),
-            2 => {
+            2 | 5 => {
                 if let Some(option) = self
                     .staging
                     .options
@@ -278,12 +327,18 @@ impl Conversation {
             4 => self.staging.portrait = Some((message.id, message.data)),
             100 => {
                 let mut next = std::mem::take(&mut self.staging);
-                if let Some(service) = self.service {
+                let has_content = !next.text.trim().is_empty()
+                    || !next.options.is_empty()
+                    || next.input.is_some();
+                if has_content && let Some(service) = self.service {
                     service.describe(&mut next);
                 }
                 if self.gate.is_some() {
                     let prompt = next.text.replace('~', " ");
                     let action = match prompt.trim() {
+                        "Would you like to repair the damaged gate?" => {
+                            Some("Yes. (100,000 guild silver)")
+                        }
                         "The gate has been damaged. Do you want to fix it?" => {
                             next.text = "Repair the damaged gate for 100,000 guild silver?".into();
                             Some("Repair for 100,000 guild silver")
@@ -299,7 +354,7 @@ impl Conversation {
                     if let Some(label) = action {
                         for (_, option) in &mut next.options {
                             match option.replace('~', " ").trim() {
-                                "Yeah." => *option = label.into(),
+                                "Yeah." | "Yes." => *option = label.into(),
                                 "Open the gate." => *option = "Open the gate".into(),
                                 "No, I'm just passing by." | "No, I'm fine." => {
                                     *option = "Cancel".into()
@@ -312,9 +367,8 @@ impl Conversation {
                 next.npc = self.view.npc;
                 next.epoch = self.view.epoch;
                 next.revision = self.view.revision.wrapping_add(1);
-                next.visible =
-                    !next.text.is_empty() || !next.options.is_empty() || next.input.is_some();
-                self.gate_request = None;
+                next.visible = has_content;
+                self.contact_started = None;
                 self.view = next;
                 self.parts = 0;
             }

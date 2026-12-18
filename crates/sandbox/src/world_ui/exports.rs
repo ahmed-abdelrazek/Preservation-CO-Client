@@ -246,11 +246,13 @@ impl View {
             .find(|i| i.slot == 0)
             .ok_or("Interaction fixture needs an inventory item")?
             .clone();
+        // Keep the exported shop backdrop stable across randomized HashMap seeds.
         let (npc, offer) = self
             .catalog
             .shops
             .iter()
-            .find(|(_, s)| s.currency == 0 && !s.items.is_empty())
+            .filter(|(_, s)| s.currency == 0 && !s.items.is_empty())
+            .min_by_key(|(id, _)| **id)
             .map(|(id, s)| (*id, s.items[0]))
             .ok_or("No native silver shop")?;
         self.panel = Some(Panel::Shop(npc));

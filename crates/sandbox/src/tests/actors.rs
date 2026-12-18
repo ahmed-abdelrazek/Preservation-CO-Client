@@ -322,6 +322,26 @@ fn event_at(
     )
 }
 #[test]
+fn revival_discards_the_previous_fall_even_with_a_late_kill_batch() {
+    let mut scene = Scene::default();
+    scene.sync_status(1_000_001, 0x20);
+    let start = scene.life.fallen.unwrap();
+    let kill = interaction(400001, 1_000_001, 14, 0);
+    scene.events = vec![event_at(1, kill.clone())];
+    scene.intake_deaths([10., 10.], 0, &|_| true);
+    assert_eq!(scene.life.fallen, Some(start));
+    assert!(scene.deaths.contains_key(&1_000_001));
+    let late = event_at(2, kill);
+    scene.sync_status(1_000_001, 0x420);
+    scene.sync_status(1_000_001, 0);
+    scene.events.push(late);
+    scene.intake_deaths([10., 10.], 0, &|_| true);
+    assert!(scene.life.fallen.is_none());
+    assert!(!scene.deaths.contains_key(&1_000_001));
+    scene.sync_status(1_000_001, 0x20);
+    assert_eq!(scene.death_actions(1_000_001).air, Action::Dead);
+}
+#[test]
 fn kills_fix_their_fall_clips_from_the_positions_known_at_receipt() {
     let mut scene = Scene {
         local_identity: 42,

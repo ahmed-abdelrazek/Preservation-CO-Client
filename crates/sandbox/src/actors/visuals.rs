@@ -337,9 +337,7 @@ impl Scene {
         }
         visuals
     }
-    /// Source tile, tile vector and screen-pixel length of a playback-2 missile path.
-    /// The native object flies from the caster to the primary target, which sits
-    /// 50 pixels above its ground tile (0x492b93); positions are those known at cast.
+    /// Source tile, screen vector and pixel length at cast time (0x492b93).
     pub(super) fn flight(
         &self,
         p: &sandbox_net::combat::SpellEffect,
@@ -362,13 +360,8 @@ impl Scene {
             .first()
             .and_then(|t| tile(&t.0))
             .unwrap_or(p.position.map(f32::from));
-        let delta = [destination[0] - source[0], destination[1] - source[1]];
-        let height = crate::projectile::TARGET_HEIGHT;
-        let pixels = [
-            (delta[0] - delta[1]) * 32.,
-            (delta[0] + delta[1]) * 16. + height,
-        ];
-        Some((source, delta, pixels[0].hypot(pixels[1])))
+        let pixels = crate::projectile::screen_delta(source, destination);
+        Some((source, pixels, pixels[0].hypot(pixels[1])))
     }
     pub(super) fn projectile_visuals(
         &self,
@@ -396,10 +389,7 @@ impl Scene {
             let fraction = crate::projectile::progress(distance, started.elapsed().as_secs_f32());
             let f = fraction.unwrap_or(1.);
             let height = crate::projectile::TARGET_HEIGHT;
-            let offset = [
-                (delta[0] - delta[1]) * 32. * f,
-                ((delta[0] + delta[1]) * 16. + height) * f - height,
-            ];
+            let offset = [delta[0] * f, delta[1] * f - height];
             (
                 source,
                 offset,

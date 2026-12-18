@@ -12,6 +12,7 @@ pub(super) enum Tab {
     Enemies,
 }
 const Y: f32 = 65.;
+pub(super) const BOUNDS: [f32; 4] = [0., Y, 246., 390.];
 const PAGE: usize = 10;
 const RELATIONS: usize = 5;
 fn relations(g: &Guild, tab: Tab) -> &[String] {
@@ -72,7 +73,7 @@ impl View {
     pub(super) fn guild_buttons(&self) -> Buttons {
         use Action::*;
         let mut b = vec![
-            (MarketBackground, [0., Y, 246., 390.], ""),
+            (MarketBackground, BOUNDS, ""),
             (CloseTop, [210., Y + 23., 14., 13.], "Button5"),
             (Close, [144., Y + 350., 63., 21.], "Button3"),
             (Help, [56., Y + 350., 63., 21.], "Button4"),
@@ -82,7 +83,6 @@ impl View {
             (GuildAllies, [46., Y + 293., 63., 21.], "Button85"),
             (GuildEnemies, [134., Y + 293., 63., 21.], "Button86"),
         ];
-        b.push((GuildDirector, [149., Y + 22., 58., 19.], ""));
         let rank = self.guild().map_or(0, |g| g.rank);
         let officer = rank >= 90;
         if rank > 0 {
@@ -250,20 +250,11 @@ impl View {
                 }
             }
         }
-        let color = if self.hover == Some(Action::GuildDirector) {
-            [255; 3]
-        } else {
-            [255, 215, 123]
-        };
-        self.market_label(img, "Director", 153., Y + 25., color);
         self.market_art(img, self.guild_buttons());
     }
     pub(super) fn guild_action(&mut self, a: Action) -> Command {
         use Action::*;
         self.revision = self.revision.wrapping_add(1);
-        if a == GuildDirector {
-            return Command::GuildDirector;
-        }
         let Some(g) = self.guild() else {
             if a == GuildJoin {
                 self.social_ui.target_pick = Some(TargetPick::GuildJoin);

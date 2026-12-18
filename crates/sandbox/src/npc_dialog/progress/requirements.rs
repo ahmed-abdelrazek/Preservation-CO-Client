@@ -73,6 +73,27 @@ fn rebirth(job: u8, second: bool, level: u8, free: usize) -> String {
     format!("{rank} Level {level}/{required}, {slots}.")
 }
 
+fn house_price(cost: u64, silver: Option<u64>) -> String {
+    let price = crate::currency::text(cost);
+    match silver {
+        Some(held) if held < cost => format!(
+            "{price} silver ({} short)",
+            crate::currency::text(cost - held)
+        ),
+        _ => format!("{price} silver"),
+    }
+}
+
+#[test]
+fn housing_shortfalls_use_only_known_silver() {
+    assert_eq!(house_price(300000, None), "300,000 silver");
+    assert_eq!(house_price(300000, Some(300000)), "300,000 silver");
+    assert_eq!(
+        house_price(500000, Some(300000)),
+        "500,000 silver (200,000 short)"
+    );
+}
+
 pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> String {
     let job = s.character.profession;
     let stat = |k| s.attributes.get(&k).copied();
@@ -102,9 +123,11 @@ pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> 
             )
         }
         (30156, _) => format!(
-            "\nBuy: {}, 300,000 silver.\nUpgrade: {}, 500,000 silver.",
+            "\nBuy: {}, {}.\nUpgrade: {}, {}.",
             item(721170),
-            item(721174)
+            house_price(300000, stat(4)),
+            item(721174),
+            house_price(500000, stat(4))
         ),
         (390, _) => {
             "\nMarriage requires level 20. For divorce, visit Stars in Market (73, 173).".into()
@@ -116,7 +139,7 @@ pub(super) fn describe(npc: u32, s: &Snapshot, name: impl Fn(u32) -> String) -> 
             rebirth(job, false, s.character.level, free)
         ),
         (3600, Some(1)) => format!(
-            "\nSecond rebirth: complete the trials. {}",
+            "\nSecond rebirth: {}",
             rebirth(job, true, s.character.level, free)
         ),
         _ => {

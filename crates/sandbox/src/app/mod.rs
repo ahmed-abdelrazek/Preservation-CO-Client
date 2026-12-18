@@ -50,7 +50,6 @@ struct App {
     /// Windows display scale; the client works in logical units (physical / scale).
     scale: f64,
     npc_pressed: Option<npc_dialog::Hit>,
-    interaction_since: Instant,
     front_started: Instant,
     session: Option<sandbox_net::session::Session>,
     ui_pressed: Option<frontend::Action>,
@@ -87,7 +86,6 @@ struct App {
     clock: simulation_clock::SimulationClock,
     previous_pose: movement::Pose,
     focused: bool,
-    npc_hover: bool,
     fps_limit: Option<u32>,
     next_redraw: Instant,
     frame_stats_since: Instant,
@@ -99,8 +97,8 @@ struct App {
     queued_jump: Option<[i32; 2]>,
     spell_stun_until: Option<Instant>,
     online_goal: Option<([i32; 2], bool, bool)>,
-    pending_pickup: Option<pickup::Intent>,
-    pending_booth: Option<pickup::Intent>,
+    pending_pickup: Option<pickup::Intent<sandbox_net::ground::Target>>,
+    pending_booth: Option<pickup::Intent<pickup::Booth>>,
     /// Target of the chase the session worker is running (UI mirror only).
     pending_attack: Option<u32>,
     last_npc_id: Option<u32>,

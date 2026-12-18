@@ -665,7 +665,7 @@ REA 7.1.0 on Conquer.exe `97ccc327...0a89` (hash verified); raw output in ignore
 
 Implemented: `projectile.rs` (the speed law evaluated at a nominal 33 ms cadence and
 interpolated between frames, independent of redraw rate; arrival time; rotation using
-the existing directional convention), `Definition::projectile()`, and
+the screen vector described below), `Definition::projectile()`, and
 `Scene::projectile_visuals`/`flight` in `actors.rs`. One missile flies from the caster's
 position (worker-captured, else the actor record) toward the first listed target,
 hidden on arrival while its effect stays
@@ -677,9 +677,161 @@ instead of the fixed record delay. `audit-combat-assets` now reports the 39 reco
 The [December 16 update](dec16-combat-crafting-quests.md) tracks the moving
 primary target in world space and synchronizes impact sound, reaction, numbers
 and effects. Losing the target ends the flight. The caster sound uses +856.
-The original cadence (the 33 ms step is an assumption), missile pitch (second
-output of 0x491a82), record+1572 mode bits (0x493175) and live visual timing
-remain unverified.
+### December 18 projectile heading
+
+Rechecked the [frozen binary hashes](gameplay-followup.md) and used REA
+7.2.0 on Conquer.exe. The existing MsgServer 0x477506, 0x477592 and
+0x47766d evidence applies. Packet 1105 supplies the target list at wire
+20 with a count at 16 and 12-byte rows. The first target guides the
+single missile. Heading is local presentation and changes no hits or packets.
+
+At launch and during tracking, 0x492b93 passes the stored point and
+the primary target's screen point with 50 added to Y to 0x491a82.
+Both Z arguments are zero, so a nonzero flight vector has zero pitch.
+The caller adds 1.57 to the first angle and 0x4913c3 stores the two
+angles at +0x6c and +0x70. The heading helper computes the absolute
+arctangent of the screen slope, substituting one for a zero denominator.
+It selects the sign and offset using the original differences. For
+exactly vertical paths both Y signs take the same 1.570795 minus slope
+angle branch. The rewrite preserves this behavior and uses zero rotation
+for a coincident point where there is no visible travel.
+
+Both the initial path and moving-target path now use the same screen
+vector. Previously the initial path used the tile direction and tracking
+converted the screen vector back to tiles. Tests cover quadrants, vertical
+shots, distance-dependent angles, and identical launch headings for a siege
+target before and after tracking begins. Fractional interpolated positions
+are preserved in the rewrite. Native coordinates are integers.
+
+The 33 ms cadence is still an assumption. Final model orientation and
+live visual timing still need comparison.
+
+### December 18 spell camera and map effects
+
+The same hash checks and MsgServer 1105 evidence apply here. These are
+local effects of received spell results. No additional request is sent.
+The original terrain handler 0x49271d passes record byte +1572 to
+0x493175 at cast start independently of the terrain sequence lookup.
+Of the 657 indexed MagicType.dat rows only Rocket73 (10173), Rocket82
+(10182) and Rocket83 (10183), all level 0 and playback 3, set any bits.
+The first two set 1 and Rocket83 sets 3. All three have NULL at
++1444 and zf2-e001 at +1120. All 39 playback-2 rows have zero here.
+
+REA 7.2.0 on Conquer.exe shows the following paths.
+
+* Bit 1 calls 0x4827da. After camera clamping at 0x481933,
+  0x4828e7 adds offsets to +0x58/+0x5c at 50 ms intervals. Ticks
+  0 through 60 inclusive cycle through (-8,0), (8,0), (0,-8), (0,8).
+  Drawing and picking share the camera displacement sampled for the frame.
+* Bit 2 calls 0x482862. It saves the map color at +0x208 and targets
+  RGB (34,34,34). 0x4829d4 applies two seconds each of fade, hold
+  and recovery with integer channel deltas. 0x48f788 and 0x4900b4
+  consume the color at 0x56c8d8 during map drawing. The rewrite models
+  the default white base and converts the shade to a linear brightness
+  multiplier on map sprites and parallax layers. Nonwhite base masks and
+  precise color matching against the original remain unverified.
+* Bit 4 calls 0x482814. No supplied record sets it. Its presentation
+  remains unimplemented.
+
+Independent receipt clocks survive history eviction and repeated reads
+of the same event. A later shake alone leaves a running fade intact.
+The scene owns both clocks and discards them on replacement. Regression
+tests cover the phase boundaries, overlapping casts and suppression.
+
+An offline Windows GPU check used the supplied Rocket83 definition
+and a synthetic spell event on map 1038. Five 1366×768 readbacks
+covered the baseline, two horizontal ticks, the 3.3 s hold and
+recovery after 7 s. Sampled world brightness matched opposing
+eight-pixel shifts best on the two ticks, fell during the hold and
+returned close to baseline. All sampled footer pixels stayed identical.
+This isolated camera and map rendering from other spell art.
+
+### Picking during camera shake
+
+The camera clamp and shake evidence above and the 0x478bb2 ground
+selection path apply. A ground spell with target flag 4 uses target
+zero and the cursor tile. The renderer now retains the camera origin,
+zoom, anchor and hero bounds together after a successful world frame.
+Pending zoom, movement and pan no longer change how the displayed
+frame is picked. Warmup and skipped frames cannot publish a new view.
+Map replacement, resizing and display scale changes invalidate it.
+Ground spells, navigation and placement share the tile conversion.
+Actor and object picking use the displayed transform with current
+entity records. The actor picker also retains the displayed mesh bounds.
+
+An offline Windows GPU check on 1038 located a synthetic floor
+marker in six readbacks covering center, left and right clamping,
+1×, 1.45× and 2.5× zoom, both shake axes and the end of shake.
+All twelve checks recovered the expected tile and item ID at the
+marker and missed the item 18 pixels away, including with pending
+zoom, pan and player position changes. These checks called the
+pickers directly, without sending gameplay requests.
+
+In the isolated game18 lab the test character's staged cq_magic
+rows for 10173, 10182 and 10183 did not appear in its learned list
+on either admission. The second run received the control skill 1045.
+The client rejected the unlearned casts locally. Live Rocket reception
+and manual targeting of moving actors during shake remain unverified.
+
+### Moving actor selection
+
+Reused the verified Conquer 0x478bb2 and 0x4c96c1 evidence above.
+The original checks role validity and dead status, includes fallen roles
+for 1050 and 1100, and compares overlapping candidates using tile sums
+and additional preference rules. MsgServer 0x476bd8 handles 1022 actions
+2, 25 and 21. Client selection does not confer a hit. The existing
+target ID, range, PK and worker checks still use current state.
+
+The renderer now accumulates a rectangle from the indexed vertices
+of each visible actor's textured body and equipment during drawing.
+Particles, effect meshes and shadows do not expand the rectangle.
+The renderer publishes these rectangles and pose depths with the camera
+only on successful presentation. Picking no longer resamples the pose
+at input time. It drops absent and fully faded actors and rejects a
+change between living and fallen state until the next displayed frame.
+Revival skills require a fallen player. The rectangles and tile-sum
+ordering remain approximations of native hit testing and overlap rules.
+
+Six offline Windows GPU readbacks used a synthetic remote actor with
+a marked copy of the preview model on map 1038. The check sampled
+running and jumping poses, both shake axes, edge clamping and zoom
+from 1× to 2.5×. At the centroid of the rendered marker, all twelve
+ordinary and Thunder selection checks returned the same ID before and
+after pending position, pan and zoom changes. Revival rejected the
+living actor. Removing the actor cleared eligibility immediately.
+This tested the picker directly and sent no packets.
+
+### Overlapping spell targets
+
+Rechecked the frozen hashes listed in [PK and chat](pk-chat.md). Reused
+Docker REA 7.1.0 for Conquer 0x478bb2 and 0x4c96c1, with a new 7.2.0
+decompilation of 0x4b7885. MagicType.dat record+36 selects ground (4),
+explicit actor (1, including Cure's portrait path), self (2), or fallback.
+Only fallback adds picker mask 4 when record+24 equals 1 (Thunder, Fire,
+Tornado), or 8 otherwise. Revive and Pray also add mask 2 for fallen roles.
+
+The picker walks the role list backwards. A candidate with equal or greater
+tile sum can replace the current role. Mask 4 protects a current ID below
+1,000,000 against a player, and mask 8 protects a player against a lower
+ID. Human model classification is separate. The client saves 0x56f294
+as PkModeRecord. In Peace (1) an ID below 1,000,000 replaces a player even
+behind it. In Capture (3), 0x4b7885 tests status bits 1, 0x8000 and
+0x4000. A marked candidate behind an unmarked role can enter the same
+mask comparison. Generic hover still uses displayed depth. The original's
+zero-mask path reads a cached target.
+
+The rewrite scans presented actors in reverse ID order. Native container
+ordering, additional player relationship checks and special map overrides
+remain unresolved. The hero still uses the separate hover fallback. This
+local choice feeds the existing 1022/21 cast path. MsgServer 0x476bd8
+and the server's skill validation remain authoritative.
+
+An offline Windows GPU check on map 1038 placed IDs 400001 and
+1000045 in the same running or jumping pose using a shared marked model.
+Across six readbacks, before and after pending camera and position
+changes, generic picking returned 1000045 and Thunder picked 400001
+in PK mode 0. Pray rejected both living actors. These twelve checks
+used synthetic roles and did not exercise a live multiplayer cast.
 
 ## Special playbacks and intone (December 12)
 

@@ -231,6 +231,7 @@ impl View {
             }
         }
         if let Some(mut fixture) = status.clone() {
+            self.check_revive_controls(directory, character, fixture.clone())?;
             if let Some(skill) = fixture.skills.first().cloned() {
                 self.selected_skill = Some(skill.identity);
                 fixture.skills.retain(|s| s.identity != skill.identity);
@@ -274,6 +275,107 @@ impl View {
         self.selected_skill = None;
         self.hover = None;
         self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    fn check_revive_controls(
+        &mut self,
+        directory: &std::path::Path,
+        character: &Character,
+        mut fixture: sandbox_net::state::Snapshot,
+    ) -> Result<()> {
+        use std::time::{Duration, Instant};
+        self.panel = None;
+        self.hover = None;
+        self.skills_open = true;
+        fixture.skills = vec![sandbox_net::combat::Skill {
+            identity: 1000,
+            level: 0,
+            experience: 0,
+            raw: [0; 12],
+        }];
+        fixture.attributes.insert(0, 100);
+        fixture.attributes.insert(26, 0);
+        fixture.attributes.insert(18, 0);
+        fixture.character.lookface = 1003;
+        if !self.skill_selectable_for(&fixture, 1000) {
+            return Err("Expected usable Thunder before ghost transformation".into());
+        }
+        self.selected_skill = Some(1000);
+        fixture.character.lookface = 980_001_003;
+        self.update(fixture.clone());
+        if self.selected_skill.is_some()
+            || !self.tray_buttons().is_empty()
+            || !self.revive_buttons().is_empty()
+        {
+            return Err(
+                "Ghost appearance alone must suppress skills without starting revive".into(),
+            );
+        }
+        fixture.attributes.insert(26, 0x400);
+        fixture.attributes.insert(0, 0);
+        let mut icons = Vec::new();
+        let now = Instant::now();
+        for (label, seconds, blessing) in [
+            ("waiting-blessed", 1, 60),
+            ("waiting", 1, 0),
+            ("city", 21, 0),
+            ("blessed", 21, 60),
+            ("cleared", 21, 0),
+            ("renewed", 21, 60),
+        ] {
+            fixture.revive_started = Some(now - Duration::from_secs(seconds));
+            fixture.attributes.insert(18, blessing);
+            fixture.status_icons.retain(|icon| icon.id != 18);
+            if blessing > 0 {
+                fixture.status_icons.push(sandbox_net::state::StatusIcon {
+                    id: 18,
+                    mode: 1,
+                    seconds: blessing,
+                    received: Instant::now(),
+                });
+            }
+            self.update(fixture.clone());
+            if self.status_cells().iter().any(|cell| cell.id == 18) != (blessing > 0) {
+                return Err("Heaven Blessing icon did not follow the received status".into());
+            }
+            let image = self.gpu_layers(character).image;
+            let pair = [100, 50].map(|offset| {
+                image::imageops::crop_imm(
+                    image,
+                    image.width() - offset,
+                    image.height() - 173,
+                    50,
+                    50,
+                )
+                .to_image()
+            });
+            image.save(directory.join(format!("synthetic-revive-{label}.png")))?;
+            icons.push(pair);
+        }
+        let [waiting_blessed, waiting, city, blessed, cleared, renewed] = icons.as_slice() else {
+            return Err("Missing revival fixture".into());
+        };
+        if waiting_blessed != waiting
+            || waiting[0] == city[0]
+            || waiting[1] != city[1]
+            || city[0] != blessed[0]
+            || city[1] == blessed[1]
+            || cleared != city
+            || renewed != blessed
+        {
+            return Err("Revive icons did not follow the timer and blessing independently".into());
+        }
+        let viewport = [self.width as f32, self.height as f32];
+        for (offset, expected) in [(75., false), (25., true)] {
+            let point = [viewport[0] - offset, viewport[1] - 148.];
+            self.press(point, viewport);
+            if !matches!(self.release_at(false), Command::Revive { here } if here == expected) {
+                return Err("Revive button drawing and picking disagree".into());
+            }
+        }
+        self.skills_open = false;
+        self.hover = None;
         Ok(())
     }
 }

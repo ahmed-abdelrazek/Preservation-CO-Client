@@ -22,8 +22,8 @@ restarts. Keep it separate from the baseline.
   repair. HP stayed at 20,000,000. Tasks 150010–14 and 150020–30
   test leader rank 100, collect up to ten bytes and assign data0
   for automatic repairs. The rewritten label preserves the offered
-  link and limit. Capture, alliance eligibility, actual deductions,
-  live score channels 2108/2109, ownership and rewards remain unverified.
+  link and limit. See the [December 18 Guild War checks](gameplay-followup.md#guild-war-capture-and-repair)
+  for later observations of ownership, repair and guild funds.
 * Immediately before encoding 1022, check the plaintext target at 12,
   action at 20 and skill at 24. This local race check complements the
   server's decision. Actions 2 and 25 require a live combat target.
@@ -68,8 +68,8 @@ remain unverified online.
   A ranking query returned one row and one page. No paid promotion,
   training settlement or mentor power change was attempted here.
   GameServer/adapter_cfg.ini lists Pigeon, Training, Peerage and Guide.
-  There is no active Lottery adapter in that file. Other possible
-  server routes remain unconfirmed.
+  The [December 18 loader check](gameplay-followup.md) found a separate
+  adapter.ini route for Lottery.dll. Live rewards remain unverified.
 
 ## Effects and sound
 

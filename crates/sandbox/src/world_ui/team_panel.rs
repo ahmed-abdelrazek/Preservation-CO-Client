@@ -4,7 +4,7 @@ use super::*;
 use sandbox_net::team::TeamMember;
 
 impl View {
-    fn team_rect(&self, id: u16) -> [f32; 4] {
+    pub(super) fn team_rect(&self, id: u16) -> [f32; 4] {
         let mut r = self.rect("0-141");
         r[0] += self.width.saturating_sub(1024) as f32 * 0.5;
         if id == 0 {
@@ -358,6 +358,21 @@ impl View {
             self.selected_skill = Some(skill);
             if self.portrait_target() != expected {
                 return Err("Invalid teammate spell selection".into());
+            }
+            if expected.is_some() {
+                self.press(p, viewport);
+                if self.portrait_target().is_some() {
+                    return Err("Teammate cast leaked through a captured press".into());
+                }
+                self.cancel_pointer();
+                self.route_pointer(p, viewport, true);
+                if self.portrait_target().is_some() {
+                    return Err("Covered team portrait accepted a cast".into());
+                }
+                self.route_pointer(p, viewport, false);
+                if self.portrait_target() != expected {
+                    return Err("Uncovered team portrait did not recover".into());
+                }
             }
         }
         self.status.as_mut().unwrap().skills = old;

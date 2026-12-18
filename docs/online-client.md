@@ -307,8 +307,19 @@ bounds and `NpcFace.Ani` portraits; `~` becomes a space. Click an offered choice
 use Enter for a text input, use local pages for longer choice lists, and close with
 Escape or the native X. All outcomes, charges and destinations remain server-owned.
 The panel is horizontally centered at the top and only captures pointer input within its bounds. Movement, minimap clicks and zoom work outside it; clicking an input row focuses typing, clicking outside releases it. Escape closes the NPC panel before opening the world exit panel. Press/release must hit
-the same choice; stale or unoffered choice IDs are rejected. Pending pages time
-out after eight seconds, rather than leaving movement blocked indefinitely.
+the same choice; stale or unoffered choice IDs are rejected.
+
+December 18 owner clarification for the existing 2031/2032 flow
+([packet evidence](protocol-packets.md#native-npc-conversations-2031--2032-and-portal-requests),
+[server dispatch](dec16-combat-crafting-quests.md)). Contact alone creates
+no panel or hit area. Only a finished page with text, choices or input opens
+the panel. A portrait alone or an empty finish stays hidden. Unanswered
+initial contacts expire silently on the worker after eight seconds, or
+three seconds for a gate with no fragments. This local cleanup sends no
+reply. Any server-supplied NPC ID follows the existing system chat path
+independently of the page. The client neither infers privileges
+from the character name nor generates an ID or timeout message.
+
 Shop/warehouse/trade and other special windows are still separate work.
 
 The network worker checks portals between completed movement steps, independently

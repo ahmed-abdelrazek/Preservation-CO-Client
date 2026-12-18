@@ -95,10 +95,19 @@ Guild Help 8 describes viewing allies and enemies. In the server's
 0x481491, unrecognized 1107 actions bypass the mutation handlers.
 The management actions belong to the Guild Director. The supplied
 cq_npc row 10003 points to task 10030 on map 1002 at (398,392).
-NPC appearance 150 maps to NpcType15 in npc.ini. The Director shortcut
-in the title bar is a local addition. It uses ordinary 2031 contact when
-nearby and gives directions otherwise. The existing 2032 path keeps the
+NPC appearance 150 maps to NpcType15 in npc.ini. The December 18
+client removes the locally added Director title shortcut and its click
+target. Contact the NPC in town through 2031. The existing 2032 path keeps the
 server's link byte, input limit, page revision and text submission.
+
+Guild GUI 133 uses the same bounds for its background and status icon
+occlusion. The 2D KnightIcon artwork (Conquer 0x4ab2dd and 0x4ab4e4,
+effect.ani) previously drew after the windows. It now blends underneath
+the HUD like the GPU status effects. See [status icons](world-ui.md).
+The editable announcement field uses the text cursor, following the
+owner's request. These are local display and input changes. The original
+0x44b811 edit and 0x44bc20 submit paths and MsgServer 0x45877c
+permission checks described above still apply.
 
 | Director action | Offered choice | cq_action row and type |
 | --- | --- | --- |

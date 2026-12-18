@@ -120,6 +120,7 @@ pub struct Scene {
     suppressed: HashSet<u64>,
     intake_seen: u64,
     missiles: HashMap<(u64, Instant), missiles::Track>,
+    map_pulse: map_pulse::Pulse,
     spell_stun_triggered: HashMap<u64, u32>,
     /// Native 0x4b53fc fall direction (1 behind, 2 front, 3/4 sides) per victim,
     /// fixed when the kill is received.
@@ -145,6 +146,11 @@ impl Scene {
         self.xp_fire = remaining.map(|r| (r, self.xp_fire.map_or(now, |(_, started)| started)));
     }
     pub fn sync_status(&mut self, local_identity: u32, local_flags: u64) {
+        if self.local_identity != local_identity
+            || (self.local_flags & 0x420 != 0 && local_flags & 0x420 == 0)
+        {
+            self.deaths.remove(&self.local_identity);
+        }
         self.life.update(
             self.local_identity,
             local_identity,
@@ -265,6 +271,7 @@ pub fn is_local_level_up(event: &sandbox_net::combat::Event, local: u32) -> bool
 
 mod combat_poses;
 mod life;
+mod map_pulse;
 mod missiles;
 pub(crate) mod nobility;
 mod preparation;

@@ -27,6 +27,48 @@ and dialogs keep their normal sizes. Walk/run and jump targets use the inverse
 zoom transform; simulation speed and animation timing are unchanged. Wheel
 zoom is inactive on frontend pages, while unfocused or while a modal is open.
 
+### Screen Movement and wheel routing, December 18
+
+Rechecked Conquer.exe and MsgServer.exe against the hashes in
+[PK and chat](pk-chat.md). Docker REA 7.2.0 resolves the two calls to
+Conquer 0x481933 at 0x469676 and 0x4c0cf8. The former is in the frame
+routine 0x469599. It tests the high bit of GetKeyboardState byte 0x12
+(VK_MENU, Alt) and the flag at 0x56c610. Both must be active for the third
+argument to enable edge movement. The other call sets that argument to zero.
+The [Check46 control](world-ui.md) posts 0x464 with selector 0x1e via
+0x437cdc. The handler at 0x46ba10 stores the flag and calls 0x48192a
+when disabled to zero both offsets. Releasing Alt alone holds the view.
+This is local camera and window input. MsgServer receives no camera request.
+
+The camera accumulates offsets at +0x58 and +0x5c. Within 120 pixels
+of an edge, speed is six minus the integer distance divided by 20.
+The bottom edge uses height minus 50 as its reference and truncates
+division toward zero even below that line. The clamped range at default
+scale is ±356 horizontally and −172 to +192 vertically, before ordinary
+map bounds and camera shake. The limits use 0x55f440 (256) divided by
+the scale from 0x4823c8. The initializer at 0x480868 writes 100 to +0x218
+and passes 256 to 0x4823dc for +0x20c.
+
+The rewrite keeps wheel magnification independent of this native scale.
+It uses the same 38 Hz recording estimate as the chat notice pulse and
+retains fractional displacement between draws. A redraw advances up to
+100 ms and skips gaps over one second. These timing choices and the
+guards for focus, pointer capture, modals and transfer are local policies.
+Wheel events go to the NPC page or Help first. The minimap, HUD and
+outside-window coordinates block scene zoom and movement picking.
+Tests cover band boundaries, both limits, suspension and matching travel
+at 30, 38, 60, 144 and 240 FPS. Exact native elapsed speed remains open.
+
+The hidden offline Windows check in private-validation/pan-gpu-18
+captured six GPU frames on map 1002 at 1366×768. A wheel notch over
+the minimap body, its expand button or outside the viewport left zoom
+at 100%. Over open ground it reached 110%. At (1,1) with Screen Movement
+enabled, a 50 ms update without Alt left the camera centered. Holding
+Alt produced a rounded offset of (−11,−11). Releasing Alt, losing focus
+and regaining focus preserved the offset. Disabling Screen Movement
+returned it to zero. This used programmatic events and the minimap
+pass without a full HUD or server connection.
+
 The skeleton uses the main client's left/right step actions: walk 110/111,
 run 120/121 and jump 130. Each accepted tile step alternates feet. Motion
 selection and Action.dat timing use the same paired-action fallback as the

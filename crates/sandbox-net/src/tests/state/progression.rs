@@ -255,7 +255,14 @@ fn ghost_transform_and_revive_timer_follow_native_protocol() {
     s.receive(&ghost).unwrap();
     let snap = s.snapshot().unwrap();
     assert!(snap.appearance_revision > app_rev0);
-    assert!(snap.revive_started.is_some());
+    let start = snap.revive_started.unwrap();
+    let ready = start + std::time::Duration::from_secs(20);
+    assert!(!snap.revive_ready_at(ready - std::time::Duration::from_nanos(1)));
+    assert!(snap.revive_ready_at(ready));
+    let mut missing_clock = snap.clone();
+    missing_clock.revive_started = None;
+    assert!(missing_clock.revive_controls_visible());
+    assert!(!missing_clock.revive_ready_at(ready));
     assert!(
         snap.system_notices
             .iter()
@@ -270,7 +277,43 @@ fn ghost_transform_and_revive_timer_follow_native_protocol() {
     let snap = s.snapshot().unwrap();
     assert!(snap.appearance_revision > app_rev1);
     assert!(snap.revive_started.is_none());
+    assert!(!snap.revive_controls_visible());
+    assert!(!snap.revive_ready_at(ready));
     assert!(s.dead_since.is_none());
+}
+
+#[test]
+fn ghost_appearance_and_flags_can_arrive_separately() {
+    let mut s = State::default();
+    s.initialize(packet::UserInfo {
+        identity: 42,
+        name: "Fixture".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 50,
+        profession: 10,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    })
+    .unwrap();
+    for form in [980_001_003, 990_001_003] {
+        s.receive(&update(42, &[(26, 0x20)])).unwrap();
+        let due = s.dead_since.unwrap() + std::time::Duration::from_secs(4);
+        s.receive(&update(42, &[(12, form)])).unwrap();
+        assert!(s.due_ghost_request(due).is_none());
+        let ghost = s.snapshot().unwrap();
+        assert!(ghost.is_ghost());
+        assert!(ghost.revive_started.is_none());
+        s.receive(&update(42, &[(26, 0x420)])).unwrap();
+        let timer = s.snapshot().unwrap().revive_started.unwrap();
+        s.receive(&update(42, &[(26, 0x400)])).unwrap();
+        assert_eq!(s.snapshot().unwrap().revive_started, Some(timer));
+        s.receive(&update(42, &[(26, 0), (0, 100)])).unwrap();
+        assert!(s.snapshot().unwrap().is_ghost());
+        s.receive(&update(42, &[(12, 1003)])).unwrap();
+        assert!(!s.snapshot().unwrap().is_ghost());
+    }
 }
 
 #[test]
@@ -302,6 +345,10 @@ fn weather_1016_decode_and_map_clear() {
     .unwrap();
     s.set_weather(w);
     assert_eq!(s.snapshot().unwrap().weather, Some(w));
+    for flags in [0x10, 0x800000, 0x20, 0x420, 0] {
+        s.receive(&update(1001, &[(26, flags)])).unwrap();
+        assert_eq!(s.snapshot().unwrap().weather, Some(w));
+    }
 
     // Weather type 1 (clear) clears active weather.
     let mut clear = w;

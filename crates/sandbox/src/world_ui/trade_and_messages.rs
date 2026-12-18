@@ -1,13 +1,20 @@
 use super::{social_panels::SocialTextField, *};
 impl View {
+    pub(super) fn trade_amount_editable(&self, action: Action) -> bool {
+        self.status.as_ref().is_some_and(|s| {
+            s.trade.open
+                && !s.trade.own_accepted
+                && match action {
+                    Action::TradeSilverFocus => s.trade.own_silver == 0,
+                    Action::TradeEmoneyFocus => s.trade.own_emoney == 0,
+                    _ => false,
+                }
+        })
+    }
     pub(super) fn trade_and_message_action(&mut self, action: Action) -> Command {
         match action {
             Action::TradeSilverFocus => {
-                if self
-                    .status
-                    .as_ref()
-                    .is_some_and(|s| s.trade.own_silver != 0 || s.trade.own_accepted)
-                {
+                if !self.trade_amount_editable(action) {
                     return Command::None;
                 }
                 self.social_ui.active_input = Some(SocialTextField::TradeSilver);
@@ -15,11 +22,7 @@ impl View {
                 Command::None
             }
             Action::TradeEmoneyFocus => {
-                if self
-                    .status
-                    .as_ref()
-                    .is_some_and(|s| s.trade.own_emoney != 0 || s.trade.own_accepted)
-                {
+                if !self.trade_amount_editable(action) {
                     return Command::None;
                 }
                 self.social_ui.active_input = Some(SocialTextField::TradeEmoney);

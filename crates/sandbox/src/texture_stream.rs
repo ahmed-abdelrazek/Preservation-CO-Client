@@ -43,16 +43,17 @@ impl Stream {
             pending: HashSet::new(),
         })
     }
-    pub fn request(&mut self, path: &str) {
+    pub fn prefetch(&mut self, path: &str) -> bool {
+        // Reserve most of the queue for newly visible objects and actors.
+        self.pending.len() < 16 && self.request(path)
+    }
+    pub fn request(&mut self, path: &str) -> bool {
         if self.pending.contains(path) {
-            return;
+            return false;
         }
         match self.requests.try_send(path.to_owned()) {
-            Ok(()) => {
-                self.pending.insert(path.to_owned());
-            }
-            Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Disconnected(_)) => {}
+            Ok(()) => self.pending.insert(path.to_owned()),
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
         }
     }
     pub fn poll(&mut self) -> Option<Texture> {

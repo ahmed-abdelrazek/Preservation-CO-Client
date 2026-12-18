@@ -55,6 +55,7 @@ docs/server-lab.md
 docs/login-ui-reference.md
 docs/frontend-preview.md
 docs/online-client.md
+docs/gameplay-followup.md
 docs/content-coverage.md
 docs/world-ui.md
 docs/unicode-text.md

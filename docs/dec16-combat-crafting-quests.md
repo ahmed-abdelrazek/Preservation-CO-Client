@@ -91,7 +91,8 @@ is separate at wire 38. Conquer 0x4e9035 tests the word for nonzero,
 ## NPC exchanges
 
 See [online dialog handling](online-client.md) for 2031/2032. MsgServer
-0x433115 dispatches to 0x483451. At 0x4836c9 reply kind 101 uses
+handles initial contact at 0x482f8e. The 2032 dispatch at 0x433115
+uses constructor 0x483451. At 0x4836c9 reply kind 101 uses
 0x487114 to resolve an offered link. Kind 102 takes 0x486fba.
 The client sends only offered choices and rechecks proximity on reply.
 The initial contact timeout stays active until a page arrives. After a

@@ -25,11 +25,28 @@ impl Renderer {
             ..
         } = scene;
         let stream_done = started.elapsed();
+        let (shake, shade) = scene.npcs.actors.map_effects_at(started);
+        self.camera_shake = shake;
         let camera = self.camera(map, player.position);
         let viewport = self.logical();
+        // Map bitmaps sample sRGB textures in linear space. The native
+        // multiplier ranges from 0x22 to 0xff, above the sRGB linear toe.
+        let brightness = if shade == 255 {
+            1.
+        } else {
+            ((f32::from(shade) / 255. + 0.055) / 1.055).powf(2.4)
+        };
+        let map_quad = |position, size| {
+            let mut vertices = quad(position, size, viewport);
+            for v in &mut vertices {
+                v.brightness = brightness;
+            }
+            vertices
+        };
         let mut ground_draws = Vec::new();
         let mut world_objects = Vec::new();
         let mut world_overlays = Vec::new();
+        let mut upcoming = Vec::new();
         for layer in &map.parallax_layers {
             let layer_cam =
                 crate::map::parallax_origin(camera, layer.move_rate_x, layer.move_rate_y);
@@ -41,8 +58,10 @@ impl Renderer {
                 if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -256.0 || p[1] < -256.0 {
                     continue;
                 }
-                let path = &sprite.frames
-                    [(time * 1000.0 / sprite.interval as f32) as usize % sprite.frames.len()];
+                let path = sprite.frame(time, 0);
+                if self.stream.is_some() && sprite.frames.len() > 1 {
+                    upcoming.push(sprite.frame(time, 1));
+                }
                 self.texture(assets, path);
                 let Some(texture) = self.textures.get(path) else {
                     continue;
@@ -52,8 +71,8 @@ impl Renderer {
                     continue;
                 }
                 ground_draws.push(Draw {
-                    texture: path.clone(),
-                    vertices: quad(p, size, viewport),
+                    texture: path.to_owned(),
+                    vertices: map_quad(p, size),
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -72,8 +91,7 @@ impl Renderer {
             if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -margin || p[1] < -margin {
                 continue;
             }
-            let path = &sprite.frames
-                [(time * 1000.0 / sprite.interval as f32) as usize % sprite.frames.len()];
+            let path = sprite.frame(time, 0);
             self.texture(assets, path);
             let Some(texture) = self.textures.get(path) else {
                 continue;
@@ -82,9 +100,12 @@ impl Renderer {
             if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
                 continue;
             }
+            if self.stream.is_some() && sprite.frames.len() > 1 {
+                upcoming.push(sprite.frame(time, 1));
+            }
             let draw = Draw {
-                texture: path.clone(),
-                vertices: quad(p, size, viewport),
+                texture: path.to_owned(),
+                vertices: map_quad(p, size),
                 depth_test: false,
                 depth_write: false,
                 depth_group: 0,
@@ -103,6 +124,7 @@ impl Renderer {
                 });
             }
         }
+        let mut map_samples = FrameSamples::new();
         for index in 0..self.map_effects.len() {
             let effect = &self.map_effects[index];
             let p = map.project(effect.position);
@@ -116,16 +138,21 @@ impl Renderer {
             }
             let position = effect.position;
             let scale = effect.scale;
-            let batches = effect.model.sample_with_rotation(time, effect.rotation);
+            let batches = map_samples.sample(
+                (Arc::as_ptr(&effect.model), effect.rotation.to_bits()),
+                || effect.model.sample_with_rotation(time, effect.rotation),
+                batch_vertices,
+            );
             let mut effect_draws = Vec::with_capacity(batches.len());
             for batch in batches {
                 self.texture(assets, &batch.texture);
                 effect_draws.push(Draw {
-                    texture: batch.texture,
+                    texture: batch.texture.clone(),
                     vertices: batch
                         .vertices
-                        .into_iter()
-                        .map(|(p, uv, opacity)| Vertex {
+                        .iter()
+                        .map(|&(p, uv, opacity)| Vertex {
+                            brightness: 1.0,
                             position: clip(
                                 [origin[0] + p[0] * scale[0], origin[1] + p[1] * scale[1]],
                                 (0.5 + p[2] * scale[2] * 0.0005).clamp(0.001, 0.999),
@@ -258,6 +285,7 @@ impl Renderer {
                 .map(|i| {
                     let (p, uv) = vertices[*i as usize];
                     Vertex {
+                        brightness: 1.0,
                         position: clip(
                             [origin[0] + p[0], origin[1] + p[1]],
                             (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
@@ -306,6 +334,7 @@ impl Renderer {
                 vertices: vertices
                     .into_iter()
                     .map(|(p, uv, opacity)| Vertex {
+                        brightness: 1.0,
                         position: clip(
                             [origin[0] + p[0], origin[1] + p[1]],
                             (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
@@ -336,7 +365,6 @@ impl Renderer {
                 children: Vec::new(),
             });
         }
-        self.hero_bounds = hero_meshes_bounds;
         let hero_hover = self.hover_actor.is_none()
             && self.world_cursor.is_some_and(|p| {
                 let p = self.zoom.unzoom_about(p, ground);
@@ -387,9 +415,9 @@ impl Renderer {
         );
         // Magnify only the scene around the player's ground position. HUD,
         // minimap, cursors and dialogs below remain in window coordinates.
-        self.draw_furniture(assets, &scene, time, &mut world_objects);
-        self.draw_ground(assets, scene, &mut world_objects, &mut world_overlays);
-        self.draw_npcs(
+        let terrain_picks = self.draw_furniture(assets, &scene, time, &mut world_objects);
+        let ground_picks = self.draw_ground(assets, scene, &mut world_objects, &mut world_overlays);
+        let npc_picks = self.draw_npcs(
             assets,
             scene,
             time,
@@ -397,7 +425,8 @@ impl Renderer {
             &mut world_overlays,
             &mut ground_draws,
         )?;
-        self.draw_actors(assets, scene, time, &mut world_objects, &mut world_overlays)?;
+        let actor_picks =
+            self.draw_actors(assets, scene, time, &mut world_objects, &mut world_overlays)?;
         self.draw_combat(assets, scene, &mut world_objects, &mut world_overlays)?;
         if !self.show_names {
             let npc = self.hover_npc.map(|id| format!("@npc-label/{id}"));
@@ -429,8 +458,19 @@ impl Renderer {
             }
         }
         self.draw_interface(assets, scene, time, overlay, ground, &mut draws)?;
-        if self.stream.is_some() {
+        if let Some(stream) = self.stream.as_mut() {
             let mut remaining = 8;
+            for path in upcoming {
+                if !self.textures.contains_key(path)
+                    && !self.missing.contains(path)
+                    && stream.prefetch(path)
+                {
+                    remaining -= 1;
+                    if remaining == 4 {
+                        break;
+                    }
+                }
+            }
             for sprite in &map.sprites {
                 let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
                 if p[0] < -1024.0
@@ -440,12 +480,13 @@ impl Renderer {
                 {
                     continue;
                 }
-                let path = &sprite.frames
-                    [(time * 1000.0 / sprite.interval as f32) as usize % sprite.frames.len()];
-                if self.textures.contains_key(path) || self.missing.contains(path) {
+                let path = sprite.frame(time, 0);
+                if self.textures.contains_key(path)
+                    || self.missing.contains(path)
+                    || !stream.prefetch(path)
+                {
                     continue;
                 }
-                self.texture(assets, path);
                 remaining -= 1;
                 if remaining == 0 {
                     break;
@@ -454,6 +495,19 @@ impl Renderer {
         }
         let content_done = started.elapsed();
         let result = self.present(draws);
+        if matches!(result, Ok(true)) && !self.warming {
+            self.presented_actors = actor_picks;
+            self.presented_ground = ground_picks;
+            self.presented_npcs = npc_picks;
+            self.presented_terrain = terrain_picks;
+            self.presented_view = Some(crate::scene_zoom::PresentedView {
+                map: map.id,
+                camera,
+                anchor: ground,
+                zoom: self.zoom,
+                hero_bounds: hero_meshes_bounds,
+            });
+        }
         if started.elapsed() > std::time::Duration::from_millis(50) {
             eprintln!(
                 "Slow scene draw (warming={}): stream={stream_done:?}, terrain={:?}, actors={:?}, HUD/prefetch={:?}, submit/present={:?}",

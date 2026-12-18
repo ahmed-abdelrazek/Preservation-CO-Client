@@ -173,7 +173,7 @@ arrival and removal in flight. It does not establish that every spell
 can hit structures on the server.
 
 The following hints use the supplied cq_action and cq_itemtype tables
-and the existing 2031/2032 path through MsgServer 0x483451 and 0x4836c9.
+and the existing 2031/2032 path through MsgServer 0x482f8e and 0x4836c9.
 All choices keep their server link. None of the hints grant rewards.
 
 * 302516–526 and 5036012–6045 check final professions 15, 25, 45, 135

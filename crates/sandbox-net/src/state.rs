@@ -110,6 +110,34 @@ pub struct Snapshot {
     pub attribute_trailer: Vec<u8>,
 }
 impl Snapshot {
+    pub const REVIVE_DELAY: std::time::Duration = std::time::Duration::from_secs(20);
+
+    pub fn revive_controls_visible(&self) -> bool {
+        self.attributes.get(&26).is_some_and(|f| f & 0x400 != 0)
+    }
+
+    /// A ghost appearance alone does not start the revival clock.
+    pub fn revive_ready_at(&self, now: std::time::Instant) -> bool {
+        self.revive_controls_visible()
+            && self
+                .revive_started
+                .is_some_and(|start| now.saturating_duration_since(start) >= Self::REVIVE_DELAY)
+    }
+
+    pub(crate) fn can_revive(&self, identity: u32, here: bool, now: std::time::Instant) -> bool {
+        self.character.identity == identity
+            && self.revive_ready_at(now)
+            && (!here || self.has_heaven_blessing())
+    }
+
+    /// Appearance and status can arrive in separate 1017 batches.
+    pub fn is_ghost(&self) -> bool {
+        crate::actors::is_ghost(
+            self.character.lookface,
+            self.attributes.get(&26).copied().unwrap_or(0),
+        )
+    }
+
     pub fn xp_ready(&self) -> bool {
         self.attributes
             .get(&26)
@@ -237,14 +265,18 @@ impl State {
     /// without ghost (`0x400`), sends `1010` subtype `137` (`0x89` `actionGhost`).
     pub fn due_ghost_request(&mut self, now: std::time::Instant) -> Option<packet::Action> {
         let flags = self.status_flags();
-        if flags & 0x20 == 0 || flags & 0x400 != 0 || self.ghost_sent {
+        let character = self.character.as_ref()?;
+        if flags & 0x20 == 0
+            || crate::actors::is_ghost(character.lookface, flags)
+            || self.ghost_sent
+        {
             return None;
         }
         let dead_since = self.dead_since?;
         if now.saturating_duration_since(dead_since) < std::time::Duration::from_millis(3000) {
             return None;
         }
-        let identity = self.character.as_ref()?.identity;
+        let identity = character.identity;
         self.ghost_sent = true;
         Some(packet::Action {
             timestamp: 0,
@@ -270,6 +302,8 @@ impl State {
             guild.members.clone_from(&prev.members);
             guild.allies.clone_from(&prev.allies);
             guild.enemies.clone_from(&prev.enemies);
+            guild.ally_ids.clone_from(&prev.ally_ids);
+            guild.enemy_ids.clone_from(&prev.enemy_ids);
             guild.cursor = prev.cursor;
         }
         if guild.name.is_none() {
@@ -302,6 +336,13 @@ impl State {
             && self.social.guild_names.get(&guild_id) != Some(&name)
         {
             self.social.guild_names.insert(guild_id, name.clone());
+            if self
+                .guild
+                .as_ref()
+                .is_some_and(|g| g.ally_ids.contains(&guild_id) || g.enemy_ids.contains(&guild_id))
+            {
+                self.refresh_guild_relations();
+            }
             self.revision = self.revision.wrapping_add(1);
         }
         if let Some(guild) = &mut self.guild

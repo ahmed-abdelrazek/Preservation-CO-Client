@@ -96,7 +96,10 @@ impl State {
                 self.revision = self.revision.wrapping_add(1);
                 continue;
             }
-            if self.attributes.get(&kind) == Some(&value) {
+            // Conquer 0x4ced67 -> 0x4cdb16 records a fresh receipt time
+            // even when a timed status repeats its previous duration.
+            let refresh_timer = matches!(kind, 18 | 19 | 21) && value != 0;
+            if !refresh_timer && self.attributes.get(&kind) == Some(&value) {
                 continue;
             }
             if kind == 26 {
@@ -114,7 +117,6 @@ impl State {
                 }
                 if value & 0x400 == 0 {
                     self.revive_started = None;
-                    self.weather = None;
                 } else if previous_flags & 0x400 == 0 {
                     self.revive_started = Some(now);
                     self.dead_since = None;

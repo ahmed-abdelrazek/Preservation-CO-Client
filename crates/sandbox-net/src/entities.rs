@@ -177,6 +177,19 @@ impl Entities {
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }
+    pub(crate) fn near_upgrade_npc(&self, x: u16, y: u16) -> bool {
+        self.npcs
+            .values()
+            .any(|n| n.kind == 6 && n.x.abs_diff(x).max(n.y.abs_diff(y)) <= 20)
+    }
+    pub(crate) fn npc_in_range(&self, identity: u32, x: u16, y: u16) -> bool {
+        self.npcs.get(&identity).is_some_and(|n| {
+            n.x.abs_diff(x) < OUT_OF_RANGE_DISTANCE && n.y.abs_diff(y) < OUT_OF_RANGE_DISTANCE
+        })
+    }
+    pub(crate) fn contains_npc(&self, identity: u32) -> bool {
+        self.npcs.contains_key(&identity)
+    }
     pub fn remove(&mut self, identity: u32) {
         if self.actors.remove(&identity).is_some() {
             self.revision = self.revision.wrapping_add(1);
@@ -271,6 +284,7 @@ impl Entities {
         if let crate::combat::Event::Pickup { actor, position } = &event
             && let Some(a) = self.actors.get_mut(actor)
             && a.motion != crate::actors::Motion::Dead
+            && !a.is_ghost()
         {
             a.position = *position;
             a.from = *position;
@@ -290,6 +304,7 @@ impl Entities {
                 let target_pos = self.target_position(p.target, p.position);
                 if let Some(a) = self.actors.get_mut(&p.actor)
                     && a.motion != crate::actors::Motion::Dead
+                    && !a.is_ghost()
                 {
                     if let Some(pos) = target_pos
                         && let Some(facing) = direction_towards(a.position, pos)
@@ -329,6 +344,7 @@ impl Entities {
             let target_pos = self.target_position(first_target, p.position);
             if let Some(a) = self.actors.get_mut(&p.actor)
                 && a.motion != crate::actors::Motion::Dead
+                && !a.is_ghost()
                 && (first_target == 0 || first_target != p.actor)
                 && let Some(pos) = target_pos
                 && let Some(facing) = direction_towards(a.position, pos)
@@ -431,9 +447,10 @@ impl Entities {
             let form_changed = batch.updates.iter().any(|(kind, _)| *kind == 12);
             let replaces_hp = batch.updates.iter().any(|(k, _)| *k == 0);
             let mut attributes = a.attributes.clone();
+            let mut maximum = a.max_health;
             for (kind, value) in batch.updates {
                 if kind == 0 {
-                    a.max_health = a.max_health.max(u32::try_from(value).unwrap_or(u32::MAX));
+                    maximum = maximum.max(u32::try_from(value).unwrap_or(u32::MAX));
                 }
                 attributes.insert(kind, value);
             }
@@ -451,6 +468,7 @@ impl Entities {
                 .transpose()
                 .map_err(|_| "Invalid actor hair")?;
             if replaces_hp {
+                a.max_health = maximum;
                 a.reset_spell_changes();
             }
             a.attributes = attributes;

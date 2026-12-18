@@ -1,5 +1,13 @@
 //! Native 20-byte MsgMapItem (1101), verified at client 0x4dce50 / 0x4dcfac.
 use crate::{Result, packet};
+/// Fields that identify the displayed drop, independent of the packet tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Target {
+    pub identity: u32,
+    pub kind: u32,
+    pub position: [u16; 2],
+    pub color: u16,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub identity: u32,
@@ -11,6 +19,14 @@ pub struct Item {
     pub raw: [u8; 20],
 }
 impl Item {
+    pub fn target(&self) -> Target {
+        Target {
+            identity: self.identity,
+            kind: self.kind,
+            position: [self.x, self.y],
+            color: self.color,
+        }
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         packet::sized(bytes, 1101, 20)?;
         if bytes.len() != 20 {

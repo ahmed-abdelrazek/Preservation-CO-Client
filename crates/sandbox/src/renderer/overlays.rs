@@ -38,6 +38,7 @@ impl Renderer {
                         .vertices
                         .into_iter()
                         .map(|(p, uv, opacity)| Vertex {
+                            brightness: 1.0,
                             position: clip(
                                 [
                                     middle[0] + (p[0] - center[0]) * scale,
@@ -101,6 +102,7 @@ impl Renderer {
                         .vertices
                         .into_iter()
                         .map(|(p, uv, opacity)| Vertex {
+                            brightness: 1.0,
                             position: clip(
                                 [ground[0] + p[0], ground[1] + p[1]],
                                 (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
@@ -185,6 +187,7 @@ impl Renderer {
                     .vertices
                     .into_iter()
                     .map(|(p, uv, opacity)| Vertex {
+                        brightness: 1.0,
                         position: clip(
                             [origin[0] + p[0] * scale, origin[1] + p[1] * scale],
                             (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
@@ -208,13 +211,13 @@ impl Renderer {
         let Some(started) = self.revive_started else {
             return;
         };
-        let elapsed = started.elapsed().as_secs_f32();
-        if elapsed >= 20.0 {
+        let elapsed = started.elapsed();
+        let delay = sandbox_net::state::Snapshot::REVIVE_DELAY;
+        if elapsed >= delay {
             return;
         }
-        let step = elapsed.floor() as u32;
-        let remaining = 20_u32.saturating_sub(step);
-        let phase = elapsed - step as f32;
+        let remaining = delay.as_secs() - elapsed.as_secs();
+        let phase = elapsed.subsec_nanos() as f32 / 1_000_000_000.0;
         let (scale, opacity) = if phase < 0.4 {
             (1.0, (phase / 0.4).clamp(0.0, 1.0))
         } else if phase < 0.75 {
@@ -307,6 +310,7 @@ impl Renderer {
                     .vertices
                     .into_iter()
                     .map(|(p, uv, opacity)| Vertex {
+                        brightness: 1.0,
                         position: clip(
                             [
                                 rect[0] + p[0] * rect[2] / crate::paperdoll::SIZE[0] as f32,

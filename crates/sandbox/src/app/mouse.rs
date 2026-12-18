@@ -1,4 +1,76 @@
 use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WorldTarget {
+    Actor(u32),
+    Drop(sandbox_net::ground::Target),
+    Npc(u32),
+}
+
+fn first_target(
+    actor: Option<u32>,
+    drop: impl FnOnce() -> Option<sandbox_net::ground::Target>,
+    npc: impl FnOnce() -> Option<u32>,
+) -> Option<WorldTarget> {
+    actor
+        .map(WorldTarget::Actor)
+        .or_else(|| drop().map(WorldTarget::Drop))
+        .or_else(|| npc().map(WorldTarget::Npc))
+}
+
+#[test]
+fn overlapping_targets_keep_the_left_click_priority() {
+    let item = sandbox_net::ground::Target {
+        identity: 3,
+        position: [1, 2],
+        kind: 7,
+        color: 2,
+    };
+    assert_eq!(
+        first_target(Some(1), || Some(item), || Some(2)),
+        Some(WorldTarget::Actor(1))
+    );
+    assert_eq!(
+        first_target(None, || Some(item), || Some(2)),
+        Some(WorldTarget::Drop(item))
+    );
+    assert_eq!(
+        first_target(None, || None, || Some(2)),
+        Some(WorldTarget::Npc(2))
+    );
+}
+
+impl App {
+    pub(super) fn world_target(&self) -> Option<WorldTarget> {
+        let r = self.renderer.as_ref()?;
+        let pose = self.player.pose();
+        let scene = renderer::Scene {
+            map: &self.map,
+            character: &self.character,
+            portrait_character: None,
+            player: &pose,
+            npcs: &self.npcs,
+        };
+        if self.world_ui.vending() {
+            return r.npc_at(scene, self.cursor).map(WorldTarget::Npc);
+        }
+        let actor = r.actor_at(scene, self.cursor);
+        if self.modifiers.shift_key() || self.is_dead() {
+            return actor.map(WorldTarget::Actor);
+        }
+        first_target(
+            actor,
+            || {
+                if self.modifiers.control_key() {
+                    None
+                } else {
+                    r.ground_at(scene, self.cursor)
+                }
+            },
+            || r.npc_at(scene, self.cursor),
+        )
+    }
+}
 impl App {
     fn engage_target(&mut self, target: u32) {
         if let Some(session) = &self.session {
@@ -37,7 +109,6 @@ impl App {
                     npcs: &self.npcs,
                 },
                 self.cursor,
-                self.clock.presentation_seconds(),
             )
         })
     }
@@ -73,13 +144,18 @@ impl App {
             self.world_ui_command(command, event_loop);
             return;
         }
+        // The team strip is painted above the minimap. Resolve the current
+        // topmost control again in case a panel opened under a still cursor.
+        self.route_world_pointer();
         let portrait = self.world_ui.portrait_target();
         if self.front.online
             && !self.world_ui.vending()
-            && (portrait.is_some() || !self.world_ui.contains(self.cursor, self.viewport()))
+            && !self.world_transfer
+            && self.npc_pressed.is_none()
+            && (portrait.is_some() || self.scene_under_cursor())
             && let Some(skill) = self.world_ui.selected_skill
             && let (Some(renderer), Some(session)) = (&self.renderer, &self.session)
-            && !renderer.minimap_contains(self.cursor)
+            && !renderer.minimap_captured()
         {
             if !session.cast_ready() {
                 return;
@@ -97,7 +173,9 @@ impl App {
                 player: &self.player.pose(),
                 npcs: &self.npcs,
             };
-            let target = portrait.or_else(|| renderer.skill_actor_at(scene, self.cursor, skill));
+            let target = portrait.or_else(|| {
+                renderer.skill_actor_at(scene, self.cursor, skill, self.world_ui.pk_mode())
+            });
             if let Some(id) = portrait
                 && !self.npcs.actors.records.contains_key(&id)
             {
@@ -112,16 +190,13 @@ impl App {
             } else {
                 None
             };
-            let cursor = renderer.unzoom_cursor(self.cursor);
-            let camera = renderer.camera(&self.map, self.player.pose().position);
-            let p = self
-                .map
-                .unproject([cursor[0] + camera[0], cursor[1] + camera[1]])
-                .map(|n| n.round() as i32);
             let tile = portrait
                 .and_then(|id| self.npcs.actors.records.get(&id))
                 .map(|a| a.position)
-                .or_else(|| Some([u16::try_from(p[0]).ok()?, u16::try_from(p[1]).ok()?]));
+                .or_else(|| {
+                    let [x, y] = renderer.cursor_tile(&self.map, self.cursor)?;
+                    Some([u16::try_from(x).ok()?, u16::try_from(y).ok()?])
+                });
             if let Some([x, y]) = tile {
                 let result = session
                     .movement()
@@ -216,6 +291,12 @@ impl App {
             }
             return;
         }
+        if state == ElementState::Pressed {
+            self.npc_pressed = None;
+            if !self.npc_dialog.contains(self.cursor, self.viewport()) || self.world_ui.modal() {
+                self.npc_dialog.input_focused = false;
+            }
+        }
         if self.modifiers.alt_key()
             && !self.world_ui.dragging_footer_binding()
             && !self.world_ui.contains(self.cursor, self.viewport())
@@ -236,17 +317,7 @@ impl App {
                 let viewport = self.viewport();
                 self.world_ui.press(self.cursor, viewport);
             } else {
-                let floor = !self.world_ui.contains(self.cursor, self.viewport())
-                    && !self.npc_dialog.contains(self.cursor, self.viewport())
-                    && !self
-                        .renderer
-                        .as_ref()
-                        .is_some_and(|r| r.minimap_contains(self.cursor));
-                let [w, h] = self.viewport();
-                let floor = floor
-                    && (!self.world_ui.dragging_footer_binding()
-                        || ((0.0..w).contains(&self.cursor[0])
-                            && (0.0..h).contains(&self.cursor[1])));
+                let floor = self.drop_surface_under_cursor();
                 if self.world_ui.button_released()
                     && let Some(audio) = &mut self.audio
                 {
@@ -262,20 +333,6 @@ impl App {
             return;
         }
         self.world_ui.close_pk_menu();
-        if self.furniture_click(state, event_loop) {
-            return;
-        }
-        if self.world_ui.vending() {
-            self.held = false;
-            if state == ElementState::Pressed {
-                if self.modifiers.shift_key() {
-                    self.move_cursor();
-                } else if let Some(id) = self.npc_under_cursor() {
-                    self.world_ui.reopen_booth(id);
-                }
-            }
-            return;
-        }
         if self.npc_dialog.contains(self.cursor, self.viewport()) || self.npc_pressed.is_some() {
             let hit = self.npc_dialog.hit(self.cursor, self.viewport());
             if state == ElementState::Pressed {
@@ -310,6 +367,24 @@ impl App {
             self.held = false;
             return;
         }
+        if !self.scene_under_cursor() {
+            self.held = false;
+            return;
+        }
+        if self.furniture_click(state, event_loop) {
+            return;
+        }
+        if self.world_ui.vending() {
+            self.held = false;
+            if state == ElementState::Pressed {
+                if self.modifiers.shift_key() {
+                    self.move_cursor();
+                } else if let Some(id) = self.npc_under_cursor() {
+                    self.world_ui.reopen_booth(id);
+                }
+            }
+            return;
+        }
         if state == ElementState::Pressed {
             self.world_ui.social_ui.team_follow = None;
         }
@@ -339,22 +414,12 @@ impl App {
             }
             return;
         }
-        if state == ElementState::Pressed
-            && self.front.online
-            && !self.is_dead()
-            && let Some(target) = self.renderer.as_ref().and_then(|r| {
-                r.actor_at(
-                    renderer::Scene {
-                        map: &self.map,
-                        character: &self.character,
-                        portrait_character: None,
-                        player: &self.player.pose(),
-                        npcs: &self.npcs,
-                    },
-                    self.cursor,
-                )
-            })
-        {
+        let hit = if state == ElementState::Pressed && self.front.online && !self.is_dead() {
+            self.world_target()
+        } else {
+            None
+        };
+        if let Some(WorldTarget::Actor(target)) = hit {
             if self.world_ui.inspect_mode
                 && let Some(actor) = self.npcs.actors.records.get(&target)
                 && actor.spawn.human()
@@ -428,52 +493,25 @@ impl App {
             self.engage_target(target);
             return;
         }
-        if state == ElementState::Pressed
-            && self.front.online
-            && !self.is_dead()
-            && !self.modifiers.control_key()
-            && let Some(id) = self.renderer.as_ref().and_then(|r| {
-                r.ground_at(
-                    renderer::Scene {
-                        map: &self.map,
-                        character: &self.character,
-                        portrait_character: None,
-                        player: &self.player.pose(),
-                        npcs: &self.npcs,
-                    },
-                    self.cursor,
-                )
-            })
-        {
+        if let Some(WorldTarget::Drop(target)) = hit {
             self.held = false;
             self.cancel_auto_path();
             self.online_goal = None;
             self.pending_pickup = None;
             self.queued_jump = None;
-            let target = self
-                .session
-                .as_ref()
-                .and_then(|s| s.status(None))
-                .and_then(|s| {
-                    s.ground
-                        .iter()
-                        .find(|i| i.identity == id)
-                        .map(|i| [i.x, i.y])
-                });
-            if let Some(target) = target {
-                let movement = self.session.as_ref().and_then(|s| s.movement());
-                if let Some(movement) = movement {
-                    self.move_online_to(target.map(i32::from), false);
-                    self.pending_pickup = Some(pickup::Intent::new(id, target, movement));
-                }
+            if let Some(session) = &self.session
+                && let Some(movement) = session.movement()
+                && movement.location.map == self.map.id
+                && session
+                    .status(None)
+                    .is_some_and(|s| s.ground.iter().any(|i| i.target() == target))
+            {
+                self.move_online_to(target.position.map(i32::from), false);
+                self.pending_pickup = Some(pickup::Intent::new(target, movement));
             }
             return;
         }
-        if state == ElementState::Pressed
-            && self.front.online
-            && !self.is_dead()
-            && let Some(id) = self.npc_under_cursor()
-        {
+        if let Some(WorldTarget::Npc(id)) = hit {
             self.held = false;
             self.cancel_auto_path();
             self.online_goal = None;

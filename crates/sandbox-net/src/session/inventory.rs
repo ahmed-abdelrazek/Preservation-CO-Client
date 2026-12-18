@@ -175,12 +175,12 @@ impl Session {
         }
         // Both Improve actions require a type-6 NPC (MsgServer 0x42cbe2).
         let pos = self.movement().ok_or("World is not ready")?.location;
-        if !self.npcs(None).is_some_and(|world| {
-            world
-                .npcs
-                .iter()
-                .any(|n| n.kind == 6 && n.x.abs_diff(pos.x).max(n.y.abs_diff(pos.y)) <= 20)
-        }) {
+        if !self
+            .entities
+            .lock()
+            .map_err(|_| "Entity lock failed")?
+            .near_upgrade_npc(pos.x, pos.y)
+        {
             return Err("Move closer to the equipment upgrade NPC.".into());
         }
         let bytes = if uplevel {
@@ -371,7 +371,7 @@ impl Session {
         }
         Ok(())
     }
-    pub fn pickup(&self, id: u32) -> Result<()> {
+    pub fn pickup(&self, target: crate::ground::Target) -> Result<()> {
         self.require_alive()?;
         let m = self.movement().ok_or("World is not ready")?;
         let s = self.status(None).ok_or("Character is not ready")?;
@@ -381,7 +381,7 @@ impl Session {
         let item = s
             .ground
             .iter()
-            .find(|i| i.identity == id)
+            .find(|i| i.target() == target)
             .ok_or("Item is no longer on the ground")?;
         if m.step.is_some() || [m.location.x, m.location.y] != [item.x, item.y] {
             return Err("Walk onto the item to pick it up".into());

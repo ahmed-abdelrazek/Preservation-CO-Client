@@ -160,6 +160,8 @@ impl View {
                 || old.proficiencies != status.proficiencies
                 || old.xp_started != status.xp_started
                 || old.xp_active_started != status.xp_active_started
+                || old.is_ghost() != status.is_ghost()
+                || old.has_heaven_blessing() != status.has_heaven_blessing()
                 || old.attributes.get(&26) != status.attributes.get(&26)
             {
                 return true;

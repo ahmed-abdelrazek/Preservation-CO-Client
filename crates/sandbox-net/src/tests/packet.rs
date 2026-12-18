@@ -105,6 +105,44 @@ fn fragmented_frames_require_directional_footer_and_correct_size() {
     assert!(frame(b"\x01\0\0\0", b"TQServer").is_err());
 }
 #[test]
+fn extended_prize_notice_is_not_a_movement_action() {
+    let mut b = [
+        28, 0, 242, 3, 0, 0, 0, 0, 42, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 1, 0, 242, 0, 0, 0, 0, 0,
+    ];
+    assert!(Action::lottery_notice(&b, 42));
+    assert!(Action::decode(&b).is_err());
+    assert!(!Action::lottery_notice(&b, 43));
+    assert!(!Action::lottery_notice(&b[..24], 42));
+    b[22] = 86;
+    assert!(!Action::lottery_notice(&b, 42));
+}
+
+#[test]
+fn lottery_notification_needs_a_matching_owned_add() {
+    let mut s = crate::state::State::default();
+    let mut b = [0u8; 48];
+    b[..17].copy_from_slice(&[
+        44, 0, 240, 3, 149, 195, 11, 0, 98, 174, 10, 0, 199, 0, 199, 0, 1,
+    ]);
+    b[40] = 3;
+    let add = ItemInfo::decode(&b[..44]).unwrap();
+    b[0] = 48;
+    b[16] = 3;
+    b[20..24].fill(0xab);
+    b[40..42].fill(0xcd);
+    assert!(!s.lottery_duplicate(&b));
+    s.item(add).unwrap();
+    assert!(s.lottery_duplicate(&b));
+    assert!(ItemInfo::decode(&b).is_err());
+    for index in [0, 2, 4, 8, 12, 16, 18] {
+        let mut changed = b;
+        changed[index] ^= 1;
+        assert!(!s.lottery_duplicate(&changed));
+    }
+    assert!(!s.lottery_duplicate(&b[..44]));
+}
+
+#[test]
 fn native_item_payload_keeps_full_identity_slot_dye_and_unknown_bytes() {
     let mut bytes = [0xab; 44];
     bytes[..2].copy_from_slice(&44_u16.to_le_bytes());
@@ -157,6 +195,8 @@ fn crafting_packets_match_native_wire_layouts() {
     assert_eq!(u32::from_le_bytes(fuse[16..20].try_into().unwrap()), 22);
     assert_eq!(u32::from_le_bytes(fuse[20..24].try_into().unwrap()), 33);
     assert!(crate::items::fuse_items(35016, &[]).is_err());
+    assert!(crate::items::fuse_items(35016, &[11, 0]).is_err());
+    assert!(crate::items::fuse_items(35016, &[11, 22, 11]).is_err());
 
     let compose = crate::items::compose_items(&[1, 2, 3]).unwrap();
     assert_eq!(compose.len(), 20);
@@ -166,4 +206,18 @@ fn crafting_packets_match_native_wire_layouts() {
     assert_eq!(compose[5], 3);
     assert_eq!(u32::from_le_bytes(compose[8..12].try_into().unwrap()), 1);
     assert!(crate::items::compose_items(&[1, 2]).is_err());
+    assert!(crate::items::compose_items(&[1, 2, 3, 4, 4]).is_err());
+    assert!(crate::items::compose_items(&[1, 2, 3, 0]).is_err());
+    for count in [4, 5] {
+        let ids = [51u32, 52, 53, 54, 55];
+        let packet = crate::items::compose_items(&ids[..count]).unwrap();
+        assert_eq!(usize::from(packet[5]), count);
+        assert_eq!(
+            &packet[8..],
+            ids[..count]
+                .iter()
+                .flat_map(|id| id.to_le_bytes())
+                .collect::<Vec<_>>()
+        );
+    }
 }

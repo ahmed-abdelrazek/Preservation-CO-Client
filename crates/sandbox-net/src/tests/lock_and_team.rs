@@ -19,7 +19,7 @@ fn lock_requests_use_confirmed_item_and_wait_for_reply() {
             assert!(s.change_item_lock(&previous).is_err());
         }
         s.change_item_lock(&item).unwrap();
-        let bytes = s.commands.lock().unwrap().pop_front().unwrap();
+        let bytes = s.commands.lock().unwrap().pop_front().unwrap().bytes;
         assert_eq!(bytes.len(), 16);
         assert_eq!(packet::word(&bytes, 2).unwrap(), 2048);
         assert_eq!(packet::dword(&bytes, 4).unwrap(), 1234);
@@ -59,8 +59,8 @@ fn improve_checks_material_service_and_range_before_spending() {
     s.improve_item(101, 102, true).unwrap();
     s.improve_item(101, 103, false).unwrap();
     let q = s.commands.lock().unwrap();
-    assert_eq!(crate::items::Action::decode(&q[0]).unwrap().kind, 20);
-    assert_eq!(crate::items::Action::decode(&q[1]).unwrap().kind, 19);
+    assert_eq!(crate::items::Action::decode(&q[0].bytes).unwrap().kind, 20);
+    assert_eq!(crate::items::Action::decode(&q[1].bytes).unwrap().kind, 19);
 }
 #[test]
 fn warehouse_open_reserves_the_balance_query_before_setting_pending_state() {
@@ -70,7 +70,7 @@ fn warehouse_open_reserves_the_balance_query_before_setting_pending_state() {
     s.commands
         .lock()
         .unwrap()
-        .extend((0..15).map(|_| vec![0; 12]));
+        .extend((0..15).map(|_| vec![0; 12].into()));
     assert!(s.warehouse_request(44, 0, 0, None).is_err());
     assert!(s.status(None).unwrap().warehouse.is_none());
     assert_eq!(s.commands.lock().unwrap().len(), 15);
@@ -78,7 +78,7 @@ fn warehouse_open_reserves_the_balance_query_before_setting_pending_state() {
     s.warehouse_request(44, 0, 0, None).unwrap();
     let q = s.commands.lock().unwrap();
     assert_eq!(q.len(), 2);
-    assert_eq!(crate::items::Action::decode(&q[1]).unwrap().kind, 9);
+    assert_eq!(crate::items::Action::decode(&q[1].bytes).unwrap().kind, 9);
 }
 #[test]
 fn extended_shop_flag_uses_the_packed_name_and_checks_occupancy() {
@@ -144,7 +144,7 @@ fn furniture_visibility_and_deletion() {
     assert_eq!(s.placement(), Some(offer));
     assert!(s.cancel_placement());
     s.remove_furniture(99).unwrap();
-    let b = s.commands.lock().unwrap().pop_front().unwrap();
+    let b = s.commands.lock().unwrap().pop_front().unwrap().bytes;
     assert_eq!(b, [16, 0, 239, 7, 99, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0]);
 }
 #[test]
@@ -166,7 +166,7 @@ fn furniture_requires_current_server_offer() {
     s.dialog.lock().unwrap().placement = Some(offer);
     s.place_furniture(offer, [301, 400]).unwrap();
     assert!(s.placement().is_none());
-    let b = s.commands.lock().unwrap().pop_front().unwrap();
+    let b = s.commands.lock().unwrap().pop_front().unwrap().bytes;
     assert_eq!(
         b,
         [
@@ -179,11 +179,46 @@ fn deletion_is_bound_to_the_current_character() {
     let s = fixture_session([300, 400]);
     assert!(s.delete_character(77, 0).is_err());
     s.delete_character(42, 1234).unwrap();
-    let b = packet::Action::decode(&s.commands.lock().unwrap().pop_front().unwrap()).unwrap();
+    let b = packet::Action::decode(&s.commands.lock().unwrap().pop_front().unwrap().bytes).unwrap();
     assert_eq!(
         (b.identity, b.subtype, b.x, b.y, b.data),
         (42, 95, 300, 400, 1234)
     );
+}
+#[test]
+fn guild_relations_resolve_in_either_wire_order_and_remove_by_id() {
+    use crate::guild::{Guild, SyndicatePacket};
+    let session = fixture_session([300, 400]);
+    let mut state = session.state.lock().unwrap();
+    let mut status = [0; 40];
+    status[..5].copy_from_slice(&[40, 0, 82, 4, 1]);
+    let relation = |action, id| {
+        let bytes = SyndicatePacket::encode(action, id, None).unwrap();
+        assert_eq!(bytes.len(), 12);
+        SyndicatePacket::decode(&bytes).unwrap()
+    };
+    // The name can precede our own guild status on admission.
+    state.guild_string(21, 902, "LabBeta".into());
+    state.guild(Guild::decode(&status).unwrap());
+    state.apply_syndicate(relation(7, 902));
+    assert!(!state.request_relation_name(902));
+    assert_eq!(state.snapshot().unwrap().guild.unwrap().allies, ["LabBeta"]);
+    state.apply_syndicate(relation(9, 75));
+    assert!(state.request_relation_name(75));
+    assert!(!state.request_relation_name(75));
+    state.guild_string(3, 75, "Rival".into());
+    state.guild_string(22, 75, "Rival".into());
+    state.guild(Guild::decode(&status).unwrap());
+    assert_eq!(state.snapshot().unwrap().guild.unwrap().enemies, ["Rival"]);
+    state.apply_syndicate(relation(8, 902));
+    state.apply_syndicate(relation(10, 75));
+    state.guild_string(3, 75, "Rival".into());
+    let g = state.snapshot().unwrap().guild.unwrap();
+    assert!(g.allies.is_empty() && g.enemies.is_empty());
+    state.apply_syndicate(relation(7, 75));
+    status[4] = 2;
+    state.guild(Guild::decode(&status).unwrap());
+    assert!(state.snapshot().unwrap().guild.unwrap().allies.is_empty());
 }
 #[test]
 fn guild_roster_and_permission_checks() {
@@ -200,7 +235,7 @@ fn guild_roster_and_permission_checks() {
     assert!(s.send_chat(2111, "大家", "Notice").is_err());
     s.guild_members(u32::MAX).unwrap();
     assert_eq!(
-        s.commands.lock().unwrap().pop_front().unwrap(),
+        s.commands.lock().unwrap().pop_front().unwrap().bytes,
         [12, 0, 247, 3, 255, 255, 255, 255, 11, 0, 0, 0]
     );
     let mut page = member_request(17);
@@ -225,7 +260,7 @@ fn guild_roster_and_permission_checks() {
     state.guild(Guild::decode(&g).unwrap());
     drop(state);
     s.send_chat(2111, "大家", "Notice").unwrap();
-    let post = s.commands.lock().unwrap().pop_front().unwrap();
+    let post = s.commands.lock().unwrap().pop_front().unwrap().bytes;
     let talk = crate::creation::Talk::decode(&post).unwrap();
     assert_eq!(talk.channel, 2111);
     assert_eq!(talk.recipient, "大家");
@@ -245,7 +280,7 @@ fn guild_roster_and_permission_checks() {
     g[12..16].copy_from_slice(&100_000u32.to_le_bytes());
     s.state.lock().unwrap().guild(Guild::decode(&g).unwrap());
     s.guild_action(4, 0, Some("Guest")).unwrap();
-    let kick = s.commands.lock().unwrap().pop_front().unwrap();
+    let kick = s.commands.lock().unwrap().pop_front().unwrap().bytes;
     assert_eq!(packet::word(&kick, 4).unwrap(), 4);
     assert_eq!(packet::dword(&kick, 8).unwrap(), 1234567);
     page[10] = 100;
@@ -263,7 +298,7 @@ fn guide_invitation_requires_a_matching_reply_and_server_roster() {
     s.state.lock().unwrap().guide_packet(&offer).unwrap();
     assert!(s.guide(Request::Reply(88, 8, true)).is_err());
     s.guide(Request::Reply(77, 8, true)).unwrap();
-    let reply = s.commands.lock().unwrap().pop_front().unwrap();
+    let reply = s.commands.lock().unwrap().pop_front().unwrap().bytes;
     assert_eq!(reply.len(), 24);
     assert_eq!((reply[4], reply[8], reply[12], reply[16]), (8, 77, 42, 1));
     assert!(s.guide(Request::Reply(77, 8, true)).is_err());
@@ -304,15 +339,18 @@ fn guide_stones_require_one_hundred_units_and_a_fresh_balance() {
     assert!(s.guide(Request::Claim(2)).is_err());
     msg[34] = 100;
     s.state.lock().unwrap().guide_packet(&msg).unwrap();
-    s.commands.lock().unwrap().extend(vec![vec![0]; 15]);
+    s.commands
+        .lock()
+        .unwrap()
+        .extend((0..15).map(|_| vec![0].into()));
     assert!(s.guide(Request::Claim(2)).is_err());
     assert_eq!(s.commands.lock().unwrap().len(), 15);
     s.commands.lock().unwrap().clear();
     s.guide(Request::Claim(2)).unwrap();
     assert!(s.guide(Request::Claim(2)).is_err());
     let mut q = s.commands.lock().unwrap();
-    assert_eq!(q.pop_front().unwrap()[4], 3);
-    assert_eq!(q.pop_front().unwrap()[4], 4);
+    assert_eq!(q.pop_front().unwrap().bytes[4], 3);
+    assert_eq!(q.pop_front().unwrap().bytes[4], 4);
 }
 
 #[test]
@@ -354,7 +392,7 @@ fn team_auto_modes_respect_role_capacity_and_cooldown() {
         vec![crate::team::TeamPacket::encode(4, 4)]
     );
     assert_eq!(
-        s.commands.lock().unwrap().back(),
+        s.commands.lock().unwrap().back().map(|c| &c.bytes),
         Some(&crate::team::auto_invite_packet(true))
     );
 }
@@ -406,7 +444,8 @@ fn team_requests_wait_for_membership_and_recheck_prompts() {
     assert!(s.query_teammate(42).is_err());
     assert!(s.query_teammate(13).is_err());
     s.query_teammate(12).unwrap();
-    let mut action = packet::Action::decode(s.commands.lock().unwrap().back().unwrap()).unwrap();
+    let mut action =
+        packet::Action::decode(&s.commands.lock().unwrap().back().unwrap().bytes).unwrap();
     assert_eq!(
         (action.subtype, action.identity, action.data),
         (106, 12, 12)

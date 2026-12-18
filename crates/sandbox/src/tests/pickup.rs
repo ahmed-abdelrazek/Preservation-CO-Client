@@ -17,9 +17,15 @@ fn pickup_waits_for_the_last_step_and_rejects_stale_context() {
         social: None,
         social_echo: None,
     };
-    let intent = Intent::new(42, [11, 10], movement);
+    let target = sandbox_net::ground::Target {
+        identity: 42,
+        position: [11, 10],
+        kind: 7,
+        color: 2,
+    };
+    let intent = Intent::new(target, movement);
     assert_eq!(
-        intent.poll(movement, Some([11, 10]), [11.0, 10.0]),
+        intent.poll(movement, Some(target), [11.0, 10.0]),
         State::Waiting
     );
     movement.location.x = 11;
@@ -35,32 +41,56 @@ fn pickup_waits_for_the_last_step_and_rejects_stale_context() {
         sequence: 1,
     });
     assert_eq!(
-        intent.poll(movement, Some([11, 10]), [11.0, 10.0]),
+        intent.poll(movement, Some(target), [11.0, 10.0]),
         State::Waiting
     );
     movement.step = None;
     assert_eq!(
-        intent.poll(movement, Some([11, 10]), [10.5, 10.0]),
+        intent.poll(movement, Some(target), [10.5, 10.0]),
         State::Waiting
     );
     assert_eq!(
-        intent.poll(movement, Some([11, 10]), [11.0, 10.0]),
+        intent.poll(movement, Some(target), [11.0, 10.0]),
         State::Ready
     );
     assert_eq!(intent.poll(movement, None, [11.0, 10.0]), State::Cancelled);
+    let booth = Booth {
+        identity: 42,
+        tile: [11, 10],
+    };
+    let visit = Intent::new(booth, movement);
+    assert_eq!(visit.poll(movement, Some(booth), [11., 10.]), State::Ready);
     assert_eq!(
-        intent.poll(movement, Some([12, 10]), [11.0, 10.0]),
+        visit.poll(
+            movement,
+            Some(Booth {
+                tile: [12, 10],
+                ..booth
+            }),
+            [11., 10.]
+        ),
+        State::Cancelled
+    );
+    assert_eq!(
+        intent.poll(
+            movement,
+            Some(sandbox_net::ground::Target {
+                position: [12, 10],
+                ..target
+            }),
+            [11.0, 10.0]
+        ),
         State::Cancelled
     );
     movement.epoch += 1;
     assert_eq!(
-        intent.poll(movement, Some([11, 10]), [11.0, 10.0]),
+        intent.poll(movement, Some(target), [11.0, 10.0]),
         State::Cancelled
     );
     movement.epoch -= 1;
     movement.location.map = 1036;
     assert_eq!(
-        intent.poll(movement, Some([11, 10]), [11.0, 10.0]),
+        intent.poll(movement, Some(target), [11.0, 10.0]),
         State::Cancelled
     );
 }

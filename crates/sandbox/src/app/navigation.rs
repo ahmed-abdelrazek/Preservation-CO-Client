@@ -138,12 +138,12 @@ impl App {
             self.held = false;
             return;
         }
+        if !self.scene_under_cursor() {
+            return;
+        }
         self.end_attack_intent();
         self.cancel_auto_path();
         self.pending_pickup = None;
-        if self.world_ui.contains(self.cursor, self.viewport()) {
-            return;
-        }
         if self.front.online {
             if self
                 .spell_stun_until
@@ -161,13 +161,6 @@ impl App {
                 return;
             }
             if let Some(renderer) = &self.renderer {
-                let cursor_tile = || {
-                    let camera = renderer.camera(&self.map, self.player.position);
-                    let cursor = renderer.unzoom_cursor(self.cursor);
-                    self.map
-                        .unproject([cursor[0] + camera[0], cursor[1] + camera[1]])
-                        .map(|v| v.round() as i32)
-                };
                 if self.modifiers.shift_key() {
                     self.held = false;
                     self.online_goal = None;
@@ -184,9 +177,12 @@ impl App {
                             };
                             direction
                         } else {
+                            let Some(tile) = renderer.cursor_tile(&self.map, self.cursor) else {
+                                return;
+                            };
                             u16::from(motion_math::direction_towards(
                                 m.destination().map(f32::from),
-                                cursor_tile().map(|v| v as f32),
+                                tile.map(|v| v as f32),
                             ))
                         };
 
@@ -198,20 +194,19 @@ impl App {
                             self.front.edited();
                         }
                     }
-                } else {
-                    self.move_online_to(cursor_tile(), self.modifiers.control_key());
+                } else if let Some(tile) = renderer.cursor_tile(&self.map, self.cursor) {
+                    self.move_online_to(tile, self.modifiers.control_key());
                 }
             }
             return;
         }
         if let Some(renderer) = &self.renderer {
-            let camera = renderer.camera(&self.map, self.player.position);
-            let target = peer.map(|p| p.map(i32::from)).unwrap_or_else(|| {
-                let cursor = renderer.unzoom_cursor(self.cursor);
-                self.map
-                    .unproject([cursor[0] + camera[0], cursor[1] + camera[1]])
-                    .map(|v| v.round() as i32)
-            });
+            let Some(target) = peer
+                .map(|p| p.map(i32::from))
+                .or_else(|| renderer.cursor_tile(&self.map, self.cursor))
+            else {
+                return;
+            };
             if self.modifiers.control_key() {
                 self.player.stop();
                 if let Some(session) = &self.session {

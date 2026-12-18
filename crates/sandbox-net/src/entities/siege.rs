@@ -2,6 +2,9 @@ use crate::{chase::Target, combat::Event};
 mod attributes;
 
 impl super::NpcInfo {
+    pub(crate) fn guild_pole(&self, map: u32) -> bool {
+        (map, self.kind, self.sort, self.x, self.y) == (1038, 10, 17, 84, 99)
+    }
     /// Visual target only. Keep the 1109 anchor for reach and server requests.
     pub fn combat_aim(&self) -> [u16; 2] {
         match (self.kind, self.x, self.y, self.lookface) {
@@ -18,6 +21,19 @@ pub(super) struct LeftGate {
     initial_closed: bool,
 }
 impl super::Entities {
+    pub(crate) fn displaced_guild(&self, map: u32, next: &super::NpcInfo) -> Option<String> {
+        if !next.guild_pole(map) {
+            return None;
+        }
+        let old = self.npcs.get(&next.identity)?;
+        let owner = old.name.as_ref()?;
+        let replacement = next.name.as_ref()?;
+        (old.guild_pole(map)
+            && !owner.is_empty()
+            && !replacement.is_empty()
+            && owner != replacement)
+            .then(|| owner.clone())
+    }
     pub(crate) fn gate_face(&self, id: u32) -> Option<u16> {
         self.npcs
             .get(&id)
@@ -101,6 +117,14 @@ impl super::Entities {
             None
         }
     }
+    // A mode change can arrive while approaching a gate or repeating on the pole.
+    pub(crate) fn siege_permitted(&self, map: u32, id: u32, mode: u8) -> bool {
+        map != 1038
+            || self
+                .npcs
+                .get(&id)
+                .is_none_or(|npc| npc.combat_object(map, mode))
+    }
     pub(crate) fn attack_target(&self, map: u32, id: u32) -> bool {
         self.combat_target(map, id).is_some_and(|t| t.alive)
     }
@@ -130,12 +154,15 @@ impl super::Entities {
                 alive: actor.motion != crate::actors::Motion::Dead
                     && !actor.is_ghost()
                     && actor.spawn.flags & 0x20 == 0
-                    && actor
-                        .attributes
-                        .get(&0)
-                        .copied()
-                        .unwrap_or(u64::from(actor.spawn.health))
-                        > 0,
+                    // Other players can spawn without HP. A projected hit
+                    // against that unknown value also leaves it at zero.
+                    && (id >= 1_000_000
+                        || actor
+                            .attributes
+                            .get(&0)
+                            .copied()
+                            .unwrap_or(u64::from(actor.spawn.health))
+                            > 0),
             });
         }
         let n = self.npcs.get(&id)?;
@@ -270,6 +297,34 @@ fn repair_replaces_the_gate_without_retargeting_old_attacks() {
     entities.remove(40);
     assert_eq!(entities.npcs[&42].siege_health(), Some((100, 100)));
     assert!(entities.attack_target(1038, 41));
+    for mode in 0..=3 {
+        assert_eq!(
+            entities.siege_permitted(1038, 41, mode),
+            matches!(mode, 0 | 2)
+        );
+        assert!(entities.siege_permitted(1038, 0, mode));
+        assert!(entities.siege_permitted(1039, 41, mode));
+    }
+}
+#[test]
+fn only_a_known_pole_owner_change_identifies_the_displaced_guild() {
+    let mut entities = super::Entities::default();
+    let mut pole = super::NpcInfo::fixture(104803, 84, 99, 1137, 10);
+    pole.sort = 17;
+    pole.name = Some("LabAlpha".into());
+    assert_eq!(entities.displaced_guild(1038, &pole), None);
+    entities.upsert(pole.clone()).unwrap();
+    assert_eq!(entities.displaced_guild(1038, &pole), None);
+    pole.name = None;
+    assert_eq!(entities.displaced_guild(1038, &pole), None);
+    pole.name = Some("LabBeta".into());
+    assert_eq!(entities.displaced_guild(1002, &pole), None);
+    assert_eq!(
+        entities.displaced_guild(1038, &pole).as_deref(),
+        Some("LabAlpha")
+    );
+    entities.upsert(pole.clone()).unwrap();
+    assert_eq!(entities.displaced_guild(1038, &pole), None);
 }
 #[test]
 fn siege_npc_is_targetable_only_while_visible_on_the_war_map() {
@@ -421,7 +476,7 @@ fn refresh_keeps_death_and_fade_clocks_until_respawn() {
     assert!(world.spell_target(1002, 1, id, 1000));
 }
 #[test]
-fn targeted_spells_follow_visible_life_state() {
+fn player_attacks_and_spells_follow_visible_life_state() {
     let mut world = super::Entities::default();
     let id = 1_000_005;
     let mut spawn = crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
@@ -434,6 +489,7 @@ fn targeted_spells_follow_visible_life_state() {
             assert!(!world.spell_target(1002, 1, 0, skill));
         }
         assert_eq!(world.spell_target(1002, 1, id, 1005), flags == 0);
+        assert_eq!(world.attack_target(1002, id), flags == 0);
         assert!(world.spell_target(1002, 1, 0, 1115));
         assert!(!world.spell_target(1002, 1, id + 1, 1000));
     }

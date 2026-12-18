@@ -23,16 +23,17 @@ impl App {
                 return;
             }
         }
-        self.pending_booth = Some(pickup::Intent::new(id, target, m));
+        self.pending_booth = Some(pickup::Intent::new(
+            pickup::Booth {
+                identity: id,
+                tile: target,
+            },
+            m,
+        ));
     }
     pub(super) fn furniture_tile(&self, face: u16) -> Option<[u16; 2]> {
         let r = self.renderer.as_ref()?;
-        let c = r.camera(&self.map, self.player.position);
-        let p = r.unzoom_cursor(self.cursor);
-        let tile = self
-            .map
-            .unproject([p[0] + c[0], p[1] + c[1]])
-            .map(|v| v.round() as i32);
+        let tile = r.cursor_tile(&self.map, self.cursor)?;
         if !self.map.walkable(tile) {
             return None;
         }
@@ -43,15 +44,6 @@ impl App {
                 .furniture
                 .clear_at(face, tile, &self.npcs.records, |p| self.map.walkable(p)))
         .then_some(tile)
-    }
-    pub(super) fn guild_director(&mut self) {
-        const DIRECTOR: u32 = 10003;
-        if self.npcs.records.contains_key(&DIRECTOR) {
-            self.world_ui.panel = None;
-            self.interact_npc(DIRECTOR);
-        } else if let Some(s) = &self.session {
-            let _ = s.push_system_notice("Visit the Guild Director in Twin City (398, 392) to manage deputies, alliances and enemies.".into());
-        }
     }
     pub(super) fn interact_npc(&mut self, id: u32) {
         if self.is_dead() {

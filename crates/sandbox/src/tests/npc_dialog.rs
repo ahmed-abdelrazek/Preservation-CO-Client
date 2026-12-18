@@ -27,7 +27,7 @@ fn twelve_choices_use_two_columns_six_rows_without_a_scroll_footer() {
     assert!(short.size.1 < l.size.1);
 }
 #[test]
-fn fallback_closes_locally_and_no_old_options_survive_awaiting() {
+fn completed_text_only_page_offers_local_close() {
     let p = Snapshot {
         text: "Hello".into(),
         ..Default::default()
@@ -35,12 +35,6 @@ fn fallback_closes_locally_and_no_old_options_survive_awaiting() {
     let l = layout(&p, "", 542, None, 0, |_| 7.);
     assert_eq!(l.choices[0].0, Hit::Close);
     assert_eq!(l.choices[0].1, "See you later");
-    let p = Snapshot {
-        awaiting: true,
-        options: vec![(7, "Old".into())],
-        ..Default::default()
-    };
-    assert!(layout(&p, "", 542, None, 0, |_| 7.).choices.is_empty());
 }
 #[test]
 fn oversized_pages_preserve_all_server_links_with_at_most_six_rows() {

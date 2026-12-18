@@ -1,6 +1,14 @@
 use super::*;
 impl View {
     pub fn pointer(&mut self, cursor: [f32; 2], viewport: [f32; 2]) {
+        self.route_pointer(cursor, viewport, false);
+    }
+    pub fn route_pointer(&mut self, cursor: [f32; 2], viewport: [f32; 2], covered: bool) {
+        // A carried icon or captured slider still follows the real pointer
+        // when an NPC page covers the controls beneath it.
+        if covered && self.hover.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         let mut p = Self::point(cursor, viewport);
         p[0] += (logical_width(viewport).saturating_sub(1024)) as f32 * 0.5;
         if self.move_whisper(p) {
@@ -24,27 +32,36 @@ impl View {
                 self.revision = self.revision.wrapping_add(1);
             }
         }
-        let hover = self
-            .buttons()
-            .into_iter()
-            .rev()
-            .find(|(a, r, _)| {
-                if self.battle_power
-                    && !self.market_modal()
-                    && self.drop_confirmation.is_none()
-                    && inside(p, [262.0, 95.0, 257.0, 408.0])
-                    && !matches!(a, Action::CloseBattlePower | Action::BattleHelp)
-                {
-                    return false;
-                }
-                let r = placed_rect(self.panel, self.inventory, logical_width(viewport), *a, *r);
-                inside(p, r)
-                    && (*a != Action::Xp
-                        || self.art["Progress42"][0]
-                            .get_pixel((p[0] - r[0]) as u32, (p[1] - r[1]) as u32)[3]
-                            > 16)
-            })
-            .map(|b| b.0);
+        let hover = if covered {
+            None
+        } else {
+            self.buttons()
+                .into_iter()
+                .rev()
+                .find(|(a, r, _)| {
+                    if self.battle_power
+                        && !self.market_modal()
+                        && self.drop_confirmation.is_none()
+                        && inside(p, [262.0, 95.0, 257.0, 408.0])
+                        && !matches!(
+                            a,
+                            Action::CloseBattlePower
+                                | Action::BattleHelp
+                                | Action::Communication(_)
+                        )
+                    {
+                        return false;
+                    }
+                    let r =
+                        placed_rect(self.panel, self.inventory, logical_width(viewport), *a, *r);
+                    inside(p, r)
+                        && (*a != Action::Xp
+                            || self.art["Progress42"][0]
+                                .get_pixel((p[0] - r[0]) as u32, (p[1] - r[1]) as u32)[3]
+                                > 16)
+                })
+                .map(|b| b.0)
+        };
         if hover != self.hover {
             self.hover = hover;
             if self.path_open
@@ -265,7 +282,7 @@ impl View {
     /// Whether the pointer cursor should become the hand. `hovered` keeps its
     /// meaning as an input gate; this only decides the cursor shape.
     pub fn hand_cursor(&self) -> bool {
-        self.hovered() && !self.hover.is_some_and(keeps_normal_cursor)
+        self.hovered() && !self.chat_text_hover() && !self.hover.is_some_and(keeps_normal_cursor)
     }
     pub fn carrying(&self) -> bool {
         self.drag.as_ref().is_some_and(|d| d.latched)

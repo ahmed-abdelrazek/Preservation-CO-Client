@@ -99,16 +99,7 @@ impl Session {
         }
         let movement = self.movement().ok_or("World is not ready")?;
         let status = self.status(None).ok_or("Character is not ready")?;
-        if movement.step.is_some()
-            || status
-                .attributes
-                .get(&26)
-                .is_none_or(|flags| flags & 0x400 == 0)
-            || status
-                .revive_started
-                .is_none_or(|start| start.elapsed() < Duration::from_secs(20))
-            || (here && !status.has_heaven_blessing())
-        {
+        if movement.step.is_some() || !status.can_revive(movement.identity, here, Instant::now()) {
             return Err("Cannot revive at the moment.".into());
         }
         self.transaction(

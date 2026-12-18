@@ -107,43 +107,38 @@ impl View {
                 p,
                 footer_band(logical_width(viewport), logical_height(viewport)),
             )
-            || self.panel.is_some_and(|panel| {
-                inside(
-                    p,
-                    match panel {
-                        Panel::Status
-                        | Panel::Equipment
-                        | Panel::Skills
-                        | Panel::Proficiencies
-                        | Panel::Shop(_)
-                        | Panel::Warehouse(_)
-                        | Panel::Improve
-                        | Panel::Embed(_)
-                        | Panel::Enchant
-                        | Panel::CraftItems
-                        | Panel::Compose => {
-                            let (w, h) = match panel {
-                                Panel::Warehouse(id) => self.storage_size(id),
-                                Panel::Embed(_) => (192., 226.),
-                                Panel::Improve | Panel::Enchant => (190.0, 186.0),
-                                Panel::CraftItems => (264.0, 306.0),
-                                Panel::Compose => (224.0, 252.0),
-                                _ => (self.left_panel_width() as f32, 438.0),
-                            };
-                            [-(logical_width(viewport) as f32 - 1024.0) * 0.5, 65.0, w, h]
-                        }
-                        Panel::Settings => [327.0, 237.0 + extra * 0.5, 370.0, 294.0],
-                        Panel::Shortcuts => [312.0, 239.0 + extra * 0.5, 400.0, 290.0],
-                        Panel::Furniture | Panel::Friends | Panel::MentorRewards => [0.; 4],
-                        Panel::Team => [0.; 4],
-                        Panel::Guild => [0.; 4],
-                        Panel::Trade => [0.; 4],
-                        Panel::Contribution => [0.; 4],
-                        Panel::Messages => [0.; 4],
-                        Panel::ItemLock | Panel::Booth => [0.; 4],
-                    },
-                )
-            })
+            || self
+                .panel_bounds(width, logical_height(viewport))
+                .is_some_and(|r| inside(full, r))
+    }
+    pub(super) fn panel_bounds(&self, width: u32, height: u32) -> Option<[f32; 4]> {
+        let gutter = width.saturating_sub(1024) as f32 * 0.5;
+        let dy = height.saturating_sub(768) as f32 * 0.5;
+        let (w, h) = match self.panel? {
+            Panel::Guild => return Some(guild_panel::BOUNDS),
+            Panel::Friends => return Some([0., 65., 205., 374.]),
+            Panel::Trade => return Some(trade_panel::BOUNDS),
+            Panel::Booth => return Some(booth_panel::BOUNDS),
+            Panel::Team => return Some(self.team_rect(0)),
+            Panel::MentorRewards => return Some(mentor_rewards::BOUNDS),
+            Panel::Contribution => return Some(self.contribution_rect()),
+            Panel::ItemLock => return Some(self.lock_rect()),
+            Panel::Furniture => return Some(self.furniture_rect()),
+            Panel::Messages => return None,
+            Panel::Settings => return Some([gutter + 327., 237. + dy, 370., 294.]),
+            Panel::Shortcuts => return Some([gutter + 312., 239. + dy, 400., 290.]),
+            Panel::Warehouse(id) => self.storage_size(id),
+            Panel::Embed(_) => (192., 226.),
+            Panel::Improve | Panel::Enchant => (190., 186.),
+            Panel::CraftItems => (264., 306.),
+            Panel::Compose => (224., 252.),
+            Panel::Status
+            | Panel::Equipment
+            | Panel::Skills
+            | Panel::Proficiencies
+            | Panel::Shop(_) => (self.left_panel_width() as f32, 438.),
+        };
+        Some([0., 65., w, h])
     }
     pub(super) fn buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
         if self.market_modal() {

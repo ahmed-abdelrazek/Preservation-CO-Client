@@ -1,5 +1,22 @@
 use super::*;
 impl App {
+    pub(super) fn route_world_pointer(&mut self) {
+        let viewport = self.viewport();
+        let active =
+            self.focused && self.front.page == frontend::Page::World && !self.front.has_modal();
+        let allow_dialog = active && !self.world_ui.modal();
+        let over_dialog = allow_dialog && self.npc_dialog.contains(self.cursor, viewport);
+        if !allow_dialog {
+            self.npc_pressed = None;
+        }
+        self.world_ui.route_pointer(
+            if active { self.cursor } else { [-1.; 2] },
+            viewport,
+            over_dialog,
+        );
+        self.npc_dialog
+            .pointer(if allow_dialog { self.cursor } else { [-1.; 2] }, viewport);
+    }
     /// Forgets the attack intent (UI mirror and the worker's chase) without
     /// touching movement or attacks already in flight.
     pub(super) fn end_attack_intent(&mut self) {
@@ -91,7 +108,7 @@ impl App {
             return;
         };
         if let Some(intent) = self.pending_booth {
-            let tile = match session.booth_target(intent.identity) {
+            let tile = match session.booth_target(intent.target.identity) {
                 Ok(p) => Some(p),
                 Err(error) => {
                     self.pending_booth = None;
@@ -101,9 +118,16 @@ impl App {
                     None
                 }
             };
-            let ready = session
-                .movement()
-                .map(|m| intent.poll(m, tile, self.player.position));
+            let ready = session.movement().map(|m| {
+                intent.poll(
+                    m,
+                    tile.map(|tile| pickup::Booth {
+                        tile,
+                        ..intent.target
+                    }),
+                    self.player.position,
+                )
+            });
             if !self.focused
                 || !self.world_ready
                 || self.front.has_modal()
@@ -113,7 +137,7 @@ impl App {
                 self.pending_booth = None;
             } else if ready == Some(pickup::State::Ready) {
                 self.pending_booth = None;
-                if let Err(e) = session.booth_open(intent.identity) {
+                if let Err(e) = session.booth_open(intent.target.identity) {
                     let _ = session.push_system_notice(e.to_string());
                 }
             } else if ready != Some(pickup::State::Waiting)
@@ -134,8 +158,8 @@ impl App {
                         m,
                         s.ground
                             .iter()
-                            .find(|i| i.identity == intent.identity)
-                            .map(|i| [i.x, i.y]),
+                            .map(|i| i.target())
+                            .find(|t| *t == intent.target),
                         self.player.position,
                     )
                 });
@@ -151,7 +175,7 @@ impl App {
                     && !self.front.has_modal()
                     && !self.world_ui.modal()
                     && state == Some(pickup::State::Ready)
-                    && let Err(error) = session.pickup(intent.identity)
+                    && let Err(error) = session.pickup(intent.target)
                 {
                     self.front.notice = Some(error.to_string());
                     self.front.edited();
@@ -227,28 +251,10 @@ impl App {
             }
         }
         if page.revision != self.npc_dialog.page.revision {
-            self.interaction_since = Instant::now();
             self.npc_pressed = None;
             self.npc_dialog.replace(&mut self.assets, page);
             self.npc_dialog.update_progress(&self.world_ui);
-            let pointer = if self.npc_dialog.contains(self.cursor, self.viewport())
-                && !self.world_ui.modal()
-            {
-                [-1.; 2]
-            } else {
-                self.cursor
-            };
-            self.world_ui.pointer(pointer, self.viewport());
-        }
-        self.npc_dialog.pointer(self.cursor, self.viewport());
-        if self.npc_dialog.visible()
-            && self.npc_dialog.page.awaiting
-            && self.interaction_since.elapsed() > Duration::from_secs(8)
-        {
-            let _ = session.answer(self.npc_dialog.page.revision, 255, "");
-            // One notice per timeout window even if the cancel could not be queued.
-            self.interaction_since = Instant::now();
-            let _ = session.push_system_notice("The NPC did not respond. Please try again.".into());
+            self.route_world_pointer();
         }
     }
     pub(super) fn finish_warmup_check(

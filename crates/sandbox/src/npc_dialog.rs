@@ -21,11 +21,7 @@ fn layout(
     let mut text = Vec::new();
     let mut choices = Vec::new();
     let start = portrait.map_or(18., |(w, _, p)| p[0] as f32 + w as f32 + 12.);
-    let description = if page.awaiting {
-        "Waiting for the server…".to_owned()
-    } else {
-        page.text.replace('~', " ")
-    };
+    let description = page.text.replace('~', " ");
     let right = if crate::unicode_text::rtl(&description, 14., crate::unicode_text::Style::Sans) {
         42.
     } else {
@@ -37,15 +33,12 @@ fn layout(
         &measure,
     );
     let text_pages = lines.len().div_ceil(10).max(1);
-    let mut offered: Vec<_> = if page.awaiting {
-        Vec::new()
-    } else {
-        page.options
-            .iter()
-            .map(|(id, s)| (Hit::Choice(*id), s.replace('~', " ")))
-            .collect()
-    };
-    if offered.is_empty() && !page.awaiting {
+    let mut offered: Vec<_> = page
+        .options
+        .iter()
+        .map(|(id, s)| (Hit::Choice(*id), s.replace('~', " ")))
+        .collect();
+    if offered.is_empty() {
         offered.push((Hit::Close, "See you later".into()));
     }
     let per_page = if offered.len() > MAX_ROWS * 2 || text_pages > 1 {
@@ -64,9 +57,7 @@ fn layout(
     let mut y = portrait.map_or(text_bottom, |(_, h, p)| {
         text_bottom.max(p[1] as f32 + h as f32)
     }) + 10.;
-    if !page.awaiting
-        && let Some((id, _, prompt)) = &page.input
-    {
+    if let Some((id, _, prompt)) = &page.input {
         for line in wrap(
             &format!("{} {}_", prompt.replace('~', " "), input),
             width as f32 - 36.,
@@ -279,7 +270,7 @@ impl View {
         })
     }
     pub fn visible(&self) -> bool {
-        self.page.visible
+        self.page.visible && !self.page.awaiting
     }
     pub fn hovered(&self) -> bool {
         self.visible() && self.hover.is_some()
@@ -298,6 +289,9 @@ impl View {
         self.input_focused = false;
         self.local_page = 0;
         self.portrait = None;
+        if !self.visible() {
+            return;
+        }
         if let Some((id, _)) = self.page.portrait {
             let catalog = sandbox_data::ini::SectionCatalog::parse(
                 &assets.read("ani/NpcFace.Ani").unwrap_or_default(),

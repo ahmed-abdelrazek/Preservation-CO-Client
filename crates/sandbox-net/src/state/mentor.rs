@@ -6,6 +6,8 @@ use crate::{Result, friends::MentorEntry, packet};
 pub struct Guide {
     // An explicit share update (including a clear) wins over roster refreshes.
     pub(crate) share_source: Option<u32>,
+    // Ignore in-flight power updates after our mentor relationship ends.
+    pub(super) awaiting_mentor: bool,
     pub rewards: Option<[u64; 3]>,
     pub today: Vec<(String, [u64; 3])>,
     // Guide 0x1000685b sends reset alone for an empty ranking, or
@@ -183,6 +185,7 @@ impl State {
                         .share_source
                         .is_none_or(|id| id == master || id == 0)
                 {
+                    self.social.guide.awaiting_mentor = true;
                     self.social.guide.share_source = None;
                     self.social.mentor_power = None;
                     self.status_icons.remove(&44);
@@ -231,6 +234,7 @@ impl State {
                     }
                 } else {
                     if mentor {
+                        self.social.guide.awaiting_mentor = false;
                         if self
                             .social
                             .guide
@@ -337,6 +341,14 @@ mod tests {
             .unwrap();
         assert!(s.social.mentors.is_empty());
         assert!(s.social.guide.share_source.is_none());
+        update[20] = 9;
+        update[24] = 127;
+        s.guide_packet(&update).unwrap();
+        assert_eq!(s.social.shared_power(), 0);
+        assert!(!s.status_icons.contains_key(&44));
+        s.guide_packet(&p).unwrap();
+        s.guide_packet(&update).unwrap();
+        assert_eq!(s.social.mentor_power, Some((127, 9)));
     }
     #[test]
     fn removed_apprentice_cannot_repopulate_the_student_list() {

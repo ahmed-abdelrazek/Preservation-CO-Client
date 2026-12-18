@@ -147,6 +147,19 @@ fn remote_revival_waits_for_both_human_form_and_living_flags() {
         assert_eq!(a.motion, Motion::Revive);
         let seq = a.sequence;
         a.status_flags(0, end + std::time::Duration::from_secs(1));
+        a.action(
+            crate::packet::Action {
+                timestamp: 0,
+                identity: a.spawn.identity,
+                data: 0,
+                x: 200,
+                y: 200,
+                facing: 6,
+                subtype: 79,
+            },
+            end + std::time::Duration::from_secs(2),
+        );
+        assert_eq!((a.facing, a.motion), (6, Motion::Revive));
         assert_eq!((a.sequence, a.changed), (seq, end));
     }
 }

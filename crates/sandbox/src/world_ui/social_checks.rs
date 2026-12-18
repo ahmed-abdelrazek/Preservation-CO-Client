@@ -109,7 +109,57 @@ impl View {
             self,
             Action::Communication(communication::Control::HelpClose),
         )?;
+        self.panel = None;
+        let mut ranked = s.clone();
+        ranked.status_icons = vec![sandbox_net::state::StatusIcon {
+            id: 36,
+            mode: 1,
+            seconds: 3600,
+            received: std::time::Instant::now(),
+        }];
+        self.status = Some(ranked);
+        let viewport = [self.width as f32, self.height as f32];
+        let [x, y, w, h] = self
+            .status_cells()
+            .first()
+            .ok_or("Missing nobility icon")?
+            .rect;
+        let point = [x + w / 2., y + h / 2.];
+        self.pointer(point, viewport);
+        if self.hover != Some(Action::StatusIcon(36)) {
+            return Err("Uncovered nobility icon is unreachable".into());
+        }
+        self.route_pointer(point, viewport, true);
+        if self.hover.is_some() || self.cursor != point {
+            return Err("NPC overlay leaked a tooltip or displaced the pointer".into());
+        }
+        self.route_pointer(point, viewport, false);
+        if self.hover != Some(Action::StatusIcon(36)) {
+            return Err("Closing NPC overlay did not restore hover".into());
+        }
+        for panel in [
+            Panel::Friends,
+            Panel::Trade,
+            Panel::Booth,
+            Panel::Status,
+            Panel::Compose,
+        ] {
+            self.panel = Some(panel);
+            if !self.status_cells().is_empty() {
+                return Err(format!("Nobility visible through {panel:?}").into());
+            }
+        }
+        self.panel = Some(Panel::Settings);
+        if self.status_cells().is_empty() {
+            return Err("Centered settings hid an uncovered icon".into());
+        }
         self.panel = Some(Panel::Guild);
+        for p in [point, [178., 96.]] {
+            self.pointer(p, viewport);
+            if self.hover != Some(Action::MarketBackground) || !self.status_cells().is_empty() {
+                return Err(format!("Guild background at {p:?} hit {:?}", self.hover).into());
+            }
+        }
         let mut raw = [0; 40];
         raw[..5].copy_from_slice(&[40, 0, 82, 4, 7]);
         raw[20] = 100;
@@ -147,6 +197,10 @@ impl View {
         ] {
             click(self, action)?;
             if action == Action::GuildEdit {
+                click(self, Action::GuildBulletinFocus)?;
+                if !self.chat_text_hover() || self.hand_cursor() {
+                    return Err("Guild announcement must use the text cursor".into());
+                }
                 self.handle_social_text("Meet in Twin City at noon.");
             }
             let mut img = RgbaImage::new(260, 465);

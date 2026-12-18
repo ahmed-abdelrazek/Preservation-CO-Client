@@ -35,6 +35,55 @@ fn kill_preserves_attackers_motion_and_clock() {
     );
 }
 #[test]
+fn late_combat_and_pickup_preserve_ghost_motion_but_keep_damage() {
+    use crate::combat::{Event, Interaction, SpellEffect};
+    for (flags, look) in [(0x400u64, 1003u32), (0, 990_012_002)] {
+        let (actor, target) = (1_000_055, 400_001);
+        let mut world = Entities::default();
+        let mut raw = crate::actors::tests::spawn_packet(actor);
+        raw[8..12].copy_from_slice(&look.to_le_bytes());
+        raw[12..20].copy_from_slice(&flags.to_le_bytes());
+        world
+            .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+            .unwrap();
+        let mut other = crate::actors::tests::spawn_packet(target);
+        other[48..50].copy_from_slice(&500u16.to_le_bytes());
+        other[52..54].copy_from_slice(&195u16.to_le_bytes());
+        world
+            .spawn(crate::actors::Spawn::decode(&other).unwrap())
+            .unwrap();
+        let pose = |w: &Entities| {
+            let a = w.actor(actor).unwrap();
+            (a.position, a.motion, a.facing, a.sequence, a.changed)
+        };
+        let before = pose(&world);
+        world.combat(Event::Pickup {
+            actor,
+            position: [101, 100],
+        });
+        let mut hit =
+            Interaction::decode(&crate::combat::attack(actor, target, [195, 200]).unwrap())
+                .unwrap();
+        hit.value = 10;
+        world.combat(Event::Interaction(hit));
+        world.combat(Event::Spell(SpellEffect {
+            actor,
+            position: [195, 200],
+            source_position: None,
+            skill: 1000,
+            level: 0,
+            targets: vec![(target, 20, 0)],
+            raw: Vec::new(),
+        }));
+        assert_eq!(pose(&world), before);
+        assert_eq!(
+            world.actor(target).unwrap().displayed_health(|_| false),
+            470
+        );
+    }
+}
+
+#[test]
 fn health_projection_only_holds_the_actual_in_flight_delta() {
     let mut actor = crate::actors::Actor::new(
         crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(400001)).unwrap(),
@@ -129,6 +178,19 @@ fn wire_mat_wins_a_race_in_either_order() {
         entities.prune_out_of_range([282, 400]);
         assert!(!entities.visible_booth(888));
     }
+}
+#[test]
+fn queued_improvement_requires_a_current_type_six_artisan() {
+    let mut e = Entities::default();
+    e.upsert(crate::packet::NpcInfo::fixture(17, 300, 400, 350, 2))
+        .unwrap();
+    assert!(!e.near_upgrade_npc(300, 400));
+    e.upsert(crate::packet::NpcInfo::fixture(18, 320, 420, 350, 6))
+        .unwrap();
+    assert!(e.near_upgrade_npc(300, 400));
+    assert!(!e.near_upgrade_npc(299, 400));
+    e.remove(18);
+    assert!(!e.near_upgrade_npc(300, 400));
 }
 #[test]
 fn native_status_starts_fade_and_fresh_spawn_clears_it() {
@@ -265,6 +327,15 @@ fn malformed_actor_attribute_batch_does_not_partially_mutate_appearance() {
     let actor = entities.actor(1).unwrap();
     assert_eq!(actor.spawn.lookface, 1003);
     assert!(actor.attributes.is_empty());
+    let before = actor.max_health;
+    bytes.resize(48, 0);
+    bytes[0] = 48;
+    bytes[8] = 2;
+    bytes[12] = 0;
+    bytes[24] = 27;
+    bytes[28..36].copy_from_slice(&u64::MAX.to_le_bytes());
+    assert!(entities.attributes(&bytes).is_err());
+    assert_eq!(entities.actor(1).unwrap().max_health, before);
 }
 fn npc(identity: u32) -> NpcInfo {
     let mut raw = vec![0; 20];

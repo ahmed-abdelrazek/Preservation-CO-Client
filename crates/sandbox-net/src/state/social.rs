@@ -66,7 +66,7 @@ impl State {
 
     pub(crate) fn mentor_share(&mut self, packet: &[u8]) -> Result<()> {
         packet::sized(packet, 2066, 72)?;
-        if packet[4] != 6 {
+        if packet[4] != 6 || self.social.guide.awaiting_mentor {
             return Ok(());
         }
         let source = packet::dword(packet, 8)?;
@@ -375,21 +375,47 @@ impl State {
         }
     }
     pub(crate) fn guild_string(&mut self, command: u8, id: u32, name: String) {
-        self.guild_name(id, name.clone());
-        if let Some(g) = &mut self.guild
-            && g.identity != id
-            && matches!(command, 21 | 22)
-        {
-            let list = if command == 21 {
-                &mut g.allies
-            } else {
-                &mut g.enemies
-            };
-            if !list.contains(&name) && list.len() < 32 {
-                list.push(name);
-                self.revision = self.revision.wrapping_add(1);
-            }
+        self.guild_name(id, name);
+        if matches!(command, 21 | 22) {
+            self.guild_relation(id, command == 21, true);
         }
+    }
+    pub(super) fn refresh_guild_relations(&mut self) {
+        let Some(g) = &mut self.guild else { return };
+        for (ids, names) in [(&g.ally_ids, &mut g.allies), (&g.enemy_ids, &mut g.enemies)] {
+            names.clear();
+            names.extend(
+                ids.iter()
+                    .filter_map(|id| self.social.guild_names.get(id).cloned()),
+            );
+        }
+    }
+    fn guild_relation(&mut self, id: u32, ally: bool, add: bool) {
+        let Some(g) = &mut self.guild else { return };
+        if id == 0 || id == g.identity {
+            return;
+        }
+        let ids = if ally {
+            &mut g.ally_ids
+        } else {
+            &mut g.enemy_ids
+        };
+        if add {
+            if ids.len() >= 32 || ids.contains(&id) {
+                return;
+            }
+            ids.push(id);
+        } else {
+            ids.retain(|other| *other != id);
+        }
+        self.refresh_guild_relations();
+        self.revision = self.revision.wrapping_add(1);
+    }
+    pub(crate) fn request_relation_name(&mut self, id: u32) -> bool {
+        self.guild
+            .as_ref()
+            .is_some_and(|g| g.ally_ids.contains(&id) || g.enemy_ids.contains(&id))
+            && self.request_guild_name(id)
     }
     pub fn apply_syndicate(&mut self, pkt: crate::guild::SyndicatePacket) {
         match pkt.action {
@@ -411,37 +437,13 @@ impl State {
                     self.guild_name(pkt.param, name);
                 }
             }
-            7 => {
-                if let Some(guild) = &mut self.guild
-                    && let Some(name) = pkt.name
-                    && !guild.allies.contains(&name)
-                    && guild.allies.len() < 32
-                {
-                    guild.allies.push(name);
+            7..=10 => {
+                // The native 12-byte form supplies only the other guild's ID.
+                if let Some(name) = pkt.name {
+                    self.guild_name(pkt.param, name);
                 }
-            }
-            8 => {
-                if let Some(guild) = &mut self.guild
-                    && let Some(name) = pkt.name
-                {
-                    guild.allies.retain(|a| a != &name);
-                }
-            }
-            9 => {
-                if let Some(guild) = &mut self.guild
-                    && let Some(name) = pkt.name
-                    && !guild.enemies.contains(&name)
-                    && guild.enemies.len() < 32
-                {
-                    guild.enemies.push(name);
-                }
-            }
-            10 => {
-                if let Some(guild) = &mut self.guild
-                    && let Some(name) = pkt.name
-                {
-                    guild.enemies.retain(|e| e != &name);
-                }
+                self.guild_relation(pkt.param, pkt.action <= 8, matches!(pkt.action, 7 | 9));
+                return;
             }
             _ => {}
         }

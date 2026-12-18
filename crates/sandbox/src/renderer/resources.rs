@@ -39,6 +39,13 @@ impl Renderer {
             .collect()
     }
     pub fn set_map_effects(&mut self, effects: Vec<crate::world_effects::Instance>) {
+        self.camera_pan = [0.; 2];
+        self.camera_shake = [0.; 2];
+        self.presented_view = None;
+        self.presented_ground.clear();
+        self.presented_actors.clear();
+        self.presented_npcs.clear();
+        self.presented_terrain.clear();
         self.map_effects = effects;
     }
     pub fn set_hud(
@@ -52,6 +59,7 @@ impl Renderer {
             xp_blocks: (block_art, blocks),
             image,
             foreground,
+            communication,
             tooltip,
             drag,
             revision,
@@ -168,11 +176,17 @@ impl Renderer {
         }
         if self.hud.is_none_or(|(previous, _)| previous != revision) {
             self.upload("@hud", image);
+            if let Some(image) = communication {
+                self.upload("@hud-communication", image);
+            } else if self.hud_communication {
+                self.textures.remove("@hud-communication");
+            }
             if let Some(image) = foreground {
                 self.upload("@hud-foreground", image);
             }
         }
         self.hud_foreground = foreground.is_some();
+        self.hud_communication = communication.is_some();
         // Pointer-following layers: `revision` covers the tooltip image, and
         // only their position changes per pointer move.
         let to_screen = |origin: [f32; 2], size: [u32; 2]| {
@@ -366,10 +380,19 @@ impl Renderer {
             .retain(|path, texture| path.starts_with('@') || texture.used.get() >= floor);
         before - self.textures.len()
     }
-    pub fn camera(&self, map: &Map, position: [f32; 2]) -> [f32; 2] {
+    pub(super) fn camera(&self, map: &Map, position: [f32; 2]) -> [f32; 2] {
         let p = map.project(position);
-        let shifted = [p[0] + self.camera_pan[0], p[1] + self.camera_pan[1]];
-        crate::map::camera_origin(shifted, map.extent, self.logical())
+        let shifted = [
+            p[0] + self.camera_pan[0].round(),
+            p[1] + self.camera_pan[1].round(),
+        ];
+        // Native 0x481933 applies shake after clamping. Picking uses the
+        // displacement sampled for the displayed frame, including at edges.
+        let origin = crate::map::camera_origin(shifted, map.extent, self.logical());
+        [
+            origin[0] + self.camera_shake[0],
+            origin[1] + self.camera_shake[1],
+        ]
     }
     pub fn scroll_zoom(&mut self, lines: f32) {
         self.zoom.scroll(lines);
@@ -377,8 +400,12 @@ impl Renderer {
     pub fn zoom_factor(&self) -> f32 {
         self.zoom.factor()
     }
-    pub fn unzoom_cursor(&self, position: [f32; 2]) -> [f32; 2] {
-        self.zoom.unzoom_about(position, self.zoom_anchor)
+    pub(super) fn pick_view(&self, map: &Map) -> Option<crate::scene_zoom::PresentedView> {
+        self.presented_view.filter(|v| v.map == map.id)
+    }
+    pub fn cursor_tile(&self, map: &Map, cursor: [f32; 2]) -> Option<[i32; 2]> {
+        let point = self.pick_view(map)?.map_point(cursor);
+        Some(map.unproject(point).map(|v| v.round() as i32))
     }
     pub fn minimap_contains(&self, position: [f32; 2]) -> bool {
         self.minimap_visible
@@ -386,6 +413,14 @@ impl Renderer {
                 .minimap
                 .as_ref()
                 .is_some_and(|m| m.contains(position, self.logical()))
+    }
+    pub fn minimap_captured(&self) -> bool {
+        self.minimap_visible && self.minimap.as_ref().is_some_and(|m| m.captured())
+    }
+    pub fn cancel_minimap_press(&mut self) {
+        if let Some(map) = &mut self.minimap {
+            map.cancel_pointer();
+        }
     }
     pub fn minimap_pointer(&mut self, position: [f32; 2], down: bool) -> bool {
         if !self.minimap_visible {

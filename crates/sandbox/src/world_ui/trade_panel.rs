@@ -1,4 +1,5 @@
 use super::*;
+pub(super) const BOUNDS: [f32; 4] = [0., 65., 335., 296.];
 pub(super) type Buttons = Vec<(Action, [f32; 4], &'static str)>;
 pub(super) fn amount(value: u32) -> String {
     if value == 0 {
@@ -21,8 +22,8 @@ impl View {
             }
             Some(Panel::Team) => self.team_buttons().iter().any(|(_, r, _)| inside(p, *r)),
             Some(Panel::Contribution) => inside(p, self.contribution_rect()),
-            Some(Panel::Trade) => inside(p, [0., 65., 335., 296.]),
-            Some(Panel::Booth) => inside(p, [0., 70., 449., 262.]),
+            Some(Panel::Trade) => inside(p, BOUNDS),
+            Some(Panel::Booth) => inside(p, booth_panel::BOUNDS),
             Some(Panel::Friends) if self.social_ui.friend_tab == 3 => {
                 inside(p, [0., 65., 205., 374.])
                     || self.social_ui.friend_info_open && inside(p, [240., 65., 190., 345.])
@@ -81,7 +82,7 @@ impl View {
         }
         let Some(s) = &self.status else { return vec![] };
         let t = &s.trade;
-        let mut b = vec![(Action::MarketBackground, [0., 65., 335., 296.], "")];
+        let mut b = vec![(Action::MarketBackground, BOUNDS, "")];
         for (a, id, k) in [
             (Action::TradeClose, 1138, "Button5"),
             (Action::TradeClose, 1571, "Button3"),

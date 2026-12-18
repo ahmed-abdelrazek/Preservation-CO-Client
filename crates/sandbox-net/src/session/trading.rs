@@ -118,7 +118,7 @@ impl Session {
             return Err("Wait for an active world connection.".into());
         }
         for (action, n, _, _) in pending {
-            queue.push_back(trade::TradePacket::encode(action, n));
+            queue.push_back(trade::TradePacket::encode(action, n).into());
             state.sent_trade(action, n);
         }
         Ok(())
@@ -171,8 +171,8 @@ impl Session {
         {
             return Err("Wait for an active world connection.".into());
         }
-        queue.push_back(setup.encode());
-        queue.push_back(turn.encode());
+        queue.push_back(setup.encode().into());
+        queue.push_back(turn.encode().into());
         Ok(())
     }
     pub fn booth_query(&self, id: u32, name: String) -> Result<()> {

@@ -75,6 +75,9 @@ impl Session {
         self.queue_batch(vec![bytes])
     }
     pub(super) fn queue_batch(&self, packets: Vec<Vec<u8>>) -> Result<()> {
+        self.enqueue(packets, None)
+    }
+    fn enqueue(&self, packets: Vec<Vec<u8>>, dialog_revision: Option<u64>) -> Result<()> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("The game session has ended".into());
         }
@@ -85,7 +88,10 @@ impl Session {
         if queue.len() + packets.len() > 16 {
             return Err("Too many pending interactions".into());
         }
-        queue.extend(packets);
+        queue.extend(packets.into_iter().map(|bytes| QueuedCommand {
+            bytes,
+            dialog_revision,
+        }));
         Ok(())
     }
     pub fn placement(&self) -> Option<crate::dialog::Placement> {
@@ -140,9 +146,10 @@ impl Session {
             return Err("Wait for the map transition".into());
         }
         let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
-        self.queue(crate::dialog::contact(npc)?)?;
+        let revision = dialog.view.revision.wrapping_add(1);
+        self.enqueue(vec![crate::dialog::contact(npc)?], Some(revision))?;
         dialog.begin(npc, state.epoch);
-        dialog.service = crate::dialog::services::Service::at(state.location.map, target);
+        dialog.begin_service(state.location.map, target);
         if state.location.map == 1038 && target.kind == 26 && target.siege_health().is_some() {
             dialog.begin_gate(Instant::now(), target);
         }
@@ -155,7 +162,7 @@ impl Session {
             let page = self.dialog();
             let valid = self
                 .movement()
-                .filter(|_| !self.paused.load(Ordering::Relaxed))
+                .filter(|m| m.epoch == page.epoch && !self.paused.load(Ordering::Relaxed))
                 .zip(self.npcs(None))
                 .is_some_and(|(m, s)| {
                     s.npcs.iter().any(|n| {
@@ -176,7 +183,7 @@ impl Session {
             Some(next.reply(revision, link, text)?)
         };
         if let Some(bytes) = bytes {
-            self.queue(bytes)?;
+            self.enqueue(vec![bytes], (link != 255).then_some(next.view.revision))?;
             *dialog = next;
         }
         Ok(())

@@ -4,7 +4,7 @@ impl Worker {
         if self.output.borrow().is_none() {
             return Ok(());
         }
-        let (flags, life, booth, facing) = {
+        let (flags, life, booth, facing, pk_mode) = {
             let s = self
                 .state
                 .lock()
@@ -14,6 +14,7 @@ impl Worker {
                 s.life(),
                 s.booth.own_booth.then_some(s.booth.booth_id),
                 s.booth.facing,
+                s.pk_mode(),
             )
         };
         {
@@ -48,19 +49,10 @@ impl Worker {
                 self.send(request)?;
             }
         }
-        if self
-            .dialog
+        self.dialog
             .lock()
             .map_err(|_| "Dialog lock failed")?
-            .gate_unanswered(Instant::now())
-        {
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .push_system_notice(
-                    "No gate controls were offered. Use PK or Team mode to attack the gate.".into(),
-                )?;
-        }
+            .expire_contact(Instant::now());
         let (xp_clear, ghost_request) = {
             let mut state = self
                 .state
@@ -85,10 +77,88 @@ impl Worker {
                 .lock()
                 .map_err(|_| "Command queue lock failed")?
                 .pop_front();
-            let Some(mut bytes) = bytes else {
+            let Some(QueuedCommand {
+                mut bytes,
+                dialog_revision,
+            }) = bytes
+            else {
                 break;
             };
+            if let Some(revision) = dialog_revision {
+                let movement = if inactive || self.paused.load(Ordering::Relaxed) {
+                    None
+                } else {
+                    self.movement
+                        .lock()
+                        .map_err(|_| "Movement lock failed")?
+                        .snapshot
+                };
+                let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
+                let mut dialog = self.dialog.lock().map_err(|_| "Dialog lock failed")?;
+                if !dialog.allow_write(revision, movement, &entities) {
+                    continue;
+                }
+            }
             let kind = packet::word(&bytes, 2)?;
+            let service = if kind == 1009 {
+                packet::word(&bytes, 12)?
+            } else {
+                0
+            };
+            if matches!(kind, 1028 | 2036) || matches!(service, 19 | 20 | 28) {
+                let nearby = if matches!(service, 19 | 20) {
+                    let pos = self
+                        .movement
+                        .lock()
+                        .map_err(|_| "Movement lock failed")?
+                        .snapshot;
+                    let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
+                    pos.is_some_and(|m| entities.near_upgrade_npc(m.location.x, m.location.y))
+                } else {
+                    true
+                };
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?;
+                if !nearby
+                    || inactive
+                    || booth.is_some()
+                    || state.trade.open
+                    || self.paused.load(Ordering::Relaxed)
+                    || !state.snapshot().is_some_and(|s| {
+                        crate::items::composition::current_request(&s.items, &bytes)
+                    })
+                {
+                    state.push_system_notice(
+                        "Crafting canceled. Check your inventory and try again.".into(),
+                    )?;
+                    continue;
+                }
+            }
+            if kind == 1010 && packet::word(&bytes, 22)? == 94 {
+                let id = packet::dword(&bytes, 8)?;
+                let mode = packet::dword(&bytes, 12)?;
+                let standing = self
+                    .movement
+                    .lock()
+                    .map_err(|_| "Movement lock failed")?
+                    .snapshot
+                    .is_some_and(|m| m.identity == id && m.step.is_none());
+                if mode > 1
+                    || !standing
+                    || self.paused.load(Ordering::Relaxed)
+                    || !self
+                        .state
+                        .lock()
+                        .map_err(|_| "Character state lock failed")?
+                        .snapshot()
+                        .is_some_and(|s| s.can_revive(id, mode == 1, Instant::now()))
+                {
+                    continue;
+                }
+                bytes[4..8].copy_from_slice(&self.timestamp().to_le_bytes());
+            }
             if kind == 1022 && matches!(packet::word(&bytes, 20)?, 2 | 21 | 25) {
                 // Check plaintext before stamp_request encodes spell targets.
                 let snapshot = self
@@ -105,6 +175,9 @@ impl Worker {
                         .lock()
                         .map_err(|_| "Entity state lock failed")?;
                     snapshot.is_some_and(|s| {
+                        if !entities.siege_permitted(s.location.map, target, pk_mode) {
+                            return false;
+                        }
                         if spell {
                             entities.spell_target(s.location.map, s.identity, target, skill)
                         } else {

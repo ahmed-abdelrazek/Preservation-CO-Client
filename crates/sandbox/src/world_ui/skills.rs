@@ -98,6 +98,7 @@ impl View {
         };
         if !definition.visible()
             || definition.target_flags() & 8 != 0
+            || status.is_ghost()
             || status
                 .attributes
                 .get(&26)
@@ -194,10 +195,10 @@ impl View {
                 _ => {}
             }
         }
-        let wait_20s = self.status.as_ref().is_some_and(|s| {
-            s.revive_started
-                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(20))
-        });
+        let ready = self
+            .status
+            .as_ref()
+            .is_some_and(|s| s.revive_ready_at(std::time::Instant::now()));
         let blessed = self
             .status
             .as_ref()
@@ -205,8 +206,8 @@ impl View {
         for (action, rect, _) in self.revive_buttons() {
             let rect = placed_rect(self.panel, self.inventory, self.width, action, rect);
             let (key, enabled) = match action {
-                Action::Revive => ("@skill/revive", !wait_20s),
-                Action::ReviveHere => ("@skill/revive_here", !wait_20s && blessed),
+                Action::Revive => ("@skill/revive", ready),
+                Action::ReviveHere => ("@skill/revive_here", ready && blessed),
                 _ => continue,
             };
             if let Some(frames) = self.art.get(key) {
@@ -240,12 +241,11 @@ impl View {
             .collect()
     }
     pub(super) fn revive_buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
-        let is_ghost = self
+        let visible = self
             .status
             .as_ref()
-            .and_then(|s| s.attributes.get(&26).copied())
-            .is_some_and(|f| f & 0x400 != 0);
-        if !is_ghost {
+            .is_some_and(sandbox_net::state::Snapshot::revive_controls_visible);
+        if !visible {
             return Vec::new();
         }
         let y = 595.0 + (self.height - 768) as f32;
@@ -265,8 +265,7 @@ impl View {
         if self
             .status
             .as_ref()
-            .and_then(|s| s.attributes.get(&26).copied())
-            .is_some_and(|f| f & 0x400 != 0)
+            .is_some_and(sandbox_net::state::Snapshot::is_ghost)
         {
             return Vec::new();
         }
@@ -302,6 +301,9 @@ impl View {
     }
 
     pub fn portrait_target(&self) -> Option<u32> {
+        if self.pointer_captured() {
+            return None;
+        }
         let Action::TeamWhisper(id) = self.hover? else {
             return None;
         };

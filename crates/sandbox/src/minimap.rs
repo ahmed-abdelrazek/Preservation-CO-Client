@@ -122,17 +122,31 @@ impl Minimap {
         }
     }
 
-    pub fn contains(&self, position: [f32; 2], viewport: [f32; 2]) -> bool {
+    fn bounds(&self, viewport: [f32; 2]) -> [f32; 4] {
         let size = if self.expanded || self.single {
             self.size
         } else {
             [170.0, 128.0]
         };
-        position[0] >= viewport[0] - size[0]
-            && position[0] < viewport[0]
-            && position[1] >= 0.0
-            && position[1] < size[1]
+        let available = crate::world_ui::footer_top(viewport).max(0.);
+        let fit = (viewport[0] / size[0])
+            .min(available / size[1])
+            .clamp(0., 1.);
+        let [w, h] = size.map(|v| v * fit);
+        [viewport[0] - w, 0., w, h]
     }
+
+    pub fn contains(&self, position: [f32; 2], viewport: [f32; 2]) -> bool {
+        let [left, top, _, height] = self.bounds(viewport);
+        (left..viewport[0]).contains(&position[0]) && (top..top + height).contains(&position[1])
+    }
+    pub fn captured(&self) -> bool {
+        self.pressed.is_some()
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.pressed = None;
+    }
+
     pub fn pointer(&mut self, position: [f32; 2], down: bool, viewport: [f32; 2]) -> bool {
         let hit = [viewport[0] - 40.0, viewport[0] - 20.0]
             .into_iter()
@@ -144,7 +158,8 @@ impl Minimap {
             });
         if down {
             self.pressed = hit;
-            return hit.is_some();
+            // The map image also covers the world, even between controls.
+            return hit.is_some() || self.contains(position, viewport);
         }
         let pressed = self.pressed.take();
         if pressed.is_some() && pressed == hit {
@@ -164,12 +179,8 @@ impl Minimap {
         camera: [f32; 2],
         viewport: [f32; 2],
     ) -> Vec<Quad> {
-        let size = if self.expanded || self.single {
-            self.size
-        } else {
-            [170.0, 128.0]
-        };
-        let rect = [viewport[0] - size[0], 0.0, size[0], size[1]];
+        let rect = self.bounds(viewport);
+        let size = [rect[2], rect[3]];
         let fitted = self.fitted || self.expanded;
         let source = if fitted || self.single {
             [0.0, 0.0, self.size[0], self.size[1]]
@@ -245,6 +256,24 @@ impl Minimap {
         }
         quads
     }
+}
+
+/// Keep short names beside the controls. On narrow maps use the row below.
+pub(crate) fn region_rect(
+    [x, y, w, h]: [f32; 4],
+    size: [f32; 2],
+    banner: [f32; 2],
+) -> Option<[f32; 4]> {
+    let width = (w - 12.).min(size[0]);
+    if width <= 0. || size[0] <= 0. {
+        return None;
+    }
+    let mut top: f32 = if 6. + width + 44. <= w { 4. } else { 24. };
+    if x + 6. < 4. + banner[0] + 4. {
+        top = top.max(3. + banner[1] + 5.);
+    }
+    let height = size[1] * width / size[0];
+    (top + height <= h).then_some([x + 6., y + top, width, height])
 }
 
 fn stitch(frames: &[image::RgbaImage]) -> image::RgbaImage {

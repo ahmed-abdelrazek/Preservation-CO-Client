@@ -118,8 +118,13 @@ impl Scene {
                 continue;
             }
             let victim = p.target;
-            if victim == hero && self.life.revived.is_none_or(|t| received > t) {
-                self.life.fallen = Some(received);
+            if victim == hero {
+                if self.life.revived.is_some_and(|t| received <= t) {
+                    continue;
+                }
+                // Death status and kill can arrive separately. Keep the
+                // earliest onset even if a duplicate kill arrives later.
+                self.life.fallen = Some(self.life.fallen.map_or(received, |at| at.min(received)));
                 self.life.revived = None;
             }
             if p.actor >= 1_000_000
@@ -234,6 +239,7 @@ impl Scene {
         now: Instant,
     ) {
         self.steer(position, now);
+        self.update_map_pulse(now);
         self.intake_deaths(position, hero_facing, open);
         let identity = self.local_identity;
         self.intake_with(|scene| {

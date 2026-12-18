@@ -41,16 +41,17 @@ impl Renderer {
         // Empty geometry is a no-op, but a zero-length WebGPU buffer binding
         // is invalid. Keep it out of both the packed upload and draw list.
         draws.retain(|draw| !draw.vertices.is_empty());
-        let mut vertices = Vec::new();
+        let mut count = 0u32;
         let mut ranges = Vec::with_capacity(draws.len());
         for draw in &draws {
-            let start = vertices.len() as u32;
-            vertices.extend_from_slice(&draw.vertices);
-            ranges.push(start..vertices.len() as u32);
+            let start = count;
+            count = count
+                .checked_add(u32::try_from(draw.vertices.len())?)
+                .ok_or("Too many vertices in one frame")?;
+            ranges.push(start..count);
         }
-        let vertex_bytes = bytemuck::cast_slice(&vertices);
-        if vertex_bytes.len() as u64 > self.vertex_capacity {
-            let required = vertex_bytes.len() as u64;
+        let required = u64::from(count) * std::mem::size_of::<Vertex>() as u64;
+        if required > self.vertex_capacity {
             let capacity = required
                 .checked_next_power_of_two()
                 .ok_or("Sprite vertex-buffer size overflow")?;
@@ -69,9 +70,21 @@ impl Renderer {
                 mapped_at_creation: false,
             });
         }
-        if !vertex_bytes.is_empty() {
-            self.queue
-                .write_buffer(&self.vertex_buffer, 0, vertex_bytes);
+        if let Some(size) = wgpu::BufferSize::new(required) {
+            // Fill the queue's staging allocation directly. A second packed
+            // copy of all actor and particle geometry can be several MiB.
+            let mut upload = self
+                .queue
+                .write_buffer_with(&self.vertex_buffer, 0, size)
+                .ok_or("Unable to stage scene vertices")?;
+            let mut offset = 0;
+            for draw in &draws {
+                let bytes = bytemuck::cast_slice(&draw.vertices);
+                upload
+                    .slice(offset..offset + bytes.len())
+                    .copy_from_slice(bytes);
+                offset += bytes.len();
+            }
         }
         let frame = if self.warming {
             None
@@ -153,6 +166,7 @@ impl Renderer {
                     (true, _, Blend::DestAdditive) => &self.dest_additive,
                     (true, _, Blend::AlphaDest) => &self.alpha_dest,
                     (true, _, Blend::InvDestInvSrc) => &self.inv_dest_inv_src,
+                    (true, _, Blend::Npc(index)) => &self.npc_blends[index],
                 });
                 pass.set_bind_group(0, &texture.bind, &[]);
                 let r = draw

@@ -59,15 +59,23 @@ fn cancelling_an_attack_discards_unsent_melee_and_bow_but_keeps_other_commands()
         next: now,
     }));
     let magic = crate::combat::cast(1000001, 0, [20, 30], 1115, 0).unwrap();
-    let commands = std::sync::Mutex::new(std::collections::VecDeque::from([
-        crate::combat::attack(1000001, 400001, [20, 30]).unwrap(),
-        magic.clone(),
-        crate::combat::shoot(1000001, 400001, [20, 30]).unwrap(),
-    ]));
+    let commands = std::sync::Mutex::new(std::collections::VecDeque::from(
+        [
+            crate::combat::attack(1000001, 400001, [20, 30]).unwrap(),
+            magic.clone(),
+            crate::combat::shoot(1000001, 400001, [20, 30]).unwrap(),
+        ]
+        .map(QueuedCommand::from),
+    ));
     super::cancel_attacks(&repeat, &commands);
     assert!(repeat.lock().unwrap().is_none());
     assert_eq!(
-        commands.lock().unwrap().iter().collect::<Vec<_>>(),
+        commands
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| &c.bytes)
+            .collect::<Vec<_>>(),
         vec![&magic]
     );
 }
@@ -160,6 +168,75 @@ fn client_accepts_loopback_lan_and_other_ip_endpoints_without_a_self_ip_filter()
         assert_eq!(request.game_override, Some(address));
     }
 }
+#[test]
+fn pending_contact_cannot_follow_a_replacement_or_leave_view() {
+    let s = fixture_session([300, 400]);
+    for id in [30157, 30158] {
+        let npc = packet::NpcInfo::fixture(id, 318, 400, 350, 2);
+        s.entities.lock().unwrap().upsert(npc).unwrap();
+        s.contact(id).unwrap();
+    }
+    let (old, new) = {
+        let q = s.commands.lock().unwrap();
+        (q[0].dialog_revision.unwrap(), q[1].dialog_revision.unwrap())
+    };
+    let mut movement = s.movement().unwrap();
+    let entities = s.entities.lock().unwrap();
+    let mut dialog = s.dialog.lock().unwrap();
+    assert!(!dialog.allow_write(old, Some(movement), &entities));
+    assert_eq!(dialog.view.npc, 30158);
+    assert!(dialog.allow_write(new, Some(movement), &entities));
+    movement.location.x -= 1;
+    assert!(!dialog.allow_write(new, Some(movement), &entities));
+    assert!(!dialog.view.visible && !dialog.view.awaiting);
+}
+#[test]
+fn quest_reply_requires_the_original_movement_epoch_even_at_the_same_tile() {
+    for changed in [false, true] {
+        let s = fixture_session([300, 400]);
+        let npc = packet::NpcInfo::fixture(30157, 300, 401, 350, 2);
+        s.entities.lock().unwrap().upsert(npc).unwrap();
+        s.contact(30157).unwrap();
+        s.commands.lock().unwrap().clear();
+        for (kind, link, text) in [(2, 17, "Permit"), (100, 255, "")] {
+            let mut bytes = crate::dialog::answer(link, text, 127).unwrap();
+            bytes[11] = kind;
+            s.dialog
+                .lock()
+                .unwrap()
+                .receive(crate::dialog::Message::decode(&bytes).unwrap())
+                .unwrap();
+        }
+        let page = s.dialog();
+        if changed {
+            s.movement.lock().unwrap().snapshot.as_mut().unwrap().epoch += 1;
+            assert!(s.answer(page.revision, 17, "").is_err());
+            assert!(s.commands.lock().unwrap().is_empty());
+            s.answer(page.revision, 255, "").unwrap();
+        } else {
+            s.answer(page.revision, 17, "").unwrap();
+        }
+        let q = s.commands.lock().unwrap();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].bytes[10], if changed { 255 } else { 17 });
+        let revision = q[0].dialog_revision;
+        drop(q);
+        if changed {
+            assert!(revision.is_none());
+        } else {
+            let revision = revision.unwrap();
+            let current = s.movement().unwrap();
+            let entities = s.entities.lock().unwrap();
+            let mut dialog = s.dialog.lock().unwrap();
+            assert!(dialog.allow_write(revision, Some(current), &entities));
+            let mut corrected = current;
+            corrected.epoch += 1;
+            assert!(!dialog.allow_write(revision, Some(corrected), &entities));
+            assert!(!dialog.view.awaiting);
+        }
+    }
+}
+
 fn fixture_session(position: [u16; 2]) -> Session {
     let (_sender, events) = mpsc::sync_channel(1);
     let mut state = crate::state::State::default();
@@ -248,7 +325,7 @@ fn locked_equipment_can_be_offered_to_a_trade_partner() {
             .unwrap();
         drop(state);
         s.trade_action(6, 1234).unwrap();
-        let packet = s.commands.lock().unwrap().pop_front().unwrap();
+        let packet = s.commands.lock().unwrap().pop_front().unwrap().bytes;
         assert_eq!(packet, TradePacket::encode(6, 1234));
         state = s.state.lock().unwrap();
         assert_eq!(state.trade.own_items, [1234]);
@@ -285,7 +362,8 @@ fn shop_confirmation_hawk_and_price_round_trip() {
     assert!(s.send_chat(2104, "大家", &"中".repeat(33)).is_err());
     s.send_chat(2104, "大家", "hello").unwrap();
     let talk =
-        crate::creation::Talk::decode(&s.commands.lock().unwrap().pop_front().unwrap()).unwrap();
+        crate::creation::Talk::decode(&s.commands.lock().unwrap().pop_front().unwrap().bytes)
+            .unwrap();
     assert_eq!((talk.channel, talk.recipient.as_str()), (2104, "大家"));
     s.state.lock().unwrap().sent_chat(talk).unwrap();
     let status = s.status(None).unwrap();
@@ -327,7 +405,8 @@ fn shop_confirmation_hawk_and_price_round_trip() {
         s.booth_item_action(kind, 1234, 123456).unwrap();
         assert!(s.booth_item_action(kind, 1234, 123456).is_err());
         let ack =
-            crate::items::Action::decode(&s.commands.lock().unwrap().pop_front().unwrap()).unwrap();
+            crate::items::Action::decode(&s.commands.lock().unwrap().pop_front().unwrap().bytes)
+                .unwrap();
         assert_eq!(
             (ack.identity, ack.parameter, ack.kind),
             (1234, 123456, kind.into())
@@ -383,8 +462,8 @@ fn arriving_buyer_sees_the_stall_and_cannot_reuse_its_flag() {
     s.entities.lock().unwrap().remove_npc(555);
     s.booth_open(88).unwrap();
     let q = s.commands.lock().unwrap();
-    let setup = packet::Action::decode(&q[0]).unwrap();
-    let face = packet::Action::decode(&q[1]).unwrap();
+    let setup = packet::Action::decode(&q[0].bytes).unwrap();
+    let face = packet::Action::decode(&q[1].bytes).unwrap();
     assert_eq!(
         (setup.subtype, setup.x, setup.y, setup.facing),
         (111, 301, 400, 6)
@@ -439,7 +518,7 @@ fn owner_booth_blocks_jumps_keeps_actions_and_leaves_with_114() {
     s.booth_close().unwrap();
     assert!(s.npcs(None).unwrap().npcs.is_empty());
     assert!(s.plan(jump()).unwrap());
-    let bytes = s.commands.lock().unwrap().pop_front().unwrap();
+    let bytes = s.commands.lock().unwrap().pop_front().unwrap().bytes;
     assert_eq!(packet::Action::decode(&bytes).unwrap().subtype, 114);
 }
 #[test]
@@ -454,14 +533,26 @@ fn pickup_queues_stop_and_pickup_packet_without_deadlocking() {
     raw[14..16].copy_from_slice(&400_u16.to_le_bytes());
     raw[18] = 1;
     let item = crate::ground::Item::decode(&raw).unwrap();
+    let target = item.target();
     session.state.lock().unwrap().ground(item).unwrap();
 
-    session.pickup(777).unwrap();
+    for stale in [
+        crate::ground::Target { color: 1, ..target },
+        crate::ground::Target { kind: 2, ..target },
+        crate::ground::Target {
+            position: [301, 400],
+            ..target
+        },
+    ] {
+        assert!(session.pickup(stale).is_err());
+        assert!(session.commands.lock().unwrap().is_empty());
+    }
+    session.pickup(target).unwrap();
     assert!(matches!(
         *session.intent.lock().unwrap(),
         Some(crate::movement::Plan::Stop { epoch: 3 })
     ));
-    let queued = session.commands.lock().unwrap().pop_front().unwrap();
+    let queued = session.commands.lock().unwrap().pop_front().unwrap().bytes;
     assert_eq!(queued.len(), 20);
     assert_eq!(packet::word(&queued, 2).unwrap(), 1101);
     assert_eq!(packet::dword(&queued, 4).unwrap(), 777);
@@ -476,7 +567,7 @@ fn pickup_queues_stop_and_pickup_packet_without_deadlocking() {
     dead_attr[12..16].copy_from_slice(&26_u32.to_le_bytes());
     dead_attr[16..24].copy_from_slice(&0x20_u64.to_le_bytes());
     session.state.lock().unwrap().receive(&dead_attr).unwrap();
-    assert!(session.pickup(777).is_err());
+    assert!(session.pickup(target).is_err());
 }
 #[test]
 fn stop_plan_does_not_reacquire_character_state_lock() {

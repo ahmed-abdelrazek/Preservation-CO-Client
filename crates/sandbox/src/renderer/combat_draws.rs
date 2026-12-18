@@ -129,6 +129,7 @@ impl Renderer {
                         .vertices
                         .into_iter()
                         .map(|(p, uv, opacity)| Vertex {
+                            brightness: 1.0,
                             position: clip(
                                 [
                                     ground[0] + p[0] * visual.scale,

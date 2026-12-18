@@ -197,7 +197,7 @@ impl Worker {
                     && let Ok(mut q) = self.commands.lock()
                     && q.len() < 16
                 {
-                    q.push_back(crate::nobility::Request::Page(0).encode()?);
+                    q.push_back(crate::nobility::Request::Page(0).encode()?.into());
                 }
             }
         } else if packet::word(packet, 2)? == 2031
@@ -236,6 +236,10 @@ impl Worker {
                 .lock()
                 .map_err(|_| "Entity lock failed")?
                 .remove_npc(id);
+            self.dialog
+                .lock()
+                .map_err(|_| "Dialog lock failed")?
+                .forget_npc(id);
             let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
             if state.booth.open && state.booth.booth_id == id {
                 state.set_booth(0, false, String::new());
@@ -279,10 +283,17 @@ impl Worker {
             let npc = packet::NpcInfo::decode(packet)?;
             let (id, x, y) = (npc.identity, npc.x, npc.y);
             let gate = map == 1038 && npc.kind == 26;
+            if map == 1038 && npc.kind == 10 {
+                self.dialog
+                    .lock()
+                    .map_err(|_| "Dialog lock failed")?
+                    .pole_update(&npc);
+            }
             let mut entities = self
                 .entities
                 .lock()
                 .map_err(|_| "Entity state lock failed")?;
+            let displaced = entities.displaced_guild(map, &npc);
             entities.world_npc(map, npc)?;
             if gate && let Some(face) = entities.gate_face(id) {
                 drop(entities);
@@ -290,6 +301,20 @@ impl Worker {
                     .lock()
                     .map_err(|_| "Dialog lock failed")?
                     .gate_update(id, x, y, face);
+            } else if let Some(owner) = displaced {
+                drop(entities);
+                // The winner got a fund update in the lab. The losing guild
+                // needed a refresh. Never estimate the transfer from damage.
+                let ours = self
+                    .state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?
+                    .snapshot()
+                    .and_then(|s| s.guild)
+                    .is_some_and(|g| g.name.as_ref() == Some(&owner));
+                if ours {
+                    self.send(crate::guild::SyndicatePacket::encode(12, 0, None)?)?;
+                }
             }
         } else if packet::word(packet, 2)? == 1106 {
             let query = self
@@ -406,10 +431,19 @@ impl Worker {
                     .ok()
                     .and_then(|e| e.actor(pkt.param).map(|a| a.spawn.name().to_owned()));
             }
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .apply_syndicate(pkt);
+            let id = pkt.param;
+            let added = matches!(pkt.action, 7 | 9);
+            let query = {
+                let mut state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?;
+                state.apply_syndicate(pkt);
+                added && state.request_relation_name(id)
+            };
+            if query {
+                self.send(crate::guild::SyndicatePacket::encode(6, id, None)?)?;
+            }
         } else if packet::word(packet, 2)? == 1108 {
             let item = crate::booth::BoothItem::decode(packet)?;
             self.state
@@ -454,6 +488,16 @@ impl Worker {
                     .item_action(action)?;
             }
         } else if packet::word(packet, 2)? == 1008 {
+            if map == 700
+                && packet.len() == 48
+                && self
+                    .state
+                    .lock()
+                    .map_err(|_| "Character state lock failed")?
+                    .lottery_duplicate(packet)
+            {
+                return Ok(());
+            }
             let item = packet::ItemInfo::decode(packet)?;
             // Initial add/update records only. Observe-other-player records
             // must not become the local character's equipment.

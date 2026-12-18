@@ -11,6 +11,18 @@ use std::{
     thread::JoinHandle,
 };
 
+// Source and destination factors in npc.ini, using the D3DBLEND values.
+// Keep these separate from the weapon effect catalog's compatibility rules.
+use wgpu::BlendFactor as Factor;
+pub const BLENDS: [((u32, u32), Factor, Factor); 6] = [
+    ((7, 9), Factor::DstAlpha, Factor::Dst),
+    ((9, 4), Factor::Dst, Factor::OneMinusSrc),
+    ((4, 10), Factor::OneMinusSrc, Factor::OneMinusDst),
+    ((5, 10), Factor::SrcAlpha, Factor::OneMinusDst),
+    ((2, 5), Factor::One, Factor::SrcAlpha),
+    ((8, 7), Factor::OneMinusDstAlpha, Factor::DstAlpha),
+];
+
 pub struct Part {
     pub mesh: C3Mesh,
     pub texture: String,
@@ -26,10 +38,51 @@ pub struct Model {
     pub effect_particles: Vec<crate::weapon_effects::ParticleEffect>,
     interval: f32,
 }
-impl Model {
-    pub fn load(assets: &mut Assets, appearance: u16) -> Result<Self> {
-        let catalog = SectionCatalog::parse(&assets.read("ini/npc.ini")?);
-        let definition = catalog
+/// Shared by all appearances in a single background load.
+pub struct Catalog {
+    definitions: SectionCatalog,
+    objects: SectionCatalog,
+    meshes: IdPathCatalog,
+    textures: IdPathCatalog,
+    motions: IdPathCatalog,
+    intervals: HashMap<u32, u32>,
+    effects: std::cell::OnceCell<crate::weapon_effects::Catalog>,
+}
+impl Catalog {
+    pub fn load(assets: &mut Assets) -> Result<Self> {
+        let timing = assets.read("ini/Action.dat")?;
+        let read = |offset| sandbox_net::packet::dword(&timing, offset);
+        let count = read(0)? as usize;
+        if count > 1_000_000 || timing.len() < 4 + count * 20 {
+            return Err("Invalid NPC action timing table".into());
+        }
+        let mut intervals = HashMap::new();
+        for i in 0..count {
+            intervals
+                .entry(read(8 + i * 20)?)
+                .or_insert(read(16 + i * 20)?);
+        }
+        Ok(Self {
+            definitions: SectionCatalog::parse(&assets.read("ini/npc.ini")?),
+            objects: SectionCatalog::parse(&assets.read("ini/3DSimpleObj.ini")?),
+            meshes: IdPathCatalog::parse(&assets.read("ini/3dobj.ini")?),
+            textures: IdPathCatalog::parse(&assets.read("ini/3dtexture.ini")?),
+            motions: IdPathCatalog::parse(&assets.read("ini/3dmotion.ini")?),
+            intervals,
+            effects: Default::default(),
+        })
+    }
+    fn effects(&self, assets: &mut Assets) -> Result<&crate::weapon_effects::Catalog> {
+        if self.effects.get().is_none() {
+            let _ = self
+                .effects
+                .set(crate::weapon_effects::Catalog::load(assets)?);
+        }
+        Ok(self.effects.get().expect("initialized NPC effects"))
+    }
+    pub fn model(&self, assets: &mut Assets, appearance: u16) -> Result<Model> {
+        let definition = self
+            .definitions
             .section(&format!("NpcType{appearance}"))
             .ok_or("NPC appearance missing from npc.ini")?;
         let fix_dir = definition
@@ -57,8 +110,8 @@ impl Model {
             .first("StandByMotion")
             .ok_or("Missing NPC standby motion")?
             .parse()?;
-        let objects = SectionCatalog::parse(&assets.read("ini/3DSimpleObj.ini")?);
-        let object = objects
+        let object = self
+            .objects
             .section(&format!("ObjIDType{object}"))
             .ok_or("Missing simple NPC object")?;
         let count: usize = object
@@ -68,9 +121,7 @@ impl Model {
         if !(1..=16).contains(&count) {
             return Err("Invalid NPC part count".into());
         }
-        let meshes = IdPathCatalog::parse(&assets.read("ini/3dobj.ini")?);
-        let textures = IdPathCatalog::parse(&assets.read("ini/3dtexture.ini")?);
-        let motions = IdPathCatalog::parse(&assets.read("ini/3dmotion.ini")?);
+        let (meshes, textures, motions) = (&self.meshes, &self.textures, &self.motions);
         let action = C3Document::parse(
             &assets.read(
                 motions
@@ -123,20 +174,11 @@ impl Model {
         {
             return Err("Empty NPC model".into());
         }
-        let timing = assets.read("ini/Action.dat")?;
-        let read = |offset| sandbox_net::packet::dword(&timing, offset);
-        let count = read(0)? as usize;
-        if count > 1_000_000 || timing.len() < 4 + count * 20 {
-            return Err("Invalid NPC action timing table".into());
-        }
-        let interval = (0..count)
-            .find(|i| read(8 + i * 20).ok() == Some(motion_id))
-            .and_then(|i| read(16 + i * 20).ok())
-            .unwrap_or(33)
-            .max(5) as f32;
+        let interval = self.intervals.get(&motion_id).copied().unwrap_or(33).max(5) as f32;
         let (effect_parts, effect_particles) = if let Some(name) = effect_name {
-            match crate::weapon_effects::Catalog::load(assets)
-                .and_then(|effects| effects.named(assets, name, 0, &textures))
+            match self
+                .effects(assets)
+                .and_then(|effects| effects.named(assets, name, 0, textures))
             {
                 Ok((eparts, eparticles)) => {
                     for p in &eparts {
@@ -155,7 +197,7 @@ impl Model {
         } else {
             (Vec::new(), Vec::new())
         };
-        Ok(Self {
+        Ok(Model {
             name: definition.first("Name").unwrap_or("").to_owned(),
             parts,
             fix_dir,
@@ -165,6 +207,15 @@ impl Model {
             effect_particles,
             interval,
         })
+    }
+}
+impl Model {
+    pub fn blend(&self) -> crate::weapon_effects::Blend {
+        use crate::weapon_effects::Blend;
+        BLENDS
+            .iter()
+            .position(|(pair, _, _)| *pair == (self.asb, self.adb))
+            .map_or_else(|| Blend::from_d3d(self.asb, self.adb), Blend::Npc)
     }
     pub fn vertices(&self, part: &Part, seconds: f32, facing: u16) -> Vec<([f32; 3], [f32; 2])> {
         let facing = if self.fix_dir { 0 } else { facing };
@@ -309,8 +360,11 @@ impl Scene {
         }
         let root: PathBuf = root.to_owned();
         self.job = Some(std::thread::spawn(move || {
-            let mut assets = match Assets::open(&root) {
-                Ok(assets) => assets,
+            let (mut assets, catalog) = match Assets::open(&root).and_then(|mut assets| {
+                let catalog = Catalog::load(&mut assets)?;
+                Ok((assets, catalog))
+            }) {
+                Ok(pair) => pair,
                 Err(error) => {
                     return missing
                         .into_iter()
@@ -320,7 +374,12 @@ impl Scene {
             };
             missing
                 .into_iter()
-                .map(|id| (id, Model::load(&mut assets, id).map_err(|e| e.to_string())))
+                .map(|id| {
+                    (
+                        id,
+                        catalog.model(&mut assets, id).map_err(|e| e.to_string()),
+                    )
+                })
                 .collect()
         }));
     }

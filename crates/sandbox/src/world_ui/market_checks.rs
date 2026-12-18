@@ -231,6 +231,39 @@ impl View {
         self.draw_communication(&mut img);
         img.save(dir.join("synthetic-board-list.png"))?;
         self.panel = Some(Panel::Trade);
+        let viewport = [self.width as f32, self.height as f32];
+        for action in [Action::TradeSilverFocus, Action::TradeEmoneyFocus] {
+            let (_, [x, y, w, h], _) = self
+                .market_buttons()
+                .into_iter()
+                .find(|b| b.0 == action)
+                .ok_or("Missing currency field")?;
+            let point = [x + w / 2., y + h / 2.];
+            self.press(point, viewport);
+            if self.hover != Some(action) || !self.chat_text_hover() || self.hand_cursor() {
+                return Err(
+                    format!("Trade currency cursor for {action:?} hit {:?}", self.hover).into(),
+                );
+            }
+            self.release();
+            self.handle_social_text("500");
+            let mut confirmed = self.status.clone().unwrap();
+            if action == Action::TradeSilverFocus {
+                confirmed.trade.own_silver = 500;
+            } else {
+                confirmed.trade.own_emoney = 500;
+            }
+            self.sync_market(&confirmed);
+            let previous = self.status.replace(confirmed);
+            self.pointer(point, viewport);
+            if self.social_ui.active_input.is_some() || self.chat_text_hover() || self.hand_cursor()
+            {
+                return Err("Confirmed trade currency still editable".into());
+            }
+            self.status = previous;
+        }
+        self.cursor = cursor;
+        self.hover = hover;
         let mut img = RgbaImage::new(self.width, 555);
         self.draw_trade_panel(&mut img);
         for (a, r, _) in self.market_buttons() {
@@ -250,6 +283,34 @@ impl View {
             image::imageops::overlay(&mut img, &slot.frames[0], x, slot.rect[1] as i64);
         }
         img.save(dir.join("synthetic-trade-inspection.png"))?;
+        let saved = (self.broadcasts_open, self.battle_power, self.gpu_pointer);
+        self.broadcasts_open = true;
+        self.battle_power = true;
+        self.pointer([320., 180.], viewport);
+        if !matches!(self.hover, Some(Action::Communication(_))) {
+            return Err(
+                format!("Broadcast lost pointer over battle power {:?}", self.hover).into(),
+            );
+        }
+        self.battle_power = false;
+        self.revision = self.revision.wrapping_add(1);
+        let layer = self
+            .gpu_layers(character)
+            .communication
+            .ok_or("Missing broadcast overlay")?;
+        if !layer.pixels().any(|p| p[3] != 0) {
+            return Err("Empty broadcast overlay".into());
+        }
+        layer.save(dir.join("synthetic-communication-overlay.png"))?;
+        self.broadcasts_open = false;
+        self.revision = self.revision.wrapping_add(1);
+        if self.gpu_layers(character).communication.is_some() {
+            return Err("Broadcast overlay survived close".into());
+        }
+        (self.broadcasts_open, self.battle_power, self.gpu_pointer) = saved;
+        self.cursor = cursor;
+        self.hover = hover;
+        self.revision = self.revision.wrapping_add(1);
         self.panel = Some(Panel::Booth);
         let mut img = RgbaImage::new(self.width, 768);
         self.draw_booth_panel(&mut img);

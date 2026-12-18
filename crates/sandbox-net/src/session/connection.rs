@@ -303,6 +303,13 @@ impl Worker {
                 entry = Some(state);
                 self.phase(Phase::WaitingForWorld)?;
             } else if packet::word(&packet, 2)? == 1010 {
+                if entry.as_ref().is_some_and(|e| {
+                    e.expected == 130
+                        && e.location.is_some_and(|l| l.map == 700)
+                        && packet::Action::lottery_notice(&packet, e.identity)
+                }) {
+                    continue;
+                }
                 let action = packet::Action::decode(&packet)?;
                 if matches!(action.subtype, 101 | 106) {
                     if let Some(loc) = entry.as_ref().and_then(|e| e.location) {
@@ -427,6 +434,10 @@ impl Worker {
                         .lock()
                         .map_err(|_| "Entity state lock failed")?
                         .remove(action.identity);
+                    self.dialog
+                        .lock()
+                        .map_err(|_| "Dialog lock failed")?
+                        .forget_npc(action.identity);
                 }
                 if action.subtype == 126 && action.data == 44 {
                     self.training_preview()?;

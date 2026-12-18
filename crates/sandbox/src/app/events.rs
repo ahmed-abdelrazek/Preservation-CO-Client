@@ -101,50 +101,19 @@ impl ApplicationHandler for App {
                 }
                 self.cursor = display_scale::to_logical([position.x, position.y], self.scale);
                 let viewport = self.viewport();
-                if self.front.page == frontend::Page::World && !self.front.has_modal() {
-                    let cursor = if self.npc_dialog.contains(self.cursor, viewport)
-                        && !self.world_ui.modal()
-                    {
-                        [-1.; 2]
-                    } else {
-                        self.cursor
-                    };
-                    self.world_ui.pointer(cursor, viewport);
+                if self.front.page == frontend::Page::World {
+                    self.route_world_pointer();
                 }
-                self.npc_dialog.pointer(self.cursor, self.viewport());
-                // Pick on pointer changes, not on every redraw. Reuse the same
-                // native-model hit test as clicking a shopkeeper/NPC.
-                self.npc_hover = self.focused
-                    && self.world_ready
-                    && self.front.online
-                    && self.front.page == frontend::Page::World
-                    && !self.front.has_modal()
-                    && !self.world_ui.contains(self.cursor, viewport)
-                    && !self.npc_dialog.contains(self.cursor, viewport)
-                    && self.renderer.as_ref().is_some_and(|r| {
-                        !r.minimap_contains(self.cursor)
-                            && r.npc_at(
-                                renderer::Scene {
-                                    map: &self.map,
-                                    character: &self.character,
-                                    portrait_character: None,
-                                    player: &self.player.pose(),
-                                    npcs: &self.npcs,
-                                },
-                                self.cursor,
-                                self.clock.presentation_seconds(),
-                            )
-                            .is_some()
-                    });
+                // The cursor is picked from the presented frame in update_window.
                 if self.front.online
                     && self.held
                     && self.front.page == frontend::Page::World
                     && !self.front.has_modal()
-                    && !self.npc_dialog.contains(self.cursor, self.viewport())
+                    && !self.npc_dialog.contains(self.cursor, viewport)
                 {
                     self.move_cursor();
                 }
-                if let Some(point) = frontend_view::stage_position(self.cursor, self.viewport()) {
+                if let Some(point) = frontend_view::stage_position(self.cursor, viewport) {
                     self.front.pointer = point;
                 }
                 if self.front.page != frontend::Page::World || self.front.has_modal() {
@@ -156,6 +125,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorLeft { .. } => {
+                self.npc_pressed = None;
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.cancel_minimap_press();
+                }
                 self.ui_pressed = None;
                 self.cursor = [-1.0, -1.0];
                 self.npc_dialog.pointer(self.cursor, self.viewport());
@@ -169,7 +142,11 @@ impl ApplicationHandler for App {
                 self.front.insert(&text)
             }
             WindowEvent::Ime(Ime::Commit(text))
-                if self.npc_dialog.visible() && self.npc_dialog.input_focused =>
+                if self.focused
+                    && !self.front.has_modal()
+                    && !self.world_ui.modal()
+                    && self.npc_dialog.visible()
+                    && self.npc_dialog.input_focused =>
             {
                 self.npc_dialog.insert(&text);
             }
@@ -184,6 +161,11 @@ impl ApplicationHandler for App {
                 self.clock.reset();
                 self.previous_pose = self.player.pose();
                 if !focused {
+                    self.npc_pressed = None;
+                    self.modifiers = Default::default();
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.cancel_minimap_press();
+                    }
                     self.world_ui.cancel_pointer();
                     self.ui_pressed = None;
                     self.held = false;
@@ -202,42 +184,24 @@ impl ApplicationHandler for App {
                     && !self.world_transfer
                     && self.front.page == frontend::Page::World
                     && !self.front.has_modal()
-                    && self.world_ui.help_under_cursor() =>
-            {
-                let y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
-                };
-                self.world_ui.scroll_help(if y > 0. { -3 } else { 3 });
-            }
-            WindowEvent::MouseWheel { delta, .. }
-                if self.focused
-                    && !self.world_transfer
-                    && self.npc_dialog.contains(self.cursor, self.viewport())
-                    && !self.front.has_modal() =>
-            {
-                let y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
-                };
-                self.npc_dialog.scroll(if y > 0.0 { -1 } else { 1 });
-            }
-            WindowEvent::MouseWheel { delta, .. }
-                if self.focused
-                    && !self.world_transfer
-                    && self.front.page == frontend::Page::World
-                    && !self.front.has_modal()
-                    && !self.world_ui.contains(self.cursor, self.viewport())
-                    && !self.npc_dialog.contains(self.cursor, self.viewport()) =>
+                    && !self.world_ui.modal() =>
             {
                 let lines = match delta {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(position) => position.y as f32 / 120.0,
                 };
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.scroll_zoom(lines);
+                if lines.is_finite() && lines != 0.0 {
+                    let direction = if lines > 0. { -1 } else { 1 };
+                    if self.npc_dialog.contains(self.cursor, self.viewport()) {
+                        self.npc_dialog.scroll(direction);
+                    } else if self.world_ui.help_under_cursor() {
+                        self.world_ui.scroll_help(3 * direction);
+                    } else if self.scene_under_cursor()
+                        && let Some(renderer) = &mut self.renderer
+                    {
+                        renderer.scroll_zoom(lines);
+                    }
                 }
-                self.npc_hover = false;
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -256,6 +220,15 @@ impl ApplicationHandler for App {
                 ..
             } => {
                 self.left_mouse_input(state, event_loop);
+                if state == ElementState::Released {
+                    self.npc_pressed = None;
+                }
+                // A higher panel can consume the release after a minimap press.
+                if state == ElementState::Released
+                    && let Some(renderer) = &mut self.renderer
+                {
+                    renderer.cancel_minimap_press();
+                }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.key_pressed(event, event_loop);

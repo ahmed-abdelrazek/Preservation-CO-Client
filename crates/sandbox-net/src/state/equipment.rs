@@ -1,5 +1,18 @@
 use super::*;
 impl State {
+    // On map 700 the native reward add is followed by a longer mode-3
+    // notification. Its extra fields do not follow the inventory layout.
+    // Keep the original 44-byte record, including its dye and unknown bytes.
+    pub(crate) fn lottery_duplicate(&self, b: &[u8]) -> bool {
+        b.len() == 48
+            && packet::sized(b, 1008, 48).is_ok()
+            && b[16..20] == [3, 0, 0, 0]
+            && packet::dword(b, 4)
+                .ok()
+                .and_then(|id| self.items.get(&id))
+                .is_some_and(|i| i.slot == 0 && i.mode == 1 && i.raw[4..16] == b[4..16])
+    }
+
     // Ask once on receipt of an owned pending item. Its 1008 has flags but no deadline.
     pub(crate) fn receive_owned_item(&mut self, item: packet::ItemInfo) -> Result<Option<Vec<u8>>> {
         let id = item.identity;

@@ -1,5 +1,65 @@
 use super::*;
 #[test]
+fn expanded_map_fits_above_the_footer_and_clicks_track_resize() {
+    let mut map = Minimap::new(Vec::new(), [753., 512.], false);
+    let small = [640., 480.];
+    assert_eq!(map.bounds(small), [470., 0., 170., 128.]);
+    for down in [true, false] {
+        assert!(map.pointer([630., 10.], down, small));
+    }
+    for viewport in [small, [800., 500.], [1366., 768.], [900.5, 610.25]] {
+        let [x, _, w, h] = map.bounds(viewport);
+        assert!(x >= -0.001 && h <= crate::world_ui::footer_top(viewport) + 0.001);
+        assert!((w / h - 753. / 512.).abs() < 0.001);
+        assert!(map.contains([x, h - 0.01], viewport));
+        assert!(!map.contains([x - 0.01, h - 0.01], viewport));
+        assert!(!map.contains([x, h], viewport));
+    }
+    assert_eq!(map.bounds([1366., 768.]), [613., 0., 753., 512.]);
+}
+
+#[test]
+fn region_name_avoids_buttons_and_stays_inside_small_maps() {
+    assert_eq!(
+        region_rect([854., 0., 170., 128.], [88., 20.], [460., 16.]),
+        Some([860., 4., 88., 20.])
+    );
+    let [_, top, _, _] = region_rect([1., 0., 639., 434.], [64., 20.], [460., 16.]).unwrap();
+    assert!(top >= 24.);
+    let [x, y, w, h] = region_rect([954., 0., 70., 120.], [88., 20.], [460., 16.]).unwrap();
+    assert!(y >= 20. && x + w <= 1024. && y + h <= 120.);
+    assert!((w / h - 88. / 20.).abs() < 0.001);
+}
+#[test]
+fn guild_map_blocks_world_clicks_and_discards_interrupted_controls() {
+    let mut map = Minimap::new(Vec::new(), [70., 120.], true);
+    for width in [1024., 1366., 1920.] {
+        let viewport = [width, 768.];
+        let body = [width - 70., 60.];
+        let zoom = [width - 34., 9.];
+        let expand = [width - 14., 9.];
+        assert!(map.pointer(body, true, viewport));
+        assert!(!map.pointer(zoom, false, viewport));
+        assert!(!map.pointer([width - 71., 60.], true, viewport));
+        assert!(!map.pointer([width - 60., 120.], true, viewport));
+        assert!(map.pointer(zoom, true, viewport));
+        assert!(map.captured());
+        map.cancel_pointer();
+        assert!(!map.captured());
+        assert!(!map.pointer(zoom, false, viewport));
+        assert!(map.pointer(expand, true, viewport));
+        assert!(map.pointer(zoom, false, viewport));
+        assert!(!map.captured());
+        assert!(map.fitted && !map.expanded);
+        assert!(map.pointer(zoom, true, viewport));
+        assert!(map.pointer(zoom, false, viewport));
+        assert!(!map.fitted);
+        map.pointer(zoom, true, viewport);
+        map.pointer(zoom, false, viewport);
+    }
+}
+
+#[test]
 fn installed_team_markers_load_with_the_map() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     let Ok(mut assets) = Assets::open(&root) else {

@@ -320,7 +320,8 @@ impl Actor {
                 if action.facing <= 7 {
                     self.facing = action.facing;
                 }
-                if matches!(self.motion, Motion::Social(_)) {
+                // Facing alone must not replay the one-shot revival clip.
+                if matches!(self.motion, Motion::Social(_) | Motion::Revive) {
                     return;
                 }
             }

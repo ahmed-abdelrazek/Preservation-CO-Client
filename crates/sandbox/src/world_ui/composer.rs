@@ -27,10 +27,16 @@ impl View {
         )
     }
     pub fn chat_text_hover(&self) -> bool {
+        if let Some(action @ (Action::TradeSilverFocus | Action::TradeEmoneyFocus)) = self.hover {
+            return self.trade_amount_editable(action);
+        }
         matches!(
             self.hover,
             Some(
                 Action::RecipientFocus
+                    | Action::BankAmount
+                    | Action::PurchaseAmount
+                    | Action::GuildBulletinFocus
                     | Action::Contribution(1602)
                     | Action::PromptInput
                     | Action::BoothHawkFocus

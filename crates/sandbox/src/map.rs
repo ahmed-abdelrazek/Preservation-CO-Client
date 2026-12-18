@@ -20,6 +20,12 @@ pub struct ParallaxLayer {
     pub move_rate_y: i32,
     pub sprites: Vec<Sprite>,
 }
+impl Sprite {
+    pub fn frame(&self, seconds: f32, ahead: usize) -> &str {
+        let current = (seconds * 1000.0 / self.interval as f32) as usize % self.frames.len();
+        &self.frames[(current + ahead) % self.frames.len()]
+    }
+}
 pub struct Map {
     pub gates: sandbox_net::pathing::Gates,
     pub id: u32,

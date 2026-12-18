@@ -132,7 +132,20 @@ fn crafting_fuse_score_and_panels_match_native_assets() {
         Ok(true)
     );
     assert_eq!(craft_ui.fuse_items, vec![501]);
-    assert!((craft_ui.fuse_probability(&[db]) - 20.0).abs() < 1e-3);
+    assert!((craft_ui.fuse_probability(std::slice::from_ref(&db)) - 20.0).abs() < 1e-3);
+    let mut other = db.clone();
+    other.identity = 502;
+    for offset in [28, 36] {
+        craft_ui.fuse_items.push(502);
+        craft_ui.fuse_preview = true;
+        craft_ui.prune(&[db.clone(), other.clone()]);
+        assert!(craft_ui.fuse_preview);
+        other.raw[offset] = 1;
+        craft_ui.prune(&[db.clone(), other.clone()]);
+        assert_eq!(craft_ui.fuse_items, [501]);
+        assert!(!craft_ui.fuse_preview);
+        other.raw[offset] = 0;
+    }
     craft_ui.prune(&[]);
     assert!(craft_ui.fuse_items.is_empty());
 

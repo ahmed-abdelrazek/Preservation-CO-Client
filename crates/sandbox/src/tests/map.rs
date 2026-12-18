@@ -1,4 +1,21 @@
 #[test]
+fn animated_map_tiles_prefetch_the_next_authored_frame_and_wrap() {
+    let sprite = super::Sprite {
+        frames: vec!["a".into(), "b".into(), "c".into()],
+        origin: [0.; 2],
+        depth: 0.,
+        tile: [0.; 2],
+        base: [1.; 2],
+        interval: 125,
+        scene_part: true,
+    };
+    assert_eq!(sprite.frame(0.124, 0), "a");
+    assert_eq!(sprite.frame(0.125, 0), "b");
+    assert_eq!(sprite.frame(0.125, 1), "c");
+    assert_eq!(sprite.frame(0.25, 1), "a");
+}
+
+#[test]
 fn camera_stops_at_each_puzzle_edge_and_centers_small_maps() {
     use super::camera_origin;
     let size = [4096., 2048.];

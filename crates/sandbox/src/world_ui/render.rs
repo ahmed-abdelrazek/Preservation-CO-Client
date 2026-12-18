@@ -294,10 +294,7 @@ impl View {
         let revive_locked = self
             .status
             .as_ref()
-            .and_then(|s| s.revive_started)
-            .is_some_and(|start| {
-                now.saturating_duration_since(start) < std::time::Duration::from_secs(20)
-            });
+            .is_some_and(|s| s.revive_controls_visible() && !s.revive_ready_at(now));
         if revive_locked != self.revive_locked {
             self.revive_locked = revive_locked;
             self.revision = self.revision.wrapping_add(1);
@@ -342,6 +339,7 @@ impl View {
 
             image: self.underlay.as_ref().expect("HUD underlay composed"),
             foreground: self.foreground.as_ref(),
+            communication: self.communication_layer.as_ref(),
             revision: self.revision,
             equipment: self.equipment_frames(),
             item_use: (&self.art["ItemUse"], self.activation_frame()),

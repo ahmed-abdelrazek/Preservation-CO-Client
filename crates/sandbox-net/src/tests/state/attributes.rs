@@ -103,6 +103,53 @@ fn status_attributes_feed_icons_that_count_down_from_receipt() {
     );
 }
 #[test]
+fn repeated_timed_attributes_refresh_without_restarting_revival() {
+    use std::time::{Duration, Instant};
+    let mut s = State::default();
+    s.initialize(packet::UserInfo {
+        identity: 42,
+        name: "Fixture".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 50,
+        profession: 10,
+        hair: 0,
+        health: 0,
+        raw: vec![0; 75],
+    })
+    .unwrap();
+    let packet = update(42, &[(26, 0x420), (18, 5), (19, 5), (21, 5)]);
+    s.receive(&packet).unwrap();
+    let started = s.revive_started.unwrap();
+    let now = Instant::now();
+    for icon in s.status_icons.values_mut() {
+        icon.received = now - Duration::from_secs(6);
+        assert_eq!(icon.remaining(now), 0);
+    }
+    let old = s.snapshot().unwrap();
+    assert!(old.has_heaven_blessing());
+    let ready = started + Duration::from_secs(20);
+    assert!(!old.can_revive(42, true, ready - Duration::from_millis(1)));
+    assert!(old.can_revive(42, true, ready));
+    assert!(!old.can_revive(43, true, ready));
+    s.receive(&packet).unwrap();
+    let refreshed = s.snapshot().unwrap();
+    assert_ne!(old.revision, refreshed.revision);
+    for id in [18, 19, 21] {
+        assert!(s.status_icons[&id].received >= now);
+    }
+    s.receive(&update(42, &[(18, 0)])).unwrap();
+    let cleared = s.snapshot().unwrap();
+    assert!(!cleared.has_heaven_blessing());
+    assert!(!s.status_icons.contains_key(&18));
+    assert_eq!(cleared.revive_started, Some(started));
+    assert!(cleared.revive_ready_at(started + Duration::from_secs(20)));
+    assert!(cleared.can_revive(42, false, ready));
+    assert!(!cleared.can_revive(42, true, ready));
+    s.receive(&update(42, &[(26, 0)])).unwrap();
+    assert!(!s.snapshot().unwrap().can_revive(42, false, ready));
+}
+#[test]
 fn unknown_64_bit_values_survive_and_bad_batches_never_partially_apply() {
     let mut s = State::default();
     let c = packet::UserInfo {

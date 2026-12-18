@@ -7,8 +7,8 @@ impl Worker {
             .lock()
             .map_err(|_| "Entity state lock failed")?;
         let id = packet::dword(packet, 4)?;
-        if map == 1038 && entities.gate_face(id).is_some() {
-            if let Some((x, y, face)) = entities.gate_attributes(packet)? {
+        if entities.structure_on_map(map, id) {
+            if let Some((x, y, face)) = entities.structure_attributes(packet)? {
                 drop(entities);
                 self.dialog
                     .lock()

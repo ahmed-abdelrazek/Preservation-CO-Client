@@ -247,7 +247,6 @@ impl View {
                 }
             }
             Action::GuildDonateFocus
-            | Action::GuildDirector
             | Action::GuildInvite
             | Action::GuildBulletinFocus
             | Action::GuildBulletinSave

@@ -44,6 +44,27 @@ fn server_calendar_advances_across_leap_day_and_year_without_host_time() {
     );
 }
 #[test]
+fn blessing_expiry_stays_at_the_receipt_deadline_across_clock_updates() {
+    let start = Instant::now();
+    let received = start + Duration::from_millis(750);
+    let mut t = Telemetry::default();
+    assert!(t.snapshot().calendar_after(received, 2).is_none());
+    t.time(&time(126, 11, 31, 23, 59, 57), start).unwrap();
+    let expiry = t.snapshot().calendar_after(received, 2).unwrap();
+    assert_eq!(expiry.label(), "12/31/2026 Thursday 23:59");
+    assert_eq!(expiry.second, 59);
+    for seconds in [1, 3, 3603] {
+        let now = start + Duration::from_secs(seconds);
+        let sample = if seconds == 1 {
+            time(126, 11, 31, 23, 59, 58)
+        } else {
+            time(127, 0, 1, (seconds / 3600) as u32, 0, 0)
+        };
+        t.time(&sample, now).unwrap();
+        assert_eq!(t.snapshot().calendar_after(received, 2), Some(expiry));
+    }
+}
+#[test]
 fn time_validation_retains_raw_and_unknown_subtypes_do_not_change_anchor() {
     let now = Instant::now();
     let mut t = Telemetry::default();

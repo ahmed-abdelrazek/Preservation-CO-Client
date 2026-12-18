@@ -1,66 +1,143 @@
 use super::*;
+use sandbox_net::actors::{Actor, Motion};
+use std::time::Instant;
+
+/// Geometry comes from the presented pose. Eligibility is checked again
+/// against current server state before returning an identity.
+pub(super) struct ActorPick {
+    id: u32,
+    bounds: [f32; 4],
+    depth: f32,
+    fallen: bool,
+}
+
+fn fallen(actor: &Actor) -> bool {
+    actor.motion == Motion::Dead || actor.is_ghost() || actor.spawn.flags & 0x20 != 0
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Preference {
+    Neutral,
+    Creature,
+    Player,
+}
+
+fn preference(actors: &crate::actors::Scene, skill: u16) -> Preference {
+    let definition = actors
+        .learned
+        .iter()
+        .find(|s| s.identity == skill)
+        .and_then(|s| {
+            actors
+                .magic
+                .as_ref()?
+                .records
+                .get(&(skill.into(), s.level.into()))
+        });
+    match definition {
+        // 0x478bb2 only adds mask 4 or 8 on the fallback actor path.
+        Some(d) if d.target_flags() & 7 == 0 => {
+            if d.number(24) == 1 {
+                Preference::Creature
+            } else {
+                Preference::Player
+            }
+        }
+        _ => Preference::Neutral,
+    }
+}
+
+fn pick_displayed(
+    picks: &[ActorPick],
+    actors: &crate::actors::Scene,
+    [x, y]: [f32; 2],
+    skill: Option<u16>,
+    pk_mode: u8,
+    now: Instant,
+) -> Option<u32> {
+    let eligible = picks.iter().filter(|pick| {
+        let [left, top, right, bottom] = pick.bounds;
+        if !(left..=right).contains(&x) || !(top..=bottom).contains(&y) {
+            return false;
+        }
+        let Some(actor) = actors.records.get(&pick.id) else {
+            return false;
+        };
+        if actor.opacity(now) <= 0. || fallen(actor) != pick.fallen {
+            return false;
+        }
+        match skill {
+            Some(1050 | 1100) => pick.fallen && actor.spawn.human(),
+            Some(_) => !pick.fallen,
+            None => actor.motion != Motion::Dead && actor.spawn.flags & 0x20 == 0,
+        }
+    });
+    let Some(skill) = skill else {
+        return eligible
+            .max_by(|a, b| a.depth.total_cmp(&b.depth))
+            .map(|p| p.id);
+    };
+    let prefer = preference(actors, skill);
+    let marked = |p: &ActorPick| actors.records[&p.id].spawn.flags & 0xc001 != 0;
+    // 0x4c96c1 walks backwards. Its depth exceptions are directional,
+    // so these comparisons cannot be expressed as a global sort key.
+    eligible
+        .rev()
+        .reduce(|current, next| {
+            let player = current.id >= 1_000_000;
+            let next_player = next.id >= 1_000_000;
+            if pk_mode == 1 && player && !next_player {
+                return next;
+            }
+            if next.depth < current.depth && !(pk_mode == 3 && !marked(current) && marked(next)) {
+                return current;
+            }
+            match prefer {
+                Preference::Creature if !player && next_player => current,
+                Preference::Player if player && !next_player => current,
+                _ => next,
+            }
+        })
+        .map(|p| p.id)
+}
+
 impl Renderer {
     pub fn actor_at(&self, scene: Scene<'_>, point: [f32; 2]) -> Option<u32> {
-        self.pick_actor(scene, point, false)
+        self.pick_actor(scene, point, None, 0)
     }
     pub fn hero_at(&self, point: [f32; 2]) -> bool {
-        let [x, y] = self.unzoom_cursor(point);
-        let [l, t, r, b] = self.hero_bounds;
+        let Some(view) = self.presented_view else {
+            return false;
+        };
+        let [x, y] = view.point(point);
+        let [l, t, r, b] = view.hero_bounds;
         (l..=r).contains(&x) && (t..=b).contains(&y)
     }
-    pub fn skill_actor_at(&self, scene: Scene<'_>, point: [f32; 2], skill: u16) -> Option<u32> {
-        self.pick_actor(scene, point, matches!(skill, 1050 | 1100))
+    pub fn skill_actor_at(
+        &self,
+        scene: Scene<'_>,
+        point: [f32; 2],
+        skill: u16,
+        pk_mode: u8,
+    ) -> Option<u32> {
+        self.pick_actor(scene, point, Some(skill), pk_mode)
     }
-    fn pick_actor(&self, scene: Scene<'_>, point: [f32; 2], revive: bool) -> Option<u32> {
-        let point = self.zoom.unzoom_about(point, self.zoom_anchor);
-        let camera = self.camera(scene.map, scene.player.position);
-        scene
-            .npcs
-            .actors
-            .records
-            .values()
-            .filter_map(|actor| {
-                let excluded = if revive {
-                    !actor.spawn.human()
-                        || !(actor.motion == sandbox_net::actors::Motion::Dead
-                            || actor.is_ghost()
-                            || actor.spawn.flags & 32 != 0)
-                } else {
-                    actor.motion == sandbox_net::actors::Motion::Dead
-                };
-                if excluded || actor.opacity(std::time::Instant::now()) <= 0. {
-                    return None;
-                }
-                let model = scene.npcs.actors.model(actor)?;
-                let pose = scene
-                    .npcs
-                    .actors
-                    .pose(actor, model, std::time::Instant::now());
-                let p = scene.map.project(pose.position);
-                let ground = [p[0] - camera[0], p[1] - camera[1] - pose.height];
-                let mut bounds = [
-                    f32::INFINITY,
-                    f32::INFINITY,
-                    f32::NEG_INFINITY,
-                    f32::NEG_INFINITY,
-                ];
-                for part in model.parts.iter().filter(|p| p.effect.is_none()) {
-                    for (p, _) in model.vertices(part, 0., pose.action, pose.facing, pose.progress)
-                    {
-                        bounds[0] = bounds[0].min(p[0]);
-                        bounds[1] = bounds[1].min(p[1]);
-                        bounds[2] = bounds[2].max(p[0]);
-                        bounds[3] = bounds[3].max(p[1]);
-                    }
-                }
-                (point[0] >= ground[0] + bounds[0]
-                    && point[0] <= ground[0] + bounds[2]
-                    && point[1] >= ground[1] + bounds[1]
-                    && point[1] <= ground[1] + bounds[3])
-                    .then_some((actor.spawn.identity, pose.position[0] + pose.position[1]))
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
+    fn pick_actor(
+        &self,
+        scene: Scene<'_>,
+        point: [f32; 2],
+        skill: Option<u16>,
+        pk_mode: u8,
+    ) -> Option<u32> {
+        let view = self.pick_view(scene.map)?;
+        pick_displayed(
+            &self.presented_actors,
+            &scene.npcs.actors,
+            view.point(point),
+            skill,
+            pk_mode,
+            Instant::now(),
+        )
     }
     pub(super) fn draw_actors(
         &mut self,
@@ -69,7 +146,8 @@ impl Renderer {
         time: f32,
         objects: &mut Vec<WorldObject>,
         overlays: &mut Vec<Draw>,
-    ) -> Result<()> {
+    ) -> Result<Vec<ActorPick>> {
+        let mut picks = Vec::with_capacity(scene.npcs.actors.records.len());
         let viewport = self.logical();
         let camera = self.camera(scene.map, scene.player.position);
         let stale: Vec<_> = self
@@ -131,12 +209,19 @@ impl Renderer {
                 });
             }
             let mut top = f32::INFINITY;
+            let mut bounds = [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ];
             let mut actor_meshes = Vec::new();
             for part in &model.parts {
                 if part.opacity(time) <= 0. {
                     continue;
                 }
                 self.texture(assets, &part.texture);
+                let pickable = part.effect.is_none() && self.textures.contains_key(&part.texture);
                 let vertices = model.vertices(part, time, pose.action, pose.facing, pose.progress);
                 for (p, _) in &vertices {
                     top = top.min(p[1]);
@@ -150,9 +235,17 @@ impl Renderer {
                         .chain(&part.mesh.alpha_indices)
                         .map(|i| {
                             let (p, uv) = vertices[*i as usize];
+                            let xy = [ground[0] + p[0], ground[1] + p[1]];
+                            if pickable {
+                                bounds[0] = bounds[0].min(xy[0]);
+                                bounds[1] = bounds[1].min(xy[1]);
+                                bounds[2] = bounds[2].max(xy[0]);
+                                bounds[3] = bounds[3].max(xy[1]);
+                            }
                             Vertex {
+                                brightness: 1.0,
                                 position: clip(
-                                    [ground[0] + p[0], ground[1] + p[1]],
+                                    xy,
                                     (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
                                     viewport,
                                 ),
@@ -168,12 +261,21 @@ impl Renderer {
                     blend: part.effect.as_ref().map_or(Blend::Alpha, |e| e.blend),
                 });
             }
+            if bounds.iter().all(|v| v.is_finite()) {
+                picks.push(ActorPick {
+                    id: actor.spawn.identity,
+                    bounds,
+                    depth: pose.position[0] + pose.position[1],
+                    fallen: fallen(actor),
+                });
+            }
             for effect in &model.particles {
                 self.texture(assets, &effect.texture);
                 let vertices = model
                     .particle_vertices(effect, time, pose.action, pose.facing, pose.progress)
                     .into_iter()
                     .map(|(p, uv, particle_opacity)| Vertex {
+                        brightness: 1.0,
                         position: clip(
                             [ground[0] + p[0], ground[1] + p[1]],
                             (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
@@ -300,6 +402,10 @@ impl Renderer {
                 blend: Blend::Alpha,
             });
         }
-        Ok(())
+        Ok(picks)
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/actor_picking.rs"]
+mod tests;

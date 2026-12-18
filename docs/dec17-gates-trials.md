@@ -78,14 +78,14 @@ preserving longer weapon range. Right gate reach is inferred. After
 reconnecting at 9,999,875 HP the diagonal run from (165,211) toward
 (164,210) sent no blocked step and received no correction.
 
-For 2031 contact and 2032 replies (MsgServer 0x483451 and 0x4836c9),
+For 2031 contact and 2032 replies (MsgServer 0x482f8e and 0x4836c9),
 the supplied cq_action rows 5030101/105 check look 241 and ownership.
 5030106 takes look 251 to 5030130, which checks data1 for repair.
 Otherwise 5030132–134 check guild ownership and rank before offering
 close. The observed gate had data1 zero and a different owner guild.
 The isolated non-owner received no menu. Initial gate contact waits
-silently for a real page. A local hint replaces unanswered requests
-after three seconds, or eight for an incomplete page. The client
+silently for a real page. As of December 18 unanswered requests expire
+silently after three seconds, or eight for an incomplete page. The client
 does not create links or change ownership. The isolated run reproduced
 coordinate rejection but did not establish a socket disconnect cause.
 
@@ -187,7 +187,7 @@ flight cadence remains an estimate.
 ## Trial dialogs
 
 The [2031/2032 path](dec16-combat-crafting-quests.md) uses MsgServer
-0x483451, 0x4836c9 and 0x487114. Extra text is a client aid. It
+0x482f8e, 0x4836c9 and 0x487114. Extra text is a client aid. It
 leaves the original link, revision and server responses intact. On
 map 1700 these cq_npc IDs lead to the following cq_action branches.
 

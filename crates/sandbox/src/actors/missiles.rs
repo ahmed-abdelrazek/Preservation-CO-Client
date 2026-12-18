@@ -1,6 +1,6 @@
 //! Native 0x492b93 steers from the last stored point on every flight tick.
 use super::*;
-use crate::projectile::{FRAME_MS, TARGET_HEIGHT, step};
+use crate::projectile::{FRAME_MS, TARGET_HEIGHT, screen_delta, step};
 
 pub(super) struct Track {
     pub source: [f32; 2],
@@ -26,10 +26,9 @@ impl Track {
     }
     pub(super) fn draw_offset(&self, elapsed: std::time::Duration) -> [f32; 2] {
         let t = (elapsed.as_secs_f32() * 1000. / FRAME_MS as f32 - self.frame as f32).clamp(0., 1.);
-        let dx = self.target[0] - self.source[0];
-        let dy = self.target[1] - self.source[1];
-        let x = (dx - dy) * 32. - self.offset[0];
-        let y = (dx + dy) * 16. + TARGET_HEIGHT - self.offset[1];
+        let goal = screen_delta(self.source, self.target);
+        let x = goal[0] - self.offset[0];
+        let y = goal[1] - self.offset[1];
         let f = (step(self.frame + 1) / x.hypot(y).max(0.001)).min(1.) * t;
         [
             self.offset[0] + x * f,
@@ -45,13 +44,11 @@ impl Track {
             return;
         };
         self.target = tile;
-        let dx = self.target[0] - self.source[0];
-        let dy = self.target[1] - self.source[1];
-        let goal = [(dx - dy) * 32., (dx + dy) * 16. + TARGET_HEIGHT];
+        let goal = screen_delta(self.source, tile);
         let x = goal[0] - self.offset[0];
         let y = goal[1] - self.offset[1];
         let distance = x.hypot(y);
-        self.heading = crate::projectile::rotation([x / 64. + y / 32., y / 32. - x / 64.]);
+        self.heading = crate::projectile::rotation([x, y]);
         let frame = (elapsed.as_millis() / u128::from(FRAME_MS)).min(300) as u32;
         let mut travel = 0.;
         while self.frame < frame {
@@ -210,10 +207,14 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     siege.actor = scene.local_identity;
     let magic = &scene.magic.as_ref().unwrap().records[&(1160, 3)];
     let (_, vector, distance) = scene.flight(&siege, magic).unwrap();
-    assert_eq!(vector, [4., 0.]);
+    assert_eq!(vector, [128., 114.]);
+    let fallback = scene.projectile_visuals(43, &siege, start, magic);
+    assert_eq!(fallback[0].rotation, crate::projectile::rotation(vector));
     scene
         .events
         .push((43, start, sandbox_net::combat::Event::Spell(siege.clone())));
+    scene.steer([1., 1.], start);
+    assert_eq!(scene.missiles[&(43, start)].heading, fallback[0].rotation);
     scene.steer([1., 1.], start + Duration::from_secs(1));
     let dir = crate::motion_math::direction_towards([10., 10.], [14., 10.]);
     assert_eq!(

@@ -31,6 +31,9 @@ impl View {
             self.render(character)
                 .0
                 .save(directory.join(format!("{name}.png")))?;
+            if name == "hud" {
+                self.check_war_scores(directory, character)?;
+            }
             if name == "equipment" {
                 for frame in 0..8 {
                     let mut image = self.render(character).0.clone();
@@ -472,6 +475,42 @@ impl View {
         self.battle_power = battle_power;
         self.details = details;
         self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    fn check_war_scores(
+        &mut self,
+        directory: &std::path::Path,
+        character: &Character,
+    ) -> Result<()> {
+        let original = self.status.clone().ok_or("Missing HUD snapshot")?;
+        let mut ranked = original.clone();
+        ranked.social.score_rows = (1..=5)
+            .map(|rank| format!("Rank {rank}: LabGuild{rank} ({})", 8400 / rank))
+            .collect();
+        let region = |image: &RgbaImage| {
+            image::imageops::crop_imm(image, image.width() - 300, 22, 300, 85).to_image()
+        };
+        let before = region(self.render(character).0);
+        self.update(ranked);
+        let image = self.render(character).0;
+        let scores = region(image);
+        for row in 0..5 {
+            if !scores.enumerate_pixels().any(|(x, y, p)| {
+                y / 17 == row
+                    && p != before.get_pixel(x, y)
+                    && p[0] > 180
+                    && p[1] > 180
+                    && p[2] < 80
+            }) {
+                return Err(format!("Missing Guild War score row {}", row + 1).into());
+            }
+        }
+        image.save(directory.join("synthetic-guild-war-scores.png"))?;
+        self.update(original);
+        if region(self.render(character).0) != before {
+            return Err("Guild War scores remained on the HUD after removal".into());
+        }
         Ok(())
     }
 }

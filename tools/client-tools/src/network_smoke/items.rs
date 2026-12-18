@@ -192,12 +192,13 @@ pub fn item_probe(args: &[OsString]) -> Result<()> {
                         .iter()
                         .any(|i| i.kind == 1000000 && [i.x, i.y] == target)
             })?;
-            let floor = dropped
+            let drop_target = dropped
                 .ground
                 .iter()
                 .find(|i| i.kind == 1000000 && [i.x, i.y] == target)
                 .ok_or("Missing dropped floor item")?
-                .identity;
+                .target();
+            let floor = drop_target.identity;
             let m = session.movement().ok_or("Missing pickup movement")?;
             session.plan(sandbox_net::movement::Plan::Route {
                 epoch: m.epoch,
@@ -207,7 +208,7 @@ pub fn item_probe(args: &[OsString]) -> Result<()> {
                 durations: [Duration::from_millis(600); 4],
             })?;
             thread::sleep(Duration::from_millis(1200));
-            session.pickup(floor)?;
+            session.pickup(drop_target)?;
             wait(&|s| {
                 !s.ground.iter().any(|i| i.identity == floor)
                     && s.items.iter().any(|i| i.kind == 1000000 && i.slot == 0)

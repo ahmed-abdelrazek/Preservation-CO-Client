@@ -38,25 +38,26 @@ fn degenerate_distances_and_times_are_bounded() {
 }
 
 #[test]
-fn rotation_matches_the_native_direction_table() {
-    // Tile deltas of native directions 0..7 give rotations (-3 - f) * 45 degrees.
-    let directions: [[f32; 2]; 8] = [
-        [0., 1.],
-        [-1., 1.],
-        [-1., 0.],
-        [-1., -1.],
-        [0., -1.],
-        [1., -1.],
-        [1., 0.],
-        [1., 1.],
-    ];
-    for (facing, delta) in directions.iter().enumerate() {
-        let expected = (-3. - facing as f32) * FRAC_PI_4;
-        let actual = rotation(*delta);
-        let wrapped = (actual - expected).rem_euclid(2. * PI);
-        assert!(
-            wrapped < 1e-4 || (2. * PI - wrapped) < 1e-4,
-            "{facing}: {actual} vs {expected}"
-        );
+fn rotation_uses_native_screen_quadrants_and_vertical_fallback() {
+    for (delta, expected) in [
+        ([32., 32.], 2.355397),
+        ([32., -32.], 3.926193),
+        ([-32., 32.], 0.784603),
+        ([-32., -32.], -0.786193),
+        ([32., 0.], 3.140795),
+        ([-32., 0.], -0.000795),
+        ([0., 1.], 2.355397),
+        ([0., -1.], 2.355397),
+    ] {
+        assert!((rotation(delta) - expected).abs() < 0.000002, "{delta:?}");
     }
+}
+
+#[test]
+fn identical_tile_directions_have_different_launch_angles_at_different_ranges() {
+    let near = screen_delta([10., 10.], [11., 10.]);
+    let far = screen_delta([10., 10.], [20., 10.]);
+    assert_eq!(near, [32., 66.]);
+    assert_eq!(far, [320., 210.]);
+    assert!(rotation(near) < rotation(far));
 }

@@ -213,7 +213,6 @@ impl View {
             self.render_social_panels(&mut image);
             self.draw_viewport_controls(&mut image);
             self.draw_skill_controls(&mut image);
-            self.draw_communication(&mut image);
             // Software portraits are evidence only; native redraws animate the
             // cached slot patches on the GPU without changing the HUD bitmap.
             if self.has_item_slots() && (self.portrait.is_some() || !self.gpu_pointer) {
@@ -244,7 +243,27 @@ impl View {
                     crate::paperdoll::ORIGIN[1],
                 );
             }
-            self.underlay = Some(image.clone());
+            // The communication controls are picked above the equipment and
+            // inspection windows. Keep that order for animated GPU slots and
+            // portraits too. The ordinary avatar strip needs no extra layer.
+            let controls = self.communication_controls();
+            let separate = self.gpu_pointer
+                && self.has_item_slots()
+                && controls.iter().any(|c| {
+                    use communication::Control::*;
+                    matches!(c.action, Background | Window | List | HelpWindow)
+                });
+            if separate {
+                let mut layer = RgbaImage::new(self.width, self.height);
+                self.draw_communication_controls(&mut layer, controls);
+                self.underlay = Some(image.clone());
+                image::imageops::overlay(&mut image, &layer, 0, 0);
+                self.communication_layer = Some(layer);
+            } else {
+                self.draw_communication_controls(&mut image, controls);
+                self.underlay = Some(image.clone());
+                self.communication_layer = None;
+            }
             let mut foreground = RgbaImage::new(self.width, self.height);
             let mut has_foreground = false;
             if self.market_modal() {

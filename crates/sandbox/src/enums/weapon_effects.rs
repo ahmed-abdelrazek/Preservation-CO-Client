@@ -6,4 +6,5 @@ pub enum Blend {
     DestAdditive,
     AlphaDest,
     InvDestInvSrc,
+    Npc(usize),
 }

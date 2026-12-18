@@ -68,15 +68,30 @@ impl Worker {
                 .map_err(|_| "Character state lock failed")?;
             (state.booth.open && !state.booth.own_booth).then_some(state.booth.booth_id)
         };
-        let gone = {
+        let contact = self
+            .dialog
+            .lock()
+            .map_err(|_| "Dialog lock failed")?
+            .view
+            .npc;
+        let (gone, lost_contact) = {
             let mut entities = self
                 .entities
                 .lock()
                 .map_err(|_| "Entity state lock failed")?;
             entities.set_local_position(hero);
             entities.prune_out_of_range(hero);
-            viewing.filter(|id| !entities.visible_booth(*id))
+            (
+                viewing.filter(|id| !entities.visible_booth(*id)),
+                contact != 0 && !entities.contains_npc(contact),
+            )
         };
+        if lost_contact {
+            self.dialog
+                .lock()
+                .map_err(|_| "Dialog lock failed")?
+                .forget_npc(contact);
+        }
         let mut state = self
             .state
             .lock()

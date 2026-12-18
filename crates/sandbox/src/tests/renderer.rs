@@ -20,6 +20,27 @@ fn dummy_object(texture: &str, tile: [f32; 2], base: [f32; 2], scene_part: bool)
 }
 
 #[test]
+fn shared_samples_expire_on_the_next_draw_and_overflow_is_rendered() {
+    let mut samples = super::FrameSamples::new();
+    samples.remaining = 3;
+    let read = |v: &[i32]| v.len();
+    assert_eq!(samples.sample((7, 0), || vec![1, 2], read), [1, 2]);
+    assert_eq!(
+        samples.sample((7, 0), || panic!("duplicate pose"), read),
+        [1, 2]
+    );
+    assert_eq!(samples.sample((7, 1), || vec![3, 4], read), [3, 4]);
+    assert_eq!(samples.sample((7, 1), || vec![5, 6], read), [5, 6]);
+    assert_eq!(
+        samples.sample((7, 0), || panic!("evicted pose"), read),
+        [1, 2]
+    );
+    assert_eq!(samples.remaining, 1);
+    let mut next = super::FrameSamples::new();
+    assert_eq!(next.sample((7, 0), || vec![7, 8], read), [7, 8]);
+}
+
+#[test]
 fn scene_part_bridge_renders_before_actors_in_its_footprint() {
     let ordered = order_world_objects(vec![
         dummy_object("bridge", [170.0, 549.0], [7.0, 9.0], true),

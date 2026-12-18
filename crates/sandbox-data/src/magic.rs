@@ -25,6 +25,10 @@ impl Definition {
     pub fn projectile(&self) -> Option<String> {
         (self.playback() == 2).then(|| self.asset(1508)).flatten()
     }
+    /// Conquer 0x493175 dispatches the low byte after starting the effect.
+    pub fn map_effect_flags(&self) -> u8 {
+        self.raw[1572]
+    }
     pub fn category(&self) -> u32 {
         self.number(88)
     }

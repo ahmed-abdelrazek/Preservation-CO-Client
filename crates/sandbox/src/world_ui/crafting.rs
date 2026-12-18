@@ -102,6 +102,9 @@ pub fn fuse_score(kind: u32, table: &HashMap<u64, u32>) -> u32 {
 }
 
 pub fn fuse_eligible(item: &ItemInfo, table: &HashMap<u64, u32>) -> bool {
+    if item.slot != 0 || item.suspicious() {
+        return false;
+    }
     let plus = item.raw.get(28).copied().unwrap_or(0);
     if plus > 0 {
         return false;
@@ -154,8 +157,12 @@ impl CraftUiState {
             self.enchant_gem = None;
         }
         let before = self.fuse_items.len();
-        self.fuse_items.retain(|id| has(*id));
-        if self.fuse_items.len() != before && self.fuse_items.is_empty() {
+        self.fuse_items.retain(|id| {
+            owned
+                .iter()
+                .any(|i| i.identity == *id && fuse_eligible(i, &self.fuse_table))
+        });
+        if self.fuse_items.len() != before {
             self.fuse_preview = false;
         }
         for slot in &mut self.compose_slots {

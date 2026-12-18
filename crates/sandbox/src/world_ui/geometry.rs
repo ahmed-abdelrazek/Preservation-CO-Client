@@ -132,7 +132,6 @@ pub(super) fn placed_rect(
                 | Action::CloseTop
                 | Action::Help
                 | Action::GuildDonateFocus
-                | Action::GuildDirector
                 | Action::GuildInvite
                 | Action::GuildBulletinFocus
                 | Action::GuildBulletinSave
@@ -299,6 +298,11 @@ pub(super) fn border_rgba(image: &mut RgbaImage, r: [f32; 4], color: image::Rgba
             }
         }
     }
+}
+pub(crate) fn footer_top(viewport: [f32; 2]) -> f32 {
+    let [_, y, _, height] = reference_rect(viewport);
+    let rows = logical_height(viewport);
+    y + footer_band(logical_width(viewport), rows)[1] * height / rows as f32
 }
 pub(super) fn footer_band(width: u32, height: u32) -> [f32; 4] {
     [

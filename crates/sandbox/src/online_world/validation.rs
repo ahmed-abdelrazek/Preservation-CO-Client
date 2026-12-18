@@ -186,6 +186,7 @@ pub fn check_snapshot(root: &Path, input: &Path) -> Result<()> {
             return Err("Too many snapshot NPCs".into());
         }
         let mut assets = Assets::open(root)?;
+        let catalog = crate::npc::Catalog::load(&mut assets)?;
         let mut models = std::collections::HashMap::new();
         for value in npcs {
             let npc = sandbox_net::packet::NpcInfo::decode(&raw(&value["rawHex"], 276)?)?;
@@ -197,7 +198,7 @@ pub fn check_snapshot(root: &Path, input: &Path) -> Result<()> {
             }
             let appearance = npc.lookface / 10;
             if let std::collections::hash_map::Entry::Vacant(entry) = models.entry(appearance) {
-                entry.insert(crate::npc::Model::load(&mut assets, appearance)?);
+                entry.insert(catalog.model(&mut assets, appearance)?);
             }
             let model = &models[&appearance];
             for part in &model.parts {

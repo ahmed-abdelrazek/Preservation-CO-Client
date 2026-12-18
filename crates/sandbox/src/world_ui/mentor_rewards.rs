@@ -1,5 +1,6 @@
 use super::{mentor::Control::*, trade_panel::Buttons, *};
 use sandbox_net::state::mentor::Request;
+pub(super) const BOUNDS: [f32; 4] = [10., 170., 235., 320.];
 const HEAD: [u8; 3] = [210, 115, 25];
 const GOLD: [u8; 3] = [234, 205, 140];
 const KINDS: [&str; 3] = ["EXP", "Blessing Time", "+1 Stone"];
@@ -53,7 +54,7 @@ impl View {
     pub(super) fn reward_buttons(&self) -> Buttons {
         let ui = &self.social_ui.guide;
         let mut b = vec![
-            (Action::MarketBackground, [10., 170., 235., 320.], ""),
+            (Action::MarketBackground, BOUNDS, ""),
             (
                 Action::Guide(CloseRewards),
                 [215., 179., 16., 16.],

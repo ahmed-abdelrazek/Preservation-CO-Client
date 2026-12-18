@@ -51,6 +51,21 @@ impl Renderer {
         });
         let pipeline = |depth_test: bool, depth_write: bool, blend: Blend| {
             let blend_state = match blend {
+                Blend::Npc(index) => {
+                    let (_, src_factor, dst_factor) = crate::npc::BLENDS[index];
+                    wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor,
+                            dst_factor,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                    }
+                }
                 Blend::Alpha => wgpu::BlendState::ALPHA_BLENDING,
                 Blend::Additive => wgpu::BlendState {
                     color: wgpu::BlendComponent {
@@ -121,9 +136,9 @@ impl Renderer {
                     entry_point: Some("vertex_main"),
                     compilation_options: Default::default(),
                     buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 24,
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
                         step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32],
+                        attributes: &wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32,3=>Float32],
                     })],
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -165,6 +180,7 @@ impl Renderer {
         let dest_additive = pipeline(true, false, Blend::DestAdditive);
         let alpha_dest = pipeline(true, false, Blend::AlphaDest);
         let inv_dest_inv_src = pipeline(true, false, Blend::InvDestInvSrc);
+        let npc_blends = std::array::from_fn(|i| pipeline(true, false, Blend::Npc(i)));
         let depth = depth(&device, &config);
         let vertex_capacity = 4096;
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -186,6 +202,7 @@ impl Renderer {
             map_effects: Vec::new(),
             hud: None,
             hud_foreground: false,
+            hud_communication: false,
             hud_tooltip: None,
             hud_drag: None,
             tooltip_revision: None,
@@ -203,15 +220,20 @@ impl Renderer {
             equipment_started: None,
             show_names: true,
             full_shadow: false,
-            hud_above_dialog: false,
+            npc_overlay: false,
             hero_level: 1,
-            hero_bounds: [f32::INFINITY; 4],
+            presented_view: None,
+            presented_actors: Vec::new(),
+            presented_ground: Vec::new(),
+            presented_npcs: Vec::new(),
+            presented_terrain: Vec::new(),
             world_cursor: None,
             minimap_visible: true,
             minimap_region: None,
             region_banner: None,
             autorun_effect: None,
             camera_pan: [0.0, 0.0],
+            camera_shake: [0.; 2],
             ko_display: None,
             speech: HashMap::new(),
             speech_last: 0,
@@ -236,6 +258,7 @@ impl Renderer {
             dest_additive,
             alpha_dest,
             inv_dest_inv_src,
+            npc_blends,
             depth,
             vertex_buffer,
             vertex_capacity,
@@ -271,6 +294,7 @@ impl Renderer {
         })
     }
     pub fn resize(&mut self, width: u32, height: u32) {
+        self.presented_view = None;
         if width == 0 || height == 0 {
             return;
         }
@@ -290,6 +314,9 @@ impl Renderer {
     pub fn set_scale(&mut self, scale: f64) {
         let scale = crate::display_scale::clamp_scale(scale) as f32;
         if scale != self.scale {
+            self.presented_view = None;
+            self.minimap_region_cached = None;
+            self.textures.remove("@minimap-region");
             // World labels are rasterized per scale; rebuild them on the next draw.
             self.textures.retain(|name, _| {
                 !(name.starts_with("@label")

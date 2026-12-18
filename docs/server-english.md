@@ -1,5 +1,110 @@
 # English text in the native reference lab
 
+## NPCs with different action IDs, December 18
+
+The second pass uses the 17 reviewed NPC pairs in
+`tools/localization/dialog-pairs.json`. Each pair lists corresponding
+operations and individual lines, in local then English order. Both SQL
+inputs must match the reviewed SHA-256 digests. To reproduce this pass
+from the preceding baseline, use a fresh private output directory.
+
+```powershell
+./scripts/windows/match-server-english.ps1 -Dialogs -Reference $enServer -Baseline private-validation/server-baseline/history-61768efef015d5af -Output private-validation/localization/dialog-replay
+```
+
+The matcher follows task0 through cq_task and traverses success, failure
+and menu links. It checks reachability and compares selected NPC operations
+such as skill grants, promotions and guild commands. Travel comparisons
+require matching maps, trailing flags and nearby tiles, with a separate
+allowance for different Market landing points. Reachability alone cannot
+prove two branches equivalent. The reviewed pairs and pinned inputs limit
+which rows can change. This is a display-data update using the existing
+2031/2032 handling documented in [protocol packets](protocol-packets.md).
+
+The 255 matched prompts, choices and input labels cover five Conductresses,
+the Guild Director, four trainers, weapon sockets, WuxingOven, the Market
+exit, lottery exit and marriage services. LadyLuck gets a name only because
+the English lottery charges 215 CPs and this server charges 27. FireBall
+retains the local level 50 requirement. Travel labels follow destinations.
+Each reply keeps its local link, each input keeps its limit and task,
+and adjacent prompt fragments concatenate with the spaces preserved.
+The baseline changes 98 prompt rows, 164 choices, eight input labels
+and 14 names. One prompt can span several rows.
+
+In particular, the local return paths from maps 1000, 1015 and 1020
+in cq_passway lead to map 1002 portal indices 1, 10 and 11. The associated
+cq_portal coordinates (69,473), (232,190) and (555,957) identify the
+Desert City, Bird Island and Ape City roads respectively. The English
+options at 299 and 298 label two of these roads differently. Preserve
+the local destinations and use the names supported by the local maps.
+
+Both baseline imports agreed on all 90 table fingerprints. The working
+database has an extra greeting fragment, a different crafting menu and
+some existing English names and choices. Its separate patch preserves
+the player-name substitutions and existing menu order. The database
+backup, per-field checks, inverse SQL and disposable copy are under
+`private-validation/localization/dialogs-deploy`.
+
+Comparison of 56,023 action rows and 660 NPC rows found changes only
+to 255 action text fields and 13 names. Both native table checks returned
+OK. All 268 values matched after restart. The NPC service reconnected
+to MsgServer and the original bridge was restarted. No player login or
+interactive dialog check was performed.
+
+## EnServer comparison and deployment, December 18
+
+The English reference is a different server configuration. The offline
+matcher reads selected tables in `zf.sql` and two INIs as data. It never
+executes the reference SQL or starts the reference binaries. Do not import
+its accounts, scripts, rates, monsters or map populations. Run a comparison
+with a new private destination and the local path to EnServer.
+
+```powershell
+./scripts/windows/match-server-english.ps1 -Reference $enServer -Output private-validation/localization/english-review
+```
+
+The default input is the current repository baseline. To reproduce the
+December 18 patch, add
+`-Baseline private-validation/server-baseline/history-8a0e9ca21d551ed5`.
+The original English dump had SHA-256
+`d2ec9666f894f4cc171947f59a31ac302459f0303fc75dd6de036a1aaf142273`.
+The tool writes candidates and counts. Only the pinned baseline SQL and
+reviewed comparison yield a patch, inverse SQL, before/after checks,
+the two replacement INIs and the list of accepted changes. Other inputs
+require a fresh review. Keep generated data in private-validation.
+
+| Display value | Changes | Match criteria |
+| --- | ---: | --- |
+| Static NPC names | 118 | Same role, appearance, map and tile. A changed ID requires a unique match on both sides. |
+| Dynamic NPC name | 1 | Same ID, role, appearance, map and tile |
+| Monster names | 59 | Same ID, type, lookface, level and life. Reviewed for naming collisions and quest references. |
+| Dialog text | 15 | Same action ID, type 101, data, next and failure links |
+| Options | 45 | Same checks for type 102 and the existing choice destination |
+| Action messages | 9 | Type 1010 with matching routing and parameters |
+| Resource messages | 57 | 50 En_Res.ini keys in Cn_Res.ini and seven StrRes.ini IDs |
+
+Monster spawn evidence was incomplete for these changes. The established
+canonical records and ambiguous Wraith quest names were retained. The
+reference has 10,620 actions versus 55,589 in the baseline. Action 1
+alone has a different type. Reject incompatible placeholders and numeric
+arguments. The review also excluded fragments, altered commands, links
+to websites and unrelated services. Existing English remains the fallback.
+The client retains the gate fee and pole input units for the English prompts.
+
+The old baseline is archived under the history path above. Both disposable
+SQL imports produced identical fingerprints for all 90 tables after
+normalization. Only four tables changed against the previous baseline.
+The stopped online server had five prior wording edits from gang to guild.
+Those exact old values were used for the working copy's preconditions and
+rollback. All 58,044 rows in its four tables were compared field by field.
+Native CHECK TABLE returned OK for all four, with previous unclean-close
+warnings on three. The offline copy was shut down cleanly before installing
+its four MyISAM data/index pairs and both INIs. The import receipt and
+player tables were left in place. The working backup and evidence are under
+`private-validation/localization/en18-deploy`. After startup all 247 SQL
+values and both resource hashes matched. NPC and game connectivity was
+checked without logging in. In-game delivery of each line remains unverified.
+
 The supplied native server has Chinese GBK/CP936 database strings. The English
 client in the en-US guest interprets many of those bytes through Windows-1252,
 producing the owner's unreadable names, dialogs and system messages. Installed

@@ -5,14 +5,14 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ffi::OsString, fs, path::Path};
 
 use crate::enums::npc_review::Value;
-type Row = BTreeMap<String, Value>;
-fn text(v: &Value) -> String {
+pub(crate) type Row = BTreeMap<String, Value>;
+pub(crate) fn text(v: &Value) -> String {
     match v {
         Value::Null => "NULL".into(),
         Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
     }
 }
-fn n(row: &Row, key: &str) -> Result<u32> {
+pub(crate) fn n(row: &Row, key: &str) -> Result<u32> {
     let value = text(row.get(key).ok_or("Missing NPC field")?);
     value
         .parse()
@@ -146,7 +146,7 @@ fn tuples(b: &[u8]) -> Result<Vec<Vec<Value>>> {
 fn unquote(s: &str) -> String {
     s.trim().trim_matches(['`', '"']).to_ascii_lowercase()
 }
-fn catalog(bytes: &[u8], table: &str) -> Result<Vec<Row>> {
+pub(crate) fn catalog(bytes: &[u8], table: &str) -> Result<Vec<Row>> {
     let mut schema = Vec::new();
     let mut in_schema = false;
     let mut result = Vec::new();

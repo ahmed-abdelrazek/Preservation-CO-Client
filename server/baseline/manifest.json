@@ -15,16 +15,16 @@
   "capturedUtc": "2026-12-01T21:09:41.0778321Z",
   "files": {
     "Cn_Res.ini": {
-      "bytes": 19063,
-      "sha256": "a3a2bd78cc8a6388e7d61f19db3a99d5e2d7f95e282a85e8e2d5003081c9e466"
+      "bytes": 19041,
+      "sha256": "5aa466cf18bfa74d71b9835efa711c09159316761ca775d0ad1fa17364f30b71"
     },
     "StrRes.ini": {
-      "bytes": 25395,
-      "sha256": "533b2a81606c3233ea1a2c6901643c177bae2ede26d486c6ae2c3a615558c1db"
+      "bytes": 25384,
+      "sha256": "5006d92b45fe437817f803ec22aee3cc4c9c463da7c040b91e253077483b1b29"
     },
     "cq.sql": {
-      "bytes": 5984917,
-      "sha256": "4645ce754f52550b4ab141c5426372da1591113462b0caabd56bf0b1b4fbb265"
+      "bytes": 5981100,
+      "sha256": "6fe819625ce1649b89674bfc9aea304c6673f469e739fa30f3befe4ab9ac18c5"
     },
     "native-lab-settings.json": {
       "bytes": 46,
@@ -50,10 +50,10 @@
   "playerPositionRepairCount": 0,
   "playerPositionRepairPending": false,
   "preservesPlayerData": true,
-  "refreshedFromManifestSha256": "d714a78773637acfaa47372f81f43669a72c4b6340ee516d8ec291edbc52dd9e",
+  "refreshedFromManifestSha256": "61768efef015d5afdb348b2fd6f72a3af391a0edf54d55efa225b0a4bd4c9600",
   "schema": 1,
   "serverSha256": "38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351",
-  "snapshotPreservedWithoutPatches": true,
+  "snapshotPreservedWithoutPatches": false,
   "sourceSnapshotSha256": "2a5f4102b23a4f325a890351561d4111ecb0783ecd9874101f9b8b20cca7b6db",
   "sqlRoundTripVerified": true,
   "tableCount": 90,
@@ -85,7 +85,7 @@
     ],
     "cq_action": [
       55589,
-      "564c0574c6732c4bbe57536ec34e00ca067fd6a9aa6a9d8932762799ccdf1a7f",
+      "8a3457c51d0ae3957090bb0946ed3183aa01ecb331935baf8413b1ad6e9bd309",
       "9e21e965ab36d922c55701a344485568d18245e24a7eda1d77c311c6a8e621d3"
     ],
     "cq_bonus": [
@@ -160,7 +160,7 @@
     ],
     "cq_dynanpc": [
       884,
-      "82d8d7030d377a08cb58994f3c2c1a689f34673d22384260e7502bc80108446f",
+      "6b50f2f6960b5ddff36be72f03573a6da1ba11b5cf22229fc12db52839747470",
       "5fa15a6a5b554f9cef0a2bb0f7ce1e27f60531345c2759467b8169d98c888e8f"
     ],
     "cq_enemy": [
@@ -275,12 +275,12 @@
     ],
     "cq_monstertype": [
       477,
-      "8269ad3c866d95382a15e9cc9243cdef0d92790f4e7aec8f7e4172f73270b24b",
+      "45065a8fda86765b50dc3bba2ccd777c36ba5bd3157e04f5b23350dbcc614f5d",
       "70039ec2b702cfe86a327e449d42ac729c2fe06e23d010e15de3ae6618f4adf8"
     ],
     "cq_npc": [
       659,
-      "43b7c484630d6e851355f8ba044d6538cecd077ec99f43d619cd6d2d38f68baa",
+      "9268fa0d73a2f7c5754e3ca82173b67afa58086e56c056298ec959188ab40a16",
       "c74a6f7599b40c6ad2376221fb3c36e69b684fa30e6a91dd47a69d38b487353f"
     ],
     "cq_passway": [
@@ -508,5 +508,15 @@
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "d2eed47f93e5ef5d707483f8edbb80ec484a4426e68273240bc43705748f41a5"
     ]
+  },
+  "englishReference": {
+    "baselineSql": "4645ce754f52550b4ab141c5426372da1591113462b0caabd56bf0b1b4fbb265",
+    "comparison": "489b96ce6375795c27c668665739ef680123b151ea60d3ed0c2503b72d91536a",
+    "count": 304
+  },
+  "englishDialogReference": {
+    "baselineSql": "deaa1accf4448534cf63b04cd0b7bc4a2a7e4b1c466fc051551cb6d6fa7cc6d3",
+    "comparison": "d2ec9666f894f4cc171947f59a31ac302459f0303fc75dd6de036a1aaf142273",
+    "count": 284
   }
 }

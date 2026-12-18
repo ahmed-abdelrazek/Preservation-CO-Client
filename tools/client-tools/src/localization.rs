@@ -418,6 +418,7 @@ fn chunks(text: &str, limit: usize) -> Result<Vec<String>> {
 
 pub use build::{build, events};
 mod build;
+pub(crate) mod reference;
 #[cfg(test)]
 #[path = "tests/localization.rs"]
 mod tests;

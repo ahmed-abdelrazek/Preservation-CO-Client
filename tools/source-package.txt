@@ -30,6 +30,7 @@ tools/video/Dockerfile
 tools/localization/Dockerfile
 tools/localization/translate.py
 tools/localization/english-overrides.json
+tools/localization/dialog-pairs.json
 tools/localization/entity-english.json
 tools/localization/monster-names.json
 tools/localization/system-english.ini

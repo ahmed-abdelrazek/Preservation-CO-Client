@@ -16,8 +16,8 @@ impl Drop for Credentials {
 }
 impl Credentials {
     pub fn clear(&mut self) {
-        self.account.fill(0);
-        self.password.fill(0);
+        crate::crypto::wipe_bytes(&mut self.account);
+        crate::crypto::wipe_bytes(&mut self.password);
         self.ready = false;
         self.pending = false;
     }

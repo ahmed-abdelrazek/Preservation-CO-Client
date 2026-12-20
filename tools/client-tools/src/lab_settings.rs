@@ -4,7 +4,7 @@
 use crate::Result;
 use std::ffi::OsString;
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 const WEAPON_SKILL_EXP_ADDR: u64 = 0x004d83b8;
 
 #[cfg(any(target_os = "linux", test))]

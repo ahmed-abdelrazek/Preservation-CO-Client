@@ -175,12 +175,7 @@ impl Session {
         }
         // Both Improve actions require a type-6 NPC (MsgServer 0x42cbe2).
         let pos = self.movement().ok_or("World is not ready")?.location;
-        if !self
-            .entities
-            .lock()
-            .map_err(|_| "Entity lock failed")?
-            .near_upgrade_npc(pos.x, pos.y)
-        {
+        if !super::lock(&self.entities, "Entity")?.near_upgrade_npc(pos.x, pos.y) {
             return Err("Move closer to the equipment upgrade NPC.".into());
         }
         let bytes = if uplevel {
@@ -302,10 +297,7 @@ impl Session {
                 return Err("Move closer to the warehouse".into());
             }
         }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let snapshot = state.snapshot().ok_or("Character not ready")?;
         if revision.is_some_and(|r| r != snapshot.revision) {
             return Err("Inventory changed; select the item again".into());

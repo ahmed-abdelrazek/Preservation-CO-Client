@@ -2,9 +2,7 @@ use super::*;
 impl Worker {
     pub(super) fn send(&self, mut bytes: Vec<u8>) -> Result<()> {
         let local_identity = if packet::word(&bytes, 2)? == 1101 {
-            self.movement
-                .lock()
-                .map_err(|_| "Movement lock failed")?
+            super::lock(&self.movement, "Movement")?
                 .snapshot
                 .map(|m| m.identity)
         } else {
@@ -26,10 +24,7 @@ impl Worker {
         output.cipher.encrypt(&mut bytes);
         output.stream.write_all(&bytes)?;
         if let Some(chat) = sent_chat {
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .sent_chat(chat)?;
+            super::lock(&self.state, "Character state")?.sent_chat(chat)?;
         }
         if let Some(event) = presentation {
             if matches!(event, crate::combat::Event::CastStarted { .. })
@@ -38,10 +33,7 @@ impl Worker {
                 movement.casting.sent(Instant::now());
                 movement.clear_social();
             }
-            self.entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?
-                .combat(event);
+            super::lock(&self.entities, "Entity state")?.combat(event);
         }
         Ok(())
     }
@@ -52,33 +44,19 @@ impl Worker {
             .map_or(0, |output| output.started.elapsed().as_millis() as u32)
     }
     pub(super) fn prune_out_of_range(&self) -> Result<()> {
-        let hero = self
-            .movement
-            .lock()
-            .map_err(|_| "Movement state lock failed")?
+        let hero = super::lock(&self.movement, "Movement state")?
             .snapshot
             .map(|s| [s.location.x, s.location.y]);
         let Some(hero) = hero else {
             return Ok(());
         };
         let viewing = {
-            let state = self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?;
+            let state = super::lock(&self.state, "Character state")?;
             (state.booth.open && !state.booth.own_booth).then_some(state.booth.booth_id)
         };
-        let contact = self
-            .dialog
-            .lock()
-            .map_err(|_| "Dialog lock failed")?
-            .view
-            .npc;
+        let contact = super::lock(&self.dialog, "Dialog")?.view.npc;
         let (gone, lost_contact) = {
-            let mut entities = self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?;
+            let mut entities = super::lock(&self.entities, "Entity state")?;
             entities.set_local_position(hero);
             entities.prune_out_of_range(hero);
             (
@@ -87,15 +65,9 @@ impl Worker {
             )
         };
         if lost_contact {
-            self.dialog
-                .lock()
-                .map_err(|_| "Dialog lock failed")?
-                .forget_npc(contact);
+            super::lock(&self.dialog, "Dialog")?.forget_npc(contact);
         }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         if gone == Some(state.booth.booth_id) && !state.booth.own_booth {
             state.set_booth(0, false, String::new());
         }
@@ -109,7 +81,7 @@ impl Worker {
     }
     pub(super) fn active(&self) -> Result<()> {
         if self.cancelled.load(Ordering::Relaxed) {
-            Err("Connection cancelled".into())
+            Err(crate::NetError::Cancelled)
         } else {
             Ok(())
         }
@@ -121,10 +93,7 @@ impl Worker {
         stream.set_read_timeout(Some(Duration::from_millis(100)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
         stream.set_nodelay(true)?;
-        let mut owned = self
-            .socket
-            .lock()
-            .map_err(|_| "Session socket lock failed")?;
+        let mut owned = super::lock(&self.socket, "Session socket")?;
         *owned = Some(stream.try_clone()?);
         drop(owned);
         self.active()?;

@@ -12,10 +12,7 @@ impl Worker {
         }
         if packet::word(packet, 2)? == 1015 && packet.get(8) == Some(&11) {
             let (cursor, rows) = crate::guild::member_page(packet)?;
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .guild_page(cursor, rows);
+            super::lock(&self.state, "Character state")?.guild_page(cursor, rows);
         } else if packet::word(packet, 2)? == 1015
             && matches!(packet.get(8), Some(3 | 6 | 10 | 21 | 22 | 26))
         {
@@ -24,47 +21,38 @@ impl Worker {
                 if let [mate] = msg.names.as_slice()
                     && let Some(hero) = character_info.as_mut().filter(|h| h.identity == msg.actor)
                 {
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
-                        .spouse(msg.actor, mate);
+                    super::lock(&self.state, "Character state")?.spouse(msg.actor, mate);
                     hero.mate.clone_from(mate);
                 }
             } else if msg.command == 26 {
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .whisper_profile(&msg.names);
+                super::lock(&self.state, "Character state")?.whisper_profile(&msg.names);
             } else if msg.command == 10 {
-                self.entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
+                super::lock(&self.entities, "Entity state")?
                     .combat(crate::combat::Event::RoleEffect(msg));
             } else if let Some(main) = msg.names.first().filter(|s| !s.is_empty()) {
                 let display = match msg.names.get(1).filter(|s| !s.is_empty()) {
                     Some(sub) => format!("{main} {sub}"),
                     None => main.clone(),
                 };
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .guild_string(msg.command, msg.actor, display);
+                super::lock(&self.state, "Character state")?.guild_string(
+                    msg.command,
+                    msg.actor,
+                    display,
+                );
             }
         } else if packet::word(packet, 2)? == 1022 {
             let interaction = crate::combat::Interaction::decode(packet)?;
             if interaction.kind == 8 {
-                let name = self
-                    .entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
+                let name = super::lock(&self.entities, "Entity state")?
                     .actor(interaction.actor)
                     .filter(|a| a.spawn.human())
                     .map(|a| a.spawn.name().to_owned());
                 if let Some(name) = name {
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
-                        .proposal(interaction.actor, interaction.target, &name);
+                    super::lock(&self.state, "Character state")?.proposal(
+                        interaction.actor,
+                        interaction.target,
+                        &name,
+                    );
                 }
                 return Ok(());
             }
@@ -75,7 +63,7 @@ impl Worker {
                 ));
             }
             if interaction.kind == 14 {
-                let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+                let mut movement = super::lock(&self.movement, "Movement")?;
                 if movement
                     .snapshot
                     .is_some_and(|s| s.identity == interaction.target)
@@ -83,30 +71,22 @@ impl Worker {
                     movement.invalidate_input();
                     drop(movement);
                     cancel_attacks(&self.repeat, &self.commands);
-                    self.chase.lock().map_err(|_| "Chase lock failed")?.take();
+                    super::lock(&self.chase, "Chase")?.take();
                 }
             }
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .combat(&interaction);
-            self.entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?
+            super::lock(&self.state, "Character state")?.combat(&interaction);
+            super::lock(&self.entities, "Entity state")?
                 .combat_on_map(map, crate::combat::Event::Interaction(interaction));
         } else if packet::word(packet, 2)? == 1105 {
             let mut spell = crate::combat::SpellEffect::decode(packet)?;
             {
-                let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+                let mut movement = super::lock(&self.movement, "Movement")?;
                 if movement.snapshot.is_some_and(|m| m.identity == spell.actor) {
                     spell.source_position = movement.snapshot.map(|m| m.destination());
                     movement.clear_social();
                 }
             }
-            let mut entities = self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?;
+            let mut entities = super::lock(&self.entities, "Entity state")?;
             if spell.source_position.is_none() {
                 spell.source_position = entities.actor(spell.actor).map(|a| a.position);
             }
@@ -117,36 +97,24 @@ impl Worker {
                 "1025 proficiency id={} level={} exp={}",
                 proficiency.identity, proficiency.level, proficiency.experience
             ));
-            self.state
-                .lock()
-                .map_err(|_| "Character lock failed")?
-                .proficiency(proficiency)?;
+            super::lock(&self.state, "Character")?.proficiency(proficiency)?;
         } else if packet::word(packet, 2)? == 1103 {
             let skill = crate::combat::Skill::decode(packet)?;
             crate::trace::line(format_args!(
                 "1103 skill id={} level={} exp={}",
                 skill.identity, skill.level, skill.experience
             ));
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .skill(skill)?;
+            super::lock(&self.state, "Character state")?.skill(skill)?;
         } else if packet::word(packet, 2)? == 1104 {
             let flush = crate::combat::FlushExp::decode(packet)?;
             crate::trace::line(format_args!(
                 "1104 flush_exp action={} id={} exp={}",
                 flush.action, flush.identity, flush.experience
             ));
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .flush_exp(flush);
+            super::lock(&self.state, "Character state")?.flush_exp(flush);
         } else if packet::word(packet, 2)? == 1017 {
             self.world_attributes(map, packet)?;
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?;
+            let mut state = super::lock(&self.state, "Character state")?;
             state.receive(packet)?;
             let leveled = state.take_level_up();
             if leveled {
@@ -159,23 +127,17 @@ impl Worker {
             }
             drop(state);
             if leveled && let Some(identity) = character_info.as_ref().map(|c| c.identity) {
-                self.entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .combat(crate::combat::Event::RoleEffect(
-                        crate::combat::RoleEffect {
-                            actor: identity,
-                            command: 10,
-                            names: vec![crate::state::LEVEL_UP_EFFECT.to_owned()],
-                            raw: Vec::new(),
-                        },
-                    ));
+                super::lock(&self.entities, "Entity state")?.combat(
+                    crate::combat::Event::RoleEffect(crate::combat::RoleEffect {
+                        actor: identity,
+                        command: 10,
+                        names: vec![crate::state::LEVEL_UP_EFFECT.to_owned()],
+                        raw: Vec::new(),
+                    }),
+                );
             }
         } else if matches!(packet::word(packet, 2)?, 2065..=2067) {
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .guide_packet(packet)?;
+            super::lock(&self.state, "Character state")?.guide_packet(packet)?;
         } else if packet::word(packet, 2)? == 2064 {
             if packet::word(packet, 4)? == 3
                 && character_info
@@ -183,16 +145,10 @@ impl Worker {
                     .is_some_and(|c| Some(c.identity) != packet::dword(packet, 8).ok())
             {
                 if let Some(peer) = crate::battle_power::Nobility::decode(packet)? {
-                    self.entities
-                        .lock()
-                        .map_err(|_| "Entity lock failed")?
-                        .peer_rank(peer.identity, peer.bonus);
+                    super::lock(&self.entities, "Entity")?.peer_rank(peer.identity, peer.bonus);
                 }
             } else {
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .nobility(packet)?;
+                super::lock(&self.state, "Character state")?.nobility(packet)?;
                 if packet::word(packet, 4)? == 1
                     && let Ok(mut q) = self.commands.lock()
                     && q.len() < 16
@@ -205,12 +161,8 @@ impl Worker {
             && packet::word(packet, 12)? == 5
             && matches!(packet::word(packet, 14)?, 25 | 26)
         {
-            let m = self
-                .movement
-                .lock()
-                .map_err(|_| "Movement lock failed")?
-                .snapshot;
-            let mut d = self.dialog.lock().map_err(|_| "Dialog lock failed")?;
+            let m = super::lock(&self.movement, "Movement")?.snapshot;
+            let mut d = super::lock(&self.dialog, "Dialog")?;
             d.placement = None;
             let face = packet::dword(packet, 8)?;
             if let Some(m) = m
@@ -232,22 +184,14 @@ impl Worker {
             && packet::word(packet, 12)? == 2
         {
             let id = packet::dword(packet, 4)?;
-            self.entities
-                .lock()
-                .map_err(|_| "Entity lock failed")?
-                .remove_npc(id);
-            self.dialog
-                .lock()
-                .map_err(|_| "Dialog lock failed")?
-                .forget_npc(id);
-            let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+            super::lock(&self.entities, "Entity")?.remove_npc(id);
+            super::lock(&self.dialog, "Dialog")?.forget_npc(id);
+            let mut state = super::lock(&self.state, "Character")?;
             if state.booth.open && state.booth.booth_id == id {
                 state.set_booth(0, false, String::new());
             }
         } else if packet::word(packet, 2)? == 2032 {
-            self.dialog
-                .lock()
-                .map_err(|_| "Dialog state lock failed")?
+            super::lock(&self.dialog, "Dialog state")?
                 .receive(crate::dialog::Message::decode(packet)?)?;
         } else if packet::word(packet, 2)? == 1014 {
             let spawn = crate::actors::Spawn::decode(packet)?;
@@ -256,25 +200,15 @@ impl Worker {
                 .is_none_or(|c| c.identity != spawn.identity)
             {
                 let guild = spawn.human().then_some(spawn.guild);
-                self.entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .spawn(spawn)?;
+                super::lock(&self.entities, "Entity state")?.spawn(spawn)?;
                 if let Some(id) = guild
-                    && self
-                        .state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
-                        .request_guild_name(id)
+                    && super::lock(&self.state, "Character state")?.request_guild_name(id)
                 {
                     self.send(crate::guild::SyndicatePacket::encode(6, id, None)?)?;
                 }
             }
         } else if packet::word(packet, 2)? == 1005 {
-            self.entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?
-                .walk(packet)?;
+            super::lock(&self.entities, "Entity state")?.walk(packet)?;
             self.prune_out_of_range()?;
         } else if packet::word(packet, 2)? == 2030
             || (packet::word(packet, 2)? == 1109
@@ -284,31 +218,19 @@ impl Worker {
             let (id, x, y) = (npc.identity, npc.x, npc.y);
             let gate = map == 1038 && npc.kind == 26;
             if map == 1038 && npc.kind == 10 {
-                self.dialog
-                    .lock()
-                    .map_err(|_| "Dialog lock failed")?
-                    .pole_update(&npc);
+                super::lock(&self.dialog, "Dialog")?.pole_update(&npc);
             }
-            let mut entities = self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?;
+            let mut entities = super::lock(&self.entities, "Entity state")?;
             let displaced = entities.displaced_guild(map, &npc);
             entities.world_npc(map, npc)?;
             if gate && let Some(face) = entities.gate_face(id) {
                 drop(entities);
-                self.dialog
-                    .lock()
-                    .map_err(|_| "Dialog lock failed")?
-                    .gate_update(id, x, y, face);
+                super::lock(&self.dialog, "Dialog")?.gate_update(id, x, y, face);
             } else if let Some(owner) = displaced {
                 drop(entities);
                 // The winner got a fund update in the lab. The losing guild
                 // needed a refresh. Never estimate the transfer from damage.
-                let ours = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
+                let ours = super::lock(&self.state, "Character state")?
                     .snapshot()
                     .and_then(|s| s.guild)
                     .is_some_and(|g| g.name.as_ref() == Some(&owner));
@@ -317,34 +239,22 @@ impl Worker {
                 }
             }
         } else if packet::word(packet, 2)? == 1106 {
-            let query = self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
+            let query = super::lock(&self.state, "Character state")?
                 .guild(crate::guild::Guild::decode(packet)?);
             if let Some(guild_id) = query {
                 self.send(crate::guild::SyndicatePacket::encode(6, guild_id, None)?)?;
             }
         } else if packet::word(packet, 2)? == 1016 {
             let weather = packet::Weather::decode(packet)?;
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .set_weather(weather);
+            super::lock(&self.state, "Character state")?.set_weather(weather);
         } else if packet::word(packet, 2)? == 1019 {
             let pkt = crate::friends::FriendPacket::decode(packet)?;
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .apply_friend(pkt);
+            super::lock(&self.state, "Character state")?.apply_friend(pkt);
         } else if packet::word(packet, 2)? == 2033 {
             let info = crate::friends::FriendInfo::decode(packet)?;
             let guild = info.guild_id;
             let query = {
-                let mut state = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?;
+                let mut state = super::lock(&self.state, "Character state")?;
                 state.apply_friend_info(info);
                 guild != 0 && state.request_guild_name(guild)
             };
@@ -352,33 +262,21 @@ impl Worker {
                 self.send(crate::guild::SyndicatePacket::encode(6, guild, None)?)?;
             }
         } else if packet::word(packet, 2)? == 2048 {
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .equip_lock_update(packet)?;
+            super::lock(&self.state, "Character state")?.equip_lock_update(packet)?;
         } else if packet::word(packet, 2)? == 2046 {
             let pkt = crate::friends::TradeBuddyPacket::decode(packet)?;
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .apply_trade_buddy(pkt);
+            super::lock(&self.state, "Character state")?.apply_trade_buddy(pkt);
         } else if packet::word(packet, 2)? == 2045 {
             packet::sized(packet, 2045, 20)?;
             match packet::word(packet, 4)? {
-                0 | 2 => self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .set_team_auto(true, packet[8] != 0),
-                1 => self
-                    .entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .actor_team(
-                        packet::dword(packet, 8)?,
-                        packet::dword(packet, 12)?,
-                        packet::dword(packet, 16)?,
-                    ),
+                0 | 2 => {
+                    super::lock(&self.state, "Character state")?.set_team_auto(true, packet[8] != 0)
+                }
+                1 => super::lock(&self.entities, "Entity state")?.actor_team(
+                    packet::dword(packet, 8)?,
+                    packet::dword(packet, 12)?,
+                    packet::dword(packet, 16)?,
+                ),
                 _ => {}
             }
         } else if packet::word(packet, 2)? == 1023 {
@@ -388,16 +286,10 @@ impl Worker {
                 .lock()
                 .ok()
                 .and_then(|e| e.actor(pkt.player_id).map(|a| a.spawn.name().to_owned()));
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .apply_team(pkt, sender_name);
+            super::lock(&self.state, "Character state")?.apply_team(pkt, sender_name);
         } else if packet::word(packet, 2)? == 1026 {
             let pkt = crate::team::TeamMemberPacket::decode(packet)?;
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .apply_team_members(pkt);
+            super::lock(&self.state, "Character state")?.apply_team_members(pkt);
         } else if packet::word(packet, 2)? == 1056 {
             let pkt = crate::trade::TradePacket::decode(packet)?;
             let partner = self.entities.lock().ok().and_then(|e| {
@@ -410,10 +302,7 @@ impl Worker {
                     )
                 })
             });
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?;
+            let mut state = super::lock(&self.state, "Character state")?;
             state.apply_trade(pkt, partner.as_ref().map(|p| p.0.clone()));
             if pkt.action == 3
                 && let Some((_, level, rank, look)) = partner
@@ -434,10 +323,7 @@ impl Worker {
             let id = pkt.param;
             let added = matches!(pkt.action, 7 | 9);
             let query = {
-                let mut state = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?;
+                let mut state = super::lock(&self.state, "Character state")?;
                 state.apply_syndicate(pkt);
                 added && state.request_relation_name(id)
             };
@@ -446,10 +332,7 @@ impl Worker {
             }
         } else if packet::word(packet, 2)? == 1108 {
             let item = crate::booth::BoothItem::decode(packet)?;
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .apply_booth_item(item);
+            super::lock(&self.state, "Character state")?.apply_booth_item(item);
         } else if packet::word(packet, 2)? == 1101 {
             let item = crate::ground::Item::decode(packet)?;
             crate::trace::line(format_args!(
@@ -457,44 +340,25 @@ impl Worker {
                 item.action, item.identity, item.kind, item.x, item.y
             ));
             if item.action == 3 {
-                self.entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .combat(crate::combat::Event::Pickup {
-                        actor: item.identity,
-                        position: [item.x, item.y],
-                    });
+                super::lock(&self.entities, "Entity state")?.combat(crate::combat::Event::Pickup {
+                    actor: item.identity,
+                    position: [item.x, item.y],
+                });
             }
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .ground(item)?;
+            super::lock(&self.state, "Character state")?.ground(item)?;
         } else if packet::word(packet, 2)? == 1102 {
-            self.state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .storage(packet)?;
+            super::lock(&self.state, "Character state")?.storage(packet)?;
         } else if packet::word(packet, 2)? == 1009 {
             let action = crate::items::Action::decode(packet)?;
             if action.kind == 27 {
-                self.telemetry
-                    .lock()
-                    .map_err(|_| "Telemetry lock failed")?
-                    .ping(action, Instant::now());
+                super::lock(&self.telemetry, "Telemetry")?.ping(action, Instant::now());
             } else {
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .item_action(action)?;
+                super::lock(&self.state, "Character state")?.item_action(action)?;
             }
         } else if packet::word(packet, 2)? == 1008 {
             if map == 700
                 && packet.len() == 48
-                && self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .lottery_duplicate(packet)
+                && super::lock(&self.state, "Character state")?.lottery_duplicate(packet)
             {
                 return Ok(());
             }
@@ -502,10 +366,7 @@ impl Worker {
             // Initial add/update records only. Observe-other-player records
             // must not become the local character's equipment.
             if [1, 3].contains(&item.mode) {
-                let lookup = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
+                let lookup = super::lock(&self.state, "Character state")?
                     .receive_owned_item(item.clone())?;
                 if let Some(request) = lookup {
                     self.send(request)?;
@@ -518,15 +379,9 @@ impl Worker {
                 }
                 items.insert(item.identity, item);
             } else if item.mode == 2 {
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .trade_partner_item(item);
+                super::lock(&self.state, "Character state")?.trade_partner_item(item);
             } else if item.mode == 4 {
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .inspected_item(item);
+                super::lock(&self.state, "Character state")?.inspected_item(item);
             }
         }
         // Other valid packet kinds are counted, never interpreted as a

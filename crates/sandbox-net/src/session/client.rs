@@ -82,18 +82,12 @@ impl Session {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("Connection is closed".into());
         }
-        let mut commands = self
-            .commands
-            .lock()
-            .map_err(|_| "Command queue lock failed")?;
+        let mut commands = super::lock(&self.commands, "Command queue")?;
         if commands.len() >= 16 {
             return Err("Command queue is full".into());
         }
-        let bytes = self
-            .creation
-            .lock()
-            .map_err(|_| "Creation state lock failed")?
-            .request(name, body, profession)?;
+        let bytes =
+            super::lock(&self.creation, "Creation state")?.request(name, body, profession)?;
         commands.push_back(bytes.into());
         Ok(())
     }

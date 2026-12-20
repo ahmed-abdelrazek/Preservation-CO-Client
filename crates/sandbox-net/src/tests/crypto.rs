@@ -30,3 +30,21 @@ fn native_key_bound_does_not_truncate_to_56_bytes() {
         initial.keyed(&key[..56]).unwrap().block([0; 8])
     );
 }
+#[test]
+fn volatile_wipe_helpers_clear_buffers_and_ciphers_drop_cleanly() {
+    let mut bytes = [0xA5_u8; 32];
+    wipe_bytes(&mut bytes);
+    assert!(bytes.iter().all(|&b| b == 0));
+
+    let mut words = [0xDEAD_BEEF_u32; 16];
+    wipe_words(&mut words);
+    assert!(words.iter().all(|&w| w == 0));
+
+    let cfb = Cfb {
+        cipher: Blowfish { words: [1; 1042] },
+        iv: [2; 8],
+        index: 3,
+    };
+    drop(cfb);
+    drop(AccountCipher::new(false));
+}

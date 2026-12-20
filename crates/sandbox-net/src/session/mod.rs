@@ -81,7 +81,7 @@ pub struct Login {
 }
 impl Drop for Login {
     fn drop(&mut self) {
-        self.packet.fill(0);
+        crypto::wipe_bytes(&mut self.packet);
     }
 }
 impl Login {
@@ -101,12 +101,12 @@ impl Login {
             || target.port() == 0
             || game_override.is_some_and(|a| a.port() == 0)
         {
-            password.fill(0);
+            crypto::wipe_bytes(&mut password);
             return Err("Enter an account/password and a valid server endpoint".into());
         }
         let mut secret = [0; 16];
         secret[..password.len()].copy_from_slice(&password);
-        password.fill(0);
+        crypto::wipe_bytes(&mut password);
         let mut bytes = [0; 52];
         bytes[..2].copy_from_slice(&52_u16.to_le_bytes());
         bytes[2..4].copy_from_slice(&1051_u16.to_le_bytes());
@@ -117,7 +117,7 @@ impl Login {
             ..Default::default()
         };
         creation.account[..account.len()].copy_from_slice(&account);
-        secret.fill(0);
+        crypto::wipe_bytes(&mut secret);
         bytes[36..36 + realm.len()].copy_from_slice(&realm);
         let mut realm_field = [0; 16];
         realm_field[..realm.len()].copy_from_slice(&realm);
@@ -179,6 +179,20 @@ impl From<Vec<u8>> for QueuedCommand {
     }
 }
 type Commands = Mutex<std::collections::VecDeque<QueuedCommand>>;
+
+/// Documented lock acquisition order shared between `Session` (UI thread) and
+/// `Worker` (network thread):
+/// `movement -> state -> dialog -> entities -> chase -> repeat -> intent -> commands -> portals -> grid -> creation -> telemetry -> socket`.
+/// Prefer short single-lock scopes; never hold two locks across unrelated
+/// operations or invert this order.
+pub(super) fn lock<'a, T>(
+    mutex: &'a Mutex<T>,
+    name: &'static str,
+) -> Result<std::sync::MutexGuard<'a, T>> {
+    mutex
+        .lock()
+        .map_err(|_| crate::NetError::LockPoisoned(name))
+}
 
 pub struct Session {
     repeat: Arc<Mutex<Option<crate::combat::Repeat>>>,
@@ -314,8 +328,7 @@ impl std::ops::Deref for Wiped {
 }
 impl Drop for Wiped {
     fn drop(&mut self) {
-        self.0.fill(0);
-        std::hint::black_box(&self.0);
+        crypto::wipe_bytes(&mut self.0);
     }
 }
 
@@ -329,7 +342,7 @@ fn exchange(greeting: &packet::Greeting) -> Result<(String, Wiped)> {
     let mut exponent = [0; 32];
     random(&mut exponent)?;
     let private = BigUint::from_bytes_be(&exponent) + BigUint::from(2_u8);
-    exponent.fill(0);
+    crypto::wipe_bytes(&mut exponent);
     let public = BigUint::from(5_u8).modpow(&private, &p);
     let minimal = Wiped(peer.modpow(&private, &p).to_bytes_be());
     if minimal.is_empty() || minimal.len() > 64 {

@@ -100,19 +100,11 @@ impl Training {
 }
 impl Worker {
     pub(super) fn training_preview(&self) -> Result<()> {
-        self.state
-            .lock()
-            .map_err(|_| "Character lock failed")?
-            .training = Training::default();
+        super::lock(&self.state, "Character")?.training = Training::default();
         self.send(request(3))
     }
     pub(super) fn training_response(&self, b: &[u8]) -> Result<()> {
-        let next = self
-            .state
-            .lock()
-            .map_err(|_| "Character lock failed")?
-            .training
-            .receive(b)?;
+        let next = super::lock(&self.state, "Character")?.training.receive(b)?;
         if let Some(bytes) = next {
             self.send(bytes)?;
         }
@@ -132,7 +124,7 @@ impl Session {
     }
     pub fn training_request(&self, offer: Option<Offer>) -> Result<()> {
         self.require_alive()?;
-        let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let mut state = super::lock(&self.state, "Character")?;
         let s = state.snapshot().ok_or("Character not ready")?;
         if s.trade.open || s.booth.own_booth {
             return Err("Finish trading before training.".into());

@@ -5,10 +5,7 @@ impl Worker {
             return Ok(());
         }
         let (flags, life, booth, facing, pk_mode) = {
-            let s = self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?;
+            let s = super::lock(&self.state, "Character state")?;
             (
                 s.status_flags(),
                 s.life(),
@@ -18,28 +15,19 @@ impl Worker {
             )
         };
         {
-            let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+            let mut movement = super::lock(&self.movement, "Movement")?;
             movement.set_status_flags(flags);
             movement.update_life(life);
             movement.vending(booth, facing);
         }
-        self.entities
-            .lock()
-            .map_err(|_| "Entity state lock failed")?
-            .set_local_flags(flags);
+        super::lock(&self.entities, "Entity state")?.set_local_flags(flags);
         let inactive = life != crate::movement::Life::Alive;
         if !inactive && booth.is_none() && !self.paused.load(Ordering::Relaxed) {
             let requests = {
-                let mut state = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?;
+                let mut state = super::lock(&self.state, "Character state")?;
                 let now = Instant::now();
                 if let Some(scan) = state.team_scan_due(now) {
-                    let entities = self
-                        .entities
-                        .lock()
-                        .map_err(|_| "Entity state lock failed")?;
+                    let entities = super::lock(&self.entities, "Entity state")?;
                     state.auto_requests(now, scan, entities.team_candidates())
                 } else {
                     Vec::new()
@@ -49,15 +37,9 @@ impl Worker {
                 self.send(request)?;
             }
         }
-        self.dialog
-            .lock()
-            .map_err(|_| "Dialog lock failed")?
-            .expire_contact(Instant::now());
+        super::lock(&self.dialog, "Dialog")?.expire_contact(Instant::now());
         let (xp_clear, ghost_request) = {
-            let mut state = self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?;
+            let mut state = super::lock(&self.state, "Character state")?;
             let now = Instant::now();
             state.expire_listings(now)?;
             state.expire_scores(now);
@@ -72,11 +54,7 @@ impl Worker {
             self.send(action.encode())?;
         }
         for _ in 0..16 {
-            let bytes = self
-                .commands
-                .lock()
-                .map_err(|_| "Command queue lock failed")?
-                .pop_front();
+            let bytes = super::lock(&self.commands, "Command queue")?.pop_front();
             let Some(QueuedCommand {
                 mut bytes,
                 dialog_revision,
@@ -88,13 +66,10 @@ impl Worker {
                 let movement = if inactive || self.paused.load(Ordering::Relaxed) {
                     None
                 } else {
-                    self.movement
-                        .lock()
-                        .map_err(|_| "Movement lock failed")?
-                        .snapshot
+                    super::lock(&self.movement, "Movement")?.snapshot
                 };
-                let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
-                let mut dialog = self.dialog.lock().map_err(|_| "Dialog lock failed")?;
+                let entities = super::lock(&self.entities, "Entity")?;
+                let mut dialog = super::lock(&self.dialog, "Dialog")?;
                 if !dialog.allow_write(revision, movement, &entities) {
                     continue;
                 }
@@ -107,20 +82,13 @@ impl Worker {
             };
             if matches!(kind, 1028 | 2036) || matches!(service, 19 | 20 | 28) {
                 let nearby = if matches!(service, 19 | 20) {
-                    let pos = self
-                        .movement
-                        .lock()
-                        .map_err(|_| "Movement lock failed")?
-                        .snapshot;
-                    let entities = self.entities.lock().map_err(|_| "Entity lock failed")?;
+                    let pos = super::lock(&self.movement, "Movement")?.snapshot;
+                    let entities = super::lock(&self.entities, "Entity")?;
                     pos.is_some_and(|m| entities.near_upgrade_npc(m.location.x, m.location.y))
                 } else {
                     true
                 };
-                let mut state = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?;
+                let mut state = super::lock(&self.state, "Character state")?;
                 if !nearby
                     || inactive
                     || booth.is_some()
@@ -139,19 +107,13 @@ impl Worker {
             if kind == 1010 && packet::word(&bytes, 22)? == 94 {
                 let id = packet::dword(&bytes, 8)?;
                 let mode = packet::dword(&bytes, 12)?;
-                let standing = self
-                    .movement
-                    .lock()
-                    .map_err(|_| "Movement lock failed")?
+                let standing = super::lock(&self.movement, "Movement")?
                     .snapshot
                     .is_some_and(|m| m.identity == id && m.step.is_none());
                 if mode > 1
                     || !standing
                     || self.paused.load(Ordering::Relaxed)
-                    || !self
-                        .state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
+                    || !super::lock(&self.state, "Character state")?
                         .snapshot()
                         .is_some_and(|s| s.can_revive(id, mode == 1, Instant::now()))
                 {
@@ -161,19 +123,12 @@ impl Worker {
             }
             if kind == 1022 && matches!(packet::word(&bytes, 20)?, 2 | 21 | 25) {
                 // Check plaintext before stamp_request encodes spell targets.
-                let snapshot = self
-                    .movement
-                    .lock()
-                    .map_err(|_| "Movement lock failed")?
-                    .snapshot;
+                let snapshot = super::lock(&self.movement, "Movement")?.snapshot;
                 let spell = packet::word(&bytes, 20)? == 21;
                 let target = packet::dword(&bytes, 12)?;
                 let skill = packet::word(&bytes, 24)?;
                 let valid = {
-                    let entities = self
-                        .entities
-                        .lock()
-                        .map_err(|_| "Entity state lock failed")?;
+                    let entities = super::lock(&self.entities, "Entity state")?;
                     snapshot.is_some_and(|s| {
                         if !entities.siege_permitted(s.location.map, target, pk_mode) {
                             return false;
@@ -187,22 +142,14 @@ impl Worker {
                 };
                 if !valid {
                     if spell {
-                        self.movement
-                            .lock()
-                            .map_err(|_| "Movement lock failed")?
-                            .casting
-                            .discard();
+                        super::lock(&self.movement, "Movement")?.casting.discard();
                     }
                     continue;
                 }
             }
             if kind == 1022 && packet::word(&bytes, 20)? == 21 {
-                let status = self
-                    .state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .snapshot();
-                let mut movement = self.movement.lock().map_err(|_| "Movement lock failed")?;
+                let status = super::lock(&self.state, "Character state")?.snapshot();
+                let mut movement = super::lock(&self.movement, "Movement")?;
                 if booth.is_some()
                     || inactive
                     || self.paused.load(Ordering::Relaxed)
@@ -223,10 +170,7 @@ impl Worker {
             }
             if kind == 1009 && matches!(packet::word(&bytes, 12)?, 21..=24 | 29) {
                 // Conquer 0x4bbf16 uses the sender's UID and the send clock.
-                let uid = self
-                    .movement
-                    .lock()
-                    .map_err(|_| "Movement lock failed")?
+                let uid = super::lock(&self.movement, "Movement")?
                     .snapshot
                     .ok_or("Missing booth sender")?
                     .identity;
@@ -257,21 +201,12 @@ impl Worker {
             self.paused.store(false, Ordering::Relaxed);
         }
         let packet = {
-            let mut state = self
-                .movement
-                .lock()
-                .map_err(|_| "Movement state lock failed")?;
-            let mut intent = self
-                .intent
-                .lock()
-                .map_err(|_| "Movement intent lock failed")?;
+            let mut state = super::lock(&self.movement, "Movement state")?;
+            let mut intent = super::lock(&self.intent, "Movement intent")?;
             let defer = matches!(
                 intent.as_ref(),
                 Some(crate::movement::Plan::Route { .. } | crate::movement::Plan::Jump { .. })
-            ) && self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?
+            ) && super::lock(&self.entities, "Entity state")?
                 .attack_active(Instant::now());
             let plan = if defer { None } else { intent.take() };
             drop(intent);
@@ -310,10 +245,7 @@ impl Worker {
                     )
                 } else {
                     if state.snapshot.is_some_and(|s| s.location.map == 1038) {
-                        let entities = self
-                            .entities
-                            .lock()
-                            .map_err(|_| "Entity state lock failed")?;
+                        let entities = super::lock(&self.entities, "Entity state")?;
                         state.check_gate(&entities);
                     }
                     state.advance(Instant::now(), self.timestamp())?
@@ -325,24 +257,16 @@ impl Worker {
         }
         self.prune_out_of_range()?;
         if inactive || booth.is_some() {
-            self.chase.lock().map_err(|_| "Chase lock failed")?.take();
-            self.repeat.lock().map_err(|_| "Attack lock failed")?.take();
+            super::lock(&self.chase, "Chase")?.take();
+            super::lock(&self.repeat, "Attack")?.take();
         } else {
             self.pump_chase()?;
             self.pump_attack()?;
         }
-        let active = self
-            .movement
-            .lock()
-            .map_err(|_| "Movement state lock failed")?
-            .snapshot;
+        let active = super::lock(&self.movement, "Movement state")?.snapshot;
         if let Some(hero) = active {
             if !self.paused.load(Ordering::Relaxed) {
-                let vendor = self
-                    .entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .due_hawk(Instant::now());
+                let vendor = super::lock(&self.entities, "Entity state")?.due_hawk(Instant::now());
                 if let Some(data) = vendor.filter(|id| *id != hero.identity) {
                     self.send(
                         packet::Action {
@@ -358,10 +282,7 @@ impl Worker {
                     )?;
                 }
             }
-            let ping = self
-                .telemetry
-                .lock()
-                .map_err(|_| "Telemetry lock failed")?
+            let ping = super::lock(&self.telemetry, "Telemetry")?
                 .poll_ping(Instant::now(), self.timestamp());
             if let Some(ping) = ping {
                 self.send(ping)?;

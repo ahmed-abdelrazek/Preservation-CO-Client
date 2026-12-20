@@ -2,6 +2,26 @@
 use crate::Result;
 use sha2::{Digest, Sha256};
 
+/// Overwrites every byte in `bytes` using volatile writes so the compiler
+/// cannot elide secret clearing on drop or error paths.
+pub(crate) fn wipe_bytes(bytes: &mut [u8]) {
+    for slot in bytes {
+        // SAFETY: `slot` is a valid, aligned, exclusively borrowed byte.
+        unsafe { std::ptr::write_volatile(slot, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Overwrites every word in `words` using volatile writes so the compiler
+/// cannot elide key-schedule clearing on drop.
+pub(crate) fn wipe_words(words: &mut [u32]) {
+    for slot in words {
+        // SAFETY: `slot` is a valid, aligned, exclusively borrowed word.
+        unsafe { std::ptr::write_volatile(slot, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
 /// File fingerprints use exactly two lowercase digits per byte.
 pub fn digest_hex(digest: sha2::digest::Output<Sha256>) -> String {
     use std::fmt::Write;
@@ -55,6 +75,11 @@ pub fn bootstrap(seed: &Blowfish) -> Result<Cfb> {
 pub struct Blowfish {
     pub words: [u32; 1042],
 }
+impl Drop for Blowfish {
+    fn drop(&mut self) {
+        wipe_words(&mut self.words);
+    }
+}
 impl Blowfish {
     fn f(&self, x: u32) -> u32 {
         let b = x.to_be_bytes();
@@ -104,6 +129,12 @@ pub struct Cfb {
     pub iv: [u8; 8],
     pub index: usize,
 }
+impl Drop for Cfb {
+    fn drop(&mut self) {
+        wipe_bytes(&mut self.iv);
+        self.index = 0;
+    }
+}
 impl Cfb {
     pub fn encrypt(&mut self, bytes: &mut [u8]) {
         for byte in bytes {
@@ -134,6 +165,12 @@ impl Cfb {
 pub struct AccountCipher {
     keys: [u8; 512],
     counter: u16,
+}
+impl Drop for AccountCipher {
+    fn drop(&mut self) {
+        wipe_bytes(&mut self.keys);
+        self.counter = 0;
+    }
 }
 impl AccountCipher {
     pub fn inverse(&mut self, bytes: &mut [u8]) {

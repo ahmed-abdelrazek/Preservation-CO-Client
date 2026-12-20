@@ -400,39 +400,35 @@ impl Movement {
         Ok(Some(packet))
     }
     pub fn receive(&mut self, action: Action, timestamp: u32) -> Result<Option<Vec<u8>>> {
-        let Some(snapshot) = self.snapshot else {
+        let Some(current) = self.snapshot.as_mut() else {
             return Ok(None);
         };
-        if action.identity != snapshot.identity && action.subtype != 74 {
+        if action.identity != current.identity && action.subtype != 74 {
             return Ok(None);
         }
         if action.subtype == 79 {
             if action.facing <= 7 {
-                self.snapshot
-                    .as_mut()
-                    .expect("active movement")
-                    .location
-                    .facing = action.facing;
+                current.location.facing = action.facing;
             }
             return Ok(None);
         }
         if action.subtype == 81 {
-            self.snapshot.as_mut().expect("active movement").social_echo = Some(action.data);
+            current.social_echo = Some(action.data);
             let motion = action.data & 0xffff;
             if motion == 100 {
-                self.snapshot.as_mut().expect("active movement").social = None;
+                current.social = None;
             } else if let Some(social) = crate::social::Social::from_id(motion)
-                && snapshot.social.is_none_or(|s| s.action != social)
+                && current.social.is_none_or(|s| s.action != social)
             {
-                self.snapshot.as_mut().expect("active movement").social = Some(SocialPose {
+                current.social = Some(SocialPose {
                     action: social,
                     started: Instant::now(),
-                    sequence: snapshot.sent,
+                    sequence: current.sent,
                     cool: None,
                 });
             }
             if motion == 230
-                && let Some(pose) = &mut self.snapshot.as_mut().expect("active movement").social
+                && let Some(pose) = &mut current.social
                 && pose.action == crate::social::Social::Cool
                 && pose.cool.is_none()
                 && (action.data >> 16) as u8 != 0
@@ -451,14 +447,14 @@ impl Movement {
             74 | 86 => [action.x, action.y],
             _ => return Ok(None),
         };
-        if action.subtype == 133 && snapshot.confirmed == Some(position) {
+        if action.subtype == 133 && current.confirmed == Some(position) {
             return Ok(None);
         }
         if action.subtype == 133
             && let Some(index) = self.jumps.iter().position(|to| *to == position)
         {
             self.jumps.drain(..=index);
-            self.snapshot.as_mut().expect("active movement").confirmed = Some(position);
+            current.confirmed = Some(position);
             return Ok(None);
         }
         self.route.clear();
@@ -466,7 +462,6 @@ impl Movement {
         self.jumps.clear();
         self.face = None;
         self.social = None;
-        let current = self.snapshot.as_mut().expect("active movement");
         current.location.x = position[0];
         current.location.y = position[1];
         if [74, 86].contains(&action.subtype) && action.facing <= 7 {
@@ -482,11 +477,11 @@ impl Movement {
             return Ok(Some(
                 Action {
                     timestamp,
-                    identity: snapshot.identity,
+                    identity: current.identity,
                     data: u32::from(position[0]) | (u32::from(position[1]) << 16),
                     x: 0,
                     y: 0,
-                    facing: snapshot.location.facing,
+                    facing: current.location.facing,
                     subtype: 138,
                 }
                 .encode(),

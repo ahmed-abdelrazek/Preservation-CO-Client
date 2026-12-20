@@ -232,7 +232,7 @@ pub(super) fn fixture_item_request(
             Err(error) if error.to_string() == "Inventory changed; select the item again" => {
                 continue;
             }
-            result => return result,
+            result => return Ok(result?),
         }
     }
     Err("Fixture inventory kept changing before submission".into())

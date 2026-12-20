@@ -72,7 +72,9 @@ fn client_packet(stream: &mut TcpStream, cipher: &mut Cfb) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 fn reference(root: &Path) -> Result<Blowfish> {
-    crypto::native_seed(&fs::read(root.join("assets/5065/Conquer.exe"))?)
+    Ok(crypto::native_seed(&fs::read(
+        root.join("assets/5065/Conquer.exe"),
+    )?)?)
 }
 fn gameplay_packet(stream: &mut TcpStream, rx: &mut Cfb, tx: &mut Cfb) -> Result<Vec<u8>> {
     for _ in 0..4 {

@@ -4,10 +4,7 @@ impl Session {
         self.require_alive()?;
         self.require_mobile()?;
         let movement = self.movement().ok_or("World is not ready")?;
-        if !self
-            .entities
-            .lock()
-            .map_err(|_| "Entity state lock failed")?
+        if !super::lock(&self.entities, "Entity state")?
             .attack_target(movement.location.map, target)
         {
             return Err("Target is no longer visible".into());
@@ -36,19 +33,13 @@ impl Session {
         self.require_mobile()?;
         let movement = self.movement().ok_or("World is not ready")?;
         if movement.location.map != 1036
-            || !self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?
+            || !super::lock(&self.entities, "Entity state")?
                 .actor(target)
                 .is_some_and(|a| a.spawn.human())
         {
             return Err("Select a nearby player in Market.".into());
         }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let status = state.snapshot().ok_or("Character is not ready")?;
         if accept
             && !matches!(status.pending_prompt,Some(crate::state::PendingPrompt::Proposal{id,..}) if id==target)
@@ -71,10 +62,7 @@ impl Session {
         if target == movement.identity || target == 0 {
             return Err("Invalid inspection target".into());
         }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         self.transaction(inspect_request(
             movement.identity,
             target,
@@ -116,10 +104,7 @@ impl Session {
         )
     }
     pub fn push_system_notice(&self, text: String) -> Result<()> {
-        self.state
-            .lock()
-            .map_err(|_| "Character state lock failed")?
-            .push_system_notice(text)
+        super::lock(&self.state, "Character state")?.push_system_notice(text)
     }
     pub fn cancel_attack(&self) {
         cancel_attacks(&self.repeat, &self.commands);
@@ -159,10 +144,7 @@ impl Session {
             return Err("Unsupported chase timing".into());
         }
         let movement = self.movement().ok_or("World is not ready")?;
-        if !self
-            .grid
-            .lock()
-            .map_err(|_| "Walk grid lock failed")?
+        if !super::lock(&self.grid, "Walk grid")?
             .as_ref()
             .is_some_and(|(map, _)| *map == movement.location.map)
         {
@@ -178,14 +160,11 @@ impl Session {
         chase.running = running;
         chase.durations = durations;
         {
-            let entities = self
-                .entities
-                .lock()
-                .map_err(|_| "Entity state lock failed")?;
+            let entities = super::lock(&self.entities, "Entity state")?;
             chase.repeating = repeating || entities.training_stake(movement.location.map, target);
             chase.reach = entities.attack_reach(movement.location.map, target, reach);
         }
-        *self.chase.lock().map_err(|_| "Chase lock failed")? = Some(chase);
+        *super::lock(&self.chase, "Chase")? = Some(chase);
         Ok(())
     }
     /// True while a chase (approaching or attacking) is still active.
@@ -219,10 +198,7 @@ impl Session {
         if duration < Duration::from_millis(100) || duration > Duration::from_secs(5) {
             return Err("Unsupported attack clip duration".into());
         }
-        self.entities
-            .lock()
-            .map_err(|_| "Entity state lock failed")?
-            .set_attack_duration(duration);
+        super::lock(&self.entities, "Entity state")?.set_attack_duration(duration);
         Ok(())
     }
     pub fn attack_busy(&self) -> bool {
@@ -241,13 +217,9 @@ impl Session {
         }
         self.attack(target)?;
         let movement = self.movement().ok_or("World is not ready")?;
-        let flags = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?
-            .status_flags();
+        let flags = super::lock(&self.state, "Character state")?.status_flags();
         let now = Instant::now();
-        *self.repeat.lock().map_err(|_| "Attack lock failed")? = Some(crate::combat::Repeat {
+        *super::lock(&self.repeat, "Attack")? = Some(crate::combat::Repeat {
             target,
             epoch: movement.epoch,
             map: movement.location.map,
@@ -285,12 +257,12 @@ impl Session {
             return Err("Cannot cast while dead".into());
         }
         // The HUD can still have the previous visibility snapshot after a despawn.
-        if !self
-            .entities
-            .lock()
-            .map_err(|_| "Entity state lock failed")?
-            .spell_target(movement.location.map, movement.identity, target, skill)
-        {
+        if !super::lock(&self.entities, "Entity state")?.spell_target(
+            movement.location.map,
+            movement.identity,
+            target,
+            skill,
+        ) {
             return Err("Target is no longer available.".into());
         }
         // Conquer.exe 0x4c4c9e explicitly centers Hercules on the caster.
@@ -300,7 +272,7 @@ impl Session {
             position
         };
         let bytes = crate::combat::cast(movement.identity, target, position, skill, learned.level)?;
-        let mut m = self.movement.lock().map_err(|_| "Movement lock failed")?;
+        let mut m = super::lock(&self.movement, "Movement")?;
         if m.snapshot
             .is_none_or(|current| current.epoch != movement.epoch)
         {

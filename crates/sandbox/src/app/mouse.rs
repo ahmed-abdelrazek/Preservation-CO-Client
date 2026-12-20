@@ -226,7 +226,7 @@ impl App {
                         self.queued_jump = None;
                         self.pending_attack = None;
                         session.stop();
-                        session.cast(
+                        Ok(session.cast(
                             skill,
                             target,
                             position,
@@ -236,7 +236,7 @@ impl App {
                                 .as_ref()
                                 .and_then(|s| self.world_ui.cast_requirements(s, skill))
                                 .ok_or("Skill unavailable")?,
-                        )
+                        )?)
                     });
                 if let Err(error) = result {
                     if let Some(status) = session.status(None)

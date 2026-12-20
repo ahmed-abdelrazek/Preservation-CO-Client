@@ -299,7 +299,12 @@ pub fn read_snapshot(input: &Path) -> Result<(World, serde_json::Value)> {
         },
         items: items
             .iter()
-            .map(|item| sandbox_net::packet::ItemInfo::decode(&raw(&item["rawHex"], 44)?))
+            .map(|item| {
+                Ok(sandbox_net::packet::ItemInfo::decode(&raw(
+                    &item["rawHex"],
+                    44,
+                )?)?)
+            })
             .collect::<Result<Vec<_>>>()?,
     };
     if world.location.facing > 7 {

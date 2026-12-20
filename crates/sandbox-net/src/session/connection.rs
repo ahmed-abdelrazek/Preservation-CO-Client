@@ -6,17 +6,14 @@ impl Worker {
             return Err("Cipher reference is too large".into());
         }
         let seed = crypto::native_seed(&std::fs::read(&reference)?)?;
-        self.telemetry
-            .lock()
-            .map_err(|_| "Telemetry lock failed")?
-            .reset();
+        super::lock(&self.telemetry, "Telemetry")?.reset();
         self.phase(Phase::ConnectingAccount)?;
         let mut account = self.connect(login.target)?;
         self.phase(Phase::Authenticating)?;
         let mut auth_tx = AccountCipher::new(false);
         auth_tx.inverse(&mut login.packet);
         account.write_all(&login.packet)?;
-        login.packet.fill(0);
+        crate::crypto::wipe_bytes(&mut login.packet);
         let mut auth_rx = AccountCipher::new(false);
         let account_deadline = Instant::now() + Duration::from_secs(15);
         let mut redirect = None;
@@ -25,10 +22,7 @@ impl Worker {
         for _ in 0..4 {
             let packet = self.account_packet(&mut account, &mut auth_rx, account_deadline)?;
             if packet::word(&packet, 2)? == 1033 {
-                self.telemetry
-                    .lock()
-                    .map_err(|_| "Telemetry lock failed")?
-                    .time(&packet, Instant::now())?;
+                super::lock(&self.telemetry, "Telemetry")?.time(&packet, Instant::now())?;
             } else {
                 redirect = Some(packet);
                 break;
@@ -39,17 +33,14 @@ impl Worker {
         let identity = packet::dword(&redirect, 4)?;
         let token = packet::dword(&redirect, 8)?;
         if identity == 0 {
-            return Err(format!("Login rejected by the account server (code {token})").into());
+            return Err(crate::NetError::Rejected { code: token });
         }
         let mut creation = login
             .creation
             .take()
             .ok_or("Missing creation credentials")?;
         creation.identity = identity;
-        *self
-            .creation
-            .lock()
-            .map_err(|_| "Creation state lock failed")? = creation;
+        *super::lock(&self.creation, "Creation state")? = creation;
         let ip = std::str::from_utf8(packet::fixed(&redirect, 12)?)?.parse::<IpAddr>()?;
         let game_address = match login.game_override {
             Some(address) => address,
@@ -129,11 +120,7 @@ impl Worker {
         let mut creation_request_started: Option<Instant> = None;
         loop {
             // Irrelevant packets must not extend the initialization deadline.
-            let pending_creation = self
-                .creation
-                .lock()
-                .map_err(|_| "Creation state lock failed")?
-                .pending;
+            let pending_creation = super::lock(&self.creation, "Creation state")?.pending;
             let first_admission = entry.is_none()
                 && !pending_creation
                 && creation_started.is_none()
@@ -151,25 +138,12 @@ impl Worker {
             };
             let packet = match self.game_packet(&mut game, &mut rx, deadline) {
                 Ok(packet) => packet,
-                Err(error)
-                    if first_admission
-                        && error.downcast_ref::<std::io::Error>().is_some_and(|e| {
-                            matches!(
-                                e.kind(),
-                                std::io::ErrorKind::TimedOut
-                                    | std::io::ErrorKind::UnexpectedEof
-                                    | std::io::ErrorKind::ConnectionReset
-                            )
-                        }) =>
-                {
+                Err(error) if first_admission && error.is_retryable_io() => {
                     self.active()?;
                     self.output.borrow_mut().take();
                     let _ = game.shutdown(Shutdown::Both);
                     let next = {
-                        let mut credentials = self
-                            .creation
-                            .lock()
-                            .map_err(|_| "Creation state lock failed")?;
+                        let mut credentials = super::lock(&self.creation, "Creation state")?;
                         let next = login.fresh_admission(&credentials, false);
                         credentials.clear();
                         next
@@ -188,10 +162,7 @@ impl Worker {
             if packet::word(&packet, 2)? == 1004 && entry.is_none() {
                 let talk = crate::creation::Talk::decode(&packet)?;
                 if talk.system() && [2100, 2101].contains(&talk.channel) {
-                    let mut creation = self
-                        .creation
-                        .lock()
-                        .map_err(|_| "Creation state lock failed")?;
+                    let mut creation = super::lock(&self.creation, "Creation state")?;
                     if talk.channel == 2101
                         && talk.message == "NEW_ROLE"
                         && !creation.ready
@@ -229,10 +200,7 @@ impl Worker {
                     }
                 }
             } else if packet::word(&packet, 2)? == 1033 {
-                self.telemetry
-                    .lock()
-                    .map_err(|_| "Telemetry lock failed")?
-                    .time(&packet, Instant::now())?;
+                super::lock(&self.telemetry, "Telemetry")?.time(&packet, Instant::now())?;
             } else if packet::word(&packet, 2)? == 1012 {
                 if let Some(character) = &character_info {
                     let (name_gbk, _, _) = encoding_rs::GBK.encode(&character.name);
@@ -249,50 +217,30 @@ impl Worker {
                     self.send(reply)?;
                 }
             } else if matches!(packet::word(&packet, 2)?, 1111 | 2050 | 2051) {
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .communication(&packet)?;
+                super::lock(&self.state, "Character state")?.communication(&packet)?;
             } else if packet::word(&packet, 2)? == 1004 {
                 let mut talk = crate::creation::Talk::decode(&packet)?;
                 talk.message = talk.message.replace('~', " ");
                 if talk.channel == 2104 {
-                    let mut state = self
-                        .state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?;
+                    let mut state = super::lock(&self.state, "Character state")?;
                     if !state.local_hawk(&talk) && !state.blocked_hawk(&talk.sender) {
                         drop(state);
-                        self.entities
-                            .lock()
-                            .map_err(|_| "Entity lock failed")?
-                            .hawk(&talk.sender, talk.message);
+                        super::lock(&self.entities, "Entity")?.hawk(&talk.sender, talk.message);
                     }
                 } else {
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
+                    super::lock(&self.state, "Character state")?
                         .received_chat(talk, packet::word(&packet, 10)?)?;
                 }
             } else if packet::word(&packet, 2)? == 1006 {
-                self.creation
-                    .lock()
-                    .map_err(|_| "Creation state lock failed")?
-                    .clear();
+                super::lock(&self.creation, "Creation state")?.clear();
                 creation_started = None;
                 if entry.is_some() {
                     return Err("Duplicate initial character data".into());
                 }
                 let character = packet::user_info(&packet)?;
-                self.state
-                    .lock()
-                    .map_err(|_| "Character state lock failed")?
-                    .initialize(character.clone())?;
+                super::lock(&self.state, "Character state")?.initialize(character.clone())?;
                 let identity = character.identity;
-                self.entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .set_local_identity(identity);
+                super::lock(&self.entities, "Entity state")?.set_local_identity(identity);
                 character_info = Some(character.clone());
                 self.phase(Phase::CharacterReceived)?;
                 self.sender
@@ -313,10 +261,7 @@ impl Worker {
                 let action = packet::Action::decode(&packet)?;
                 if matches!(action.subtype, 101 | 106) {
                     if let Some(loc) = entry.as_ref().and_then(|e| e.location) {
-                        self.state
-                            .lock()
-                            .map_err(|_| "Character state lock failed")?
-                            .team_location(loc.map, action);
+                        super::lock(&self.state, "Character state")?.team_location(loc.map, action);
                     }
                     continue;
                 }
@@ -324,10 +269,7 @@ impl Worker {
                     self.booth_update(action)?;
                 }
                 if matches!(action.subtype, 109 | 110) {
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character lock failed")?
-                        .forget(action);
+                    super::lock(&self.state, "Character")?.forget(action);
                 }
                 if let Some(entry) = &mut entry
                     && entry.expected == 130
@@ -349,46 +291,25 @@ impl Worker {
                     self.portal_deadline
                         .replace(Some(Instant::now() + TRANSFER_PAUSE_LIMIT));
                     {
-                        let mut movement = self
-                            .movement
-                            .lock()
-                            .map_err(|_| "Movement state lock failed")?;
+                        let mut movement = super::lock(&self.movement, "Movement state")?;
                         self.paused.store(true, Ordering::Relaxed);
                         movement.transfer(location);
                     }
-                    self.intent
-                        .lock()
-                        .map_err(|_| "Movement intent lock failed")?
-                        .take();
-                    self.commands
-                        .lock()
-                        .map_err(|_| "Command queue lock failed")?
-                        .clear();
-                    *self.chase.lock().map_err(|_| "Chase lock failed")? = None;
-                    *self.grid.lock().map_err(|_| "Walk grid lock failed")? = None;
-                    self.dialog
-                        .lock()
-                        .map_err(|_| "Dialog state lock failed")?
-                        .clear();
+                    super::lock(&self.intent, "Movement intent")?.take();
+                    super::lock(&self.commands, "Command queue")?.clear();
+                    *super::lock(&self.chase, "Chase")? = None;
+                    *super::lock(&self.grid, "Walk grid")? = None;
+                    super::lock(&self.dialog, "Dialog state")?.clear();
                     {
-                        let mut state = self
-                            .state
-                            .lock()
-                            .map_err(|_| "Character state lock failed")?;
+                        let mut state = super::lock(&self.state, "Character state")?;
                         state.clear_team_locations();
                         state.clear_scores();
                         state.clear_proposal();
                         state.storage_clear();
                         state.training = Default::default();
                     }
-                    self.entities
-                        .lock()
-                        .map_err(|_| "Entity state lock failed")?
-                        .clear();
-                    let snapshot = self
-                        .state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
+                    super::lock(&self.entities, "Entity state")?.clear();
+                    let snapshot = super::lock(&self.state, "Character state")?
                         .snapshot()
                         .ok_or("Missing character state")?;
                     self.sender
@@ -400,14 +321,8 @@ impl Worker {
                         .map_err(|_| "Session event queue unavailable")?;
                     continue;
                 }
-                self.entities
-                    .lock()
-                    .map_err(|_| "Entity state lock failed")?
-                    .action(action);
-                let acknowledgement = self
-                    .movement
-                    .lock()
-                    .map_err(|_| "Movement state lock failed")?
+                super::lock(&self.entities, "Entity state")?.action(action);
+                let acknowledgement = super::lock(&self.movement, "Movement state")?
                     .receive(action, self.timestamp())?;
                 if action.subtype == 108 && acknowledgement.is_some() {
                     cancel_attacks(&self.repeat, &self.commands);
@@ -426,18 +341,9 @@ impl Worker {
                 }
                 if action.subtype == 132 {
                     crate::trace::line(format_args!("1010/132 despawn id={}", action.identity));
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
-                        .dismiss_proposer(action.identity);
-                    self.entities
-                        .lock()
-                        .map_err(|_| "Entity state lock failed")?
-                        .remove(action.identity);
-                    self.dialog
-                        .lock()
-                        .map_err(|_| "Dialog lock failed")?
-                        .forget_npc(action.identity);
+                    super::lock(&self.state, "Character state")?.dismiss_proposer(action.identity);
+                    super::lock(&self.entities, "Entity state")?.remove(action.identity);
+                    super::lock(&self.dialog, "Dialog")?.forget_npc(action.identity);
                 }
                 if action.subtype == 126 && action.data == 44 {
                     self.training_preview()?;
@@ -450,14 +356,8 @@ impl Worker {
                     _ => None,
                 };
                 if let Some(dialog) = open_dialog {
-                    self.dialog
-                        .lock()
-                        .map_err(|_| "Dialog state lock failed")?
-                        .clear();
-                    self.state
-                        .lock()
-                        .map_err(|_| "Character state lock failed")?
-                        .set_open_dialog(dialog);
+                    super::lock(&self.dialog, "Dialog state")?.clear();
+                    super::lock(&self.state, "Character state")?.set_open_dialog(dialog);
                 }
                 self.prune_out_of_range()?;
                 if let Some(entry) = &mut entry
@@ -465,9 +365,7 @@ impl Worker {
                 {
                     self.send(entry.request(started).encode())?;
                     if entry.expected == 130 {
-                        self.movement
-                            .lock()
-                            .map_err(|_| "Movement state lock failed")?
+                        super::lock(&self.movement, "Movement state")?
                             .activate(entry.identity, entry.location.ok_or("Missing server map")?);
                         self.phase(Phase::WorldReceived)?;
                         self.sender
@@ -476,10 +374,7 @@ impl Worker {
                                     .clone()
                                     .ok_or("Missing character data")?,
                                 location: entry.location.ok_or("Missing server map")?,
-                                items: self
-                                    .state
-                                    .lock()
-                                    .map_err(|_| "Character state lock failed")?
+                                items: super::lock(&self.state, "Character state")?
                                     .snapshot()
                                     .ok_or("Missing character state")?
                                     .items,

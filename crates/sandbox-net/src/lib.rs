@@ -10,6 +10,7 @@ pub mod crypto;
 pub mod dialog;
 pub mod entities;
 pub mod enums;
+pub mod error;
 pub mod friends;
 pub mod ground;
 pub mod guild;
@@ -28,4 +29,5 @@ pub mod trace;
 pub mod trade;
 pub mod warehouse;
 
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub use error::NetError;
+pub type Result<T> = std::result::Result<T, NetError>;

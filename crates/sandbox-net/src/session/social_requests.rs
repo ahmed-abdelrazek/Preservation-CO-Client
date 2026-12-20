@@ -10,7 +10,7 @@ fn lock_packet(id: u32, unlock: bool) -> Vec<u8> {
 impl Session {
     pub fn change_item_lock(&self, expected: &packet::ItemInfo) -> Result<()> {
         self.require_alive()?;
-        let state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let state = super::lock(&self.state, "Character")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         if expected.identity == 0
             || expected.slot != 0
@@ -80,10 +80,7 @@ impl Session {
         Ok(())
     }
     pub fn promote_broadcast(&self, p: crate::communication::Promotion) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         self.transaction(p.packet(
             s.character.identity,
@@ -95,10 +92,7 @@ impl Session {
         Ok(())
     }
     pub fn broadcast_queue(&self, mine: bool, index: u32) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         self.transaction(crate::communication::query(mine, index))?;
         // A silent or empty reply must not leave a previous page actionable.
         state.invalidate_queue();
@@ -128,13 +122,7 @@ impl Session {
             return Err("Guild officer permission required.".into());
         }
         if channel == 2104 {
-            if !self
-                .state
-                .lock()
-                .map_err(|_| "Character state lock failed")?
-                .booth
-                .own_booth
-            {
+            if !super::lock(&self.state, "Character state")?.booth.own_booth {
                 return Err("Your booth is closed.".into());
             }
             crate::booth::validate_hawk(message)?;
@@ -192,10 +180,7 @@ impl Session {
     }
     pub fn guide(&self, request: crate::state::mentor::Request) -> Result<()> {
         use crate::state::mentor::Request;
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         let mut packets = request.packets(&s)?;
         if matches!(request, Request::Claim(_)) {
@@ -285,10 +270,7 @@ impl Session {
         )
     }
     pub fn set_team_auto(&self, invite: bool, enabled: bool) -> Result<()> {
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         if invite {
             if !s.team.is_leader(s.character.identity) {
@@ -303,10 +285,7 @@ impl Session {
     }
     pub fn team_action(&self, action: u32, player_id: u32) -> Result<()> {
         use crate::state::PendingPrompt;
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         let hero = s.character.identity;
         let leader = s.team.is_leader(hero);
@@ -397,10 +376,7 @@ impl Session {
         } else {
             param
         };
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let s = state.snapshot().ok_or("Character not ready")?;
         let other = param != 0 && param != s.character.identity;
         let g = s.guild.as_ref();

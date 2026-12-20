@@ -15,12 +15,7 @@ impl Session {
             crate::movement::Plan::Social { .. }
                 | crate::movement::Plan::Stop { .. }
                 | crate::movement::Plan::Face { .. }
-        ) && self
-            .state
-            .lock()
-            .map_err(|_| "Character lock failed")?
-            .booth
-            .own_booth
+        ) && super::lock(&self.state, "Character")?.booth.own_booth
         {
             return Ok(false);
         }
@@ -49,20 +44,14 @@ impl Session {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("Connection is closed".into());
         }
-        let state = self
-            .movement
-            .lock()
-            .map_err(|_| "Movement state lock failed")?;
+        let state = super::lock(&self.movement, "Movement state")?;
         if !state
             .snapshot
             .is_some_and(|snapshot| plan.matches(snapshot))
         {
             return Ok(false);
         }
-        *self
-            .intent
-            .lock()
-            .map_err(|_| "Movement intent lock failed")? = Some(plan);
+        *super::lock(&self.intent, "Movement intent")? = Some(plan);
         Ok(true)
     }
     pub fn dialog(&self) -> crate::dialog::Snapshot {
@@ -81,10 +70,7 @@ impl Session {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("The game session has ended".into());
         }
-        let mut queue = self
-            .commands
-            .lock()
-            .map_err(|_| "Command queue lock failed")?;
+        let mut queue = super::lock(&self.commands, "Command queue")?;
         if queue.len() + packets.len() > 16 {
             return Err("Too many pending interactions".into());
         }
@@ -117,7 +103,7 @@ impl Session {
         self.require_alive()?;
         self.require_mobile()?;
         let m = self.movement().ok_or("World not ready")?;
-        let mut d = self.dialog.lock().map_err(|_| "Dialog lock failed")?;
+        let mut d = super::lock(&self.dialog, "Dialog")?;
         if d.placement != Some(token) || !token.current(m) {
             return Err("Placement is no longer active.".into());
         }
@@ -145,7 +131,7 @@ impl Session {
         if self.paused.load(Ordering::Relaxed) {
             return Err("Wait for the map transition".into());
         }
-        let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
+        let mut dialog = super::lock(&self.dialog, "Dialog state")?;
         let revision = dialog.view.revision.wrapping_add(1);
         self.enqueue(vec![crate::dialog::contact(npc)?], Some(revision))?;
         dialog.begin(npc, state.epoch);
@@ -175,7 +161,7 @@ impl Session {
                 return Err("Move closer and talk to the NPC again.".into());
             }
         }
-        let mut dialog = self.dialog.lock().map_err(|_| "Dialog state lock failed")?;
+        let mut dialog = super::lock(&self.dialog, "Dialog state")?;
         let mut next = dialog.clone();
         let bytes = if link == 255 {
             next.cancel(revision)?
@@ -214,18 +200,12 @@ impl Session {
         )
     }
     pub fn configure_portals(&self, map: u32, points: Vec<[u16; 2]>) -> Result<bool> {
-        let movement = self
-            .movement
-            .lock()
-            .map_err(|_| "Movement state lock failed")?;
+        let movement = super::lock(&self.movement, "Movement state")?;
         let state = movement.snapshot.ok_or("World is not ready")?;
         if state.location.map != map {
             return Ok(false);
         }
-        self.portals
-            .lock()
-            .map_err(|_| "Portal state lock failed")?
-            .configure(state, points)?;
+        super::lock(&self.portals, "Portal state")?.configure(state, points)?;
         self.paused.store(false, Ordering::Relaxed);
         Ok(true)
     }

@@ -4,17 +4,14 @@ use crate::{booth, trade};
 impl Worker {
     pub(super) fn booth_update(&self, a: packet::Action) -> Result<()> {
         if matches!(a.subtype, 111 | 113)
-            && self
-                .movement
-                .lock()
-                .map_err(|_| "Movement lock failed")?
+            && super::lock(&self.movement, "Movement")?
                 .snapshot
                 .is_none_or(|m| m.identity != a.identity)
         {
             return Ok(());
         }
         let owner = {
-            let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+            let mut state = super::lock(&self.state, "Character")?;
             state.booth_action(a);
             let b = &state.booth;
             if !matches!(a.subtype, 111 | 113) || !b.own_booth || b.booth_id != a.data {
@@ -24,22 +21,13 @@ impl Worker {
         };
         // The accepted stall and its spawn share the server-assigned ID.
         // Preserve any complete 2030 that already arrived.
-        self.entities
-            .lock()
-            .map_err(|_| "Entity lock failed")?
-            .ensure_booth(a, owner)?;
+        super::lock(&self.entities, "Entity")?.ensure_booth(a, owner)?;
         Ok(())
     }
 }
 impl Session {
     pub(super) fn require_mobile(&self) -> Result<()> {
-        if self
-            .state
-            .lock()
-            .map_err(|_| "Character lock failed")?
-            .booth
-            .own_booth
-        {
+        if super::lock(&self.state, "Character")?.booth.own_booth {
             return Err("Leave your booth first.".into());
         }
         Ok(())
@@ -59,7 +47,7 @@ impl Session {
         if action != 2 {
             self.require_alive()?;
         }
-        let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let mut state = super::lock(&self.state, "Character")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         let t = &s.trade;
         match action {
@@ -85,7 +73,7 @@ impl Session {
     }
     pub fn trade_funds(&self, silver: u32, cp: u32) -> Result<()> {
         self.require_alive()?;
-        let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let mut state = super::lock(&self.state, "Character")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         if !s.trade.open || s.trade.own_accepted || (silver == 0 && cp == 0) {
             return Err("Check your trade offer.".into());
@@ -107,10 +95,7 @@ impl Session {
             }
         }
         self.cancel_attack();
-        let mut queue = self
-            .commands
-            .lock()
-            .map_err(|_| "Command queue lock failed")?;
+        let mut queue = super::lock(&self.commands, "Command queue")?;
         if self.cancelled.load(Ordering::Relaxed)
             || self.paused.load(Ordering::Relaxed)
             || queue.len() + pending.len() > 16
@@ -161,10 +146,7 @@ impl Session {
             ..setup
         };
         self.cancel_attack();
-        let mut queue = self
-            .commands
-            .lock()
-            .map_err(|_| "Command queue lock failed")?;
+        let mut queue = super::lock(&self.commands, "Command queue")?;
         if self.cancelled.load(Ordering::Relaxed)
             || self.paused.load(Ordering::Relaxed)
             || queue.len() > 14
@@ -177,15 +159,10 @@ impl Session {
     }
     pub fn booth_query(&self, id: u32, name: String) -> Result<()> {
         self.require_alive()?;
-        if !self
-            .entities
-            .lock()
-            .map_err(|_| "Entity lock failed")?
-            .visible_booth(id)
-        {
+        if !super::lock(&self.entities, "Entity")?.visible_booth(id) {
             return Err("The booth is no longer nearby.".into());
         }
-        let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let mut state = super::lock(&self.state, "Character")?;
         if state.trade.open || state.booth.own_booth || id == 0 {
             return Err("Close the current trade or booth first.".into());
         }
@@ -194,7 +171,7 @@ impl Session {
         Ok(())
     }
     pub fn booth_close(&self) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let mut state = super::lock(&self.state, "Character")?;
         if state.booth.own_booth {
             let identity = state
                 .snapshot()
@@ -218,10 +195,7 @@ impl Session {
         state.set_booth(0, false, String::new());
         drop(state);
         if let Some(id) = remove {
-            self.entities
-                .lock()
-                .map_err(|_| "Entity lock failed")?
-                .remove_npc(id);
+            super::lock(&self.entities, "Entity")?.remove_npc(id);
         }
         Ok(())
     }
@@ -234,7 +208,7 @@ impl Session {
         }) {
             return Err("The booth is no longer nearby.".into());
         }
-        let state = self.state.lock().map_err(|_| "Character lock failed")?;
+        let state = super::lock(&self.state, "Character")?;
         let b = &state.booth;
         if !b.open || b.own_booth || b.booth_id != item.owner_id || !b.items.contains(item) {
             return Err("This listing changed. Review it again.".into());
@@ -253,16 +227,8 @@ impl Session {
         self.require_alive()?;
         if matches!(action, 22 | 29) {
             let m = self.movement().ok_or("World is not ready")?;
-            let own = self
-                .state
-                .lock()
-                .map_err(|_| "Character lock failed")?
-                .booth
-                .booth_id;
-            if self
-                .entities
-                .lock()
-                .map_err(|_| "Entity lock failed")?
+            let own = super::lock(&self.state, "Character")?.booth.booth_id;
+            if super::lock(&self.entities, "Entity")?
                 .mat_conflict(own, [m.location.x, m.location.y])
             {
                 return Err(
@@ -271,10 +237,7 @@ impl Session {
                 );
             }
         }
-        let mut state = self
-            .state
-            .lock()
-            .map_err(|_| "Character state lock failed")?;
+        let mut state = super::lock(&self.state, "Character state")?;
         let s = state.snapshot().ok_or("Character is not ready")?;
         let b = &s.booth;
         let listed = b.items.iter().any(|i| i.item_id == identity);

@@ -419,3 +419,19 @@ fn stun_stop_clears_queued_route_without_teleporting_in_flight_step() {
     );
     assert!(state.snapshot.unwrap().step.is_none());
 }
+#[test]
+fn receive_without_active_snapshot_ignores_all_subtypes_without_panicking() {
+    let mut movement = Movement::default();
+    for subtype in [79, 81, 108, 133, 74, 86] {
+        let action = Action {
+            timestamp: 1,
+            identity: 100,
+            data: 230,
+            x: 100,
+            y: 100,
+            facing: 2,
+            subtype,
+        };
+        assert_eq!(movement.receive(action, 1).unwrap(), None);
+    }
+}

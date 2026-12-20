@@ -199,3 +199,93 @@ fn parses_version_1005_additional_puzzle_layers_and_retains_suffix() {
     );
     assert_eq!(map.trailing_bytes, [0xaa; 8]);
 }
+
+fn minimal_classic_dmap(object_count: i32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, 1004);
+    push_u32(&mut bytes, 0);
+    push_fixed_string(&mut bytes, "map/puzzle/test.pul", 260);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 1);
+    for _ in 0..3 {
+        bytes.extend_from_slice(&0_i16.to_le_bytes());
+    }
+    push_u32(&mut bytes, 0);
+    push_i32(&mut bytes, 0);
+    push_i32(&mut bytes, object_count);
+    bytes
+}
+
+#[test]
+fn parses_classic_type15_ambient_sounds_and_skips_empty_paths() {
+    let mut bytes = minimal_classic_dmap(2);
+    push_i32(&mut bytes, 15);
+    push_fixed_string(&mut bytes, "sound\\wind.wav", 260);
+    push_i32(&mut bytes, 31_612);
+    push_i32(&mut bytes, 16_326);
+    push_u32(&mut bytes, 1_000);
+    push_u32(&mut bytes, 150);
+
+    push_i32(&mut bytes, 15);
+    bytes.resize(bytes.len() + 276, 0);
+
+    let map = DMap::parse(&bytes).expect("parse classic type-15 sound");
+    assert_eq!(map.sound_objects.len(), 1);
+    let sound = &map.sound_objects[0];
+    assert_eq!(sound.sound_path.as_str(), "sound/wind.wav");
+    assert_eq!((sound.world_x, sound.world_y), (31_612, 16_326));
+    assert_eq!(
+        (sound.range, sound.volume, sound.interval_ms),
+        (1_000, 150, 0)
+    );
+}
+
+#[test]
+fn parses_classic_scene_layers_and_rejects_malformed_types() {
+    let mut zero = minimal_classic_dmap(0);
+    push_i32(&mut zero, 0);
+    let parsed_zero = DMap::parse(&zero).expect("parse 0 classic scene layers");
+    assert!(parsed_zero.additional_puzzle_layers.is_empty());
+    assert!(parsed_zero.trailing_bytes.is_empty());
+
+    let mut single = minimal_classic_dmap(0);
+    push_i32(&mut single, 1);
+    push_u32(&mut single, 0);
+    push_u32(&mut single, 4);
+    push_i32(&mut single, 20);
+    push_i32(&mut single, 20);
+    push_i32(&mut single, 2);
+    push_u32(&mut single, 8);
+    push_fixed_string(&mut single, "map\\puzzle\\skybg-move.pul", 260);
+    push_u32(&mut single, 3);
+    single.resize(single.len() + 412, 0);
+
+    let parsed_single = DMap::parse(&single).expect("parse classic scene layer");
+    assert!(parsed_single.trailing_bytes.is_empty());
+    assert_eq!(
+        parsed_single.additional_puzzle_layers,
+        vec![MapAdditionalPuzzleLayer {
+            insertion_index: 0,
+            move_rate_x: 20,
+            move_rate_y: 20,
+            state_words: [0; 3],
+            puzzle_paths: vec!["map/puzzle/skybg-move.pul".try_into().unwrap()],
+        }]
+    );
+
+    let mut bad_layer = minimal_classic_dmap(0);
+    push_i32(&mut bad_layer, 1);
+    push_u32(&mut bad_layer, 0);
+    push_u32(&mut bad_layer, 9);
+    assert!(DMap::parse(&bad_layer).is_err());
+
+    let mut bad_obj = minimal_classic_dmap(0);
+    push_i32(&mut bad_obj, 1);
+    push_u32(&mut bad_obj, 0);
+    push_u32(&mut bad_obj, 4);
+    push_i32(&mut bad_obj, 20);
+    push_i32(&mut bad_obj, 20);
+    push_i32(&mut bad_obj, 1);
+    push_u32(&mut bad_obj, 99);
+    assert!(DMap::parse(&bad_obj).is_err());
+}

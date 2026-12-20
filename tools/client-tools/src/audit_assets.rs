@@ -4,7 +4,7 @@ use crate::{
     assets::{Assets, Result},
     map,
 };
-use sandbox_data::map::{DMap, GameMapCatalog, PuzzleLayout};
+use sandbox_data::map::{DMap, GameMapCatalog};
 use std::{collections::HashMap, path::PathBuf};
 
 pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
@@ -62,19 +62,16 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
 
 fn inspect(assets: &mut Assets, id: u32, path: &str) -> Result<String> {
     let data = DMap::parse(&assets.read(path)?)?;
-    let puzzle = PuzzleLayout::parse(&assets.read(data.puzzle_path.as_str())?)?;
-    if !puzzle.cell_layers.is_empty() || !data.additional_puzzle_layers.is_empty() {
-        return Err("layered PUX/additional puzzle layers are rejected by Map::load".into());
-    }
     let loaded = map::Map::load(assets, id)?;
     // Exercise the shared projection and walkability methods without a GPU.
     let p = loaded.project([0.0, 0.0]);
     let _ = (loaded.unproject(p), loaded.walkable([0, 0]));
     Ok(format!(
-        "{}x{}; sprites={}; portals={}; effects={}; transformed_effects={}; sounds={}; trailing_bytes={}",
+        "{}x{}; sprites={}; parallax={}; portals={}; effects={}; transformed_effects={}; sounds={}; trailing_bytes={}",
         loaded.data.width,
         loaded.data.height,
         loaded.sprites.len(),
+        loaded.parallax_layers.len(),
         data.portals.len(),
         data.effect_objects.len(),
         data.transformed_effect_objects.len(),

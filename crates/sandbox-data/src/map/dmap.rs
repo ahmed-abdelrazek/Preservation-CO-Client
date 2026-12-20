@@ -226,6 +226,7 @@ impl DMap {
                         ],
                     });
                 }
+                // Conquer.exe 0x0048aec3 has no classic type-19 branch and 0 exist in 5065 assets.
                 19 => reader.skip(72)?,
 
                 15 if extended_object_layout => sound_objects.push(MapSoundObject {
@@ -236,7 +237,24 @@ impl DMap {
                     volume: reader.read_u32_le()?,
                     interval_ms: reader.read_u32_le()?,
                 }),
-                15 => reader.skip(276)?,
+                // Conquer.exe 0x0049cb4d / NDsound.dll 0x100055f0: 276-byte continuous emitter.
+                15 => {
+                    let path = fixed_string(&mut reader, 260)?;
+                    let world_x = reader.read_i32_le()?;
+                    let world_y = reader.read_i32_le()?;
+                    let range = reader.read_u32_le()?;
+                    let volume = reader.read_u32_le()?;
+                    if !path.is_empty() {
+                        sound_objects.push(MapSoundObject {
+                            sound_path: virtual_path(&path, "DMap sound")?,
+                            world_x,
+                            world_y,
+                            range,
+                            volume,
+                            interval_ms: 0,
+                        });
+                    }
+                }
                 _ => {
                     return Err(invalid(format!(
                         "unsupported DMap object type {object_type} at index {index}"
@@ -301,6 +319,57 @@ impl DMap {
                 });
             }
             (Some(prefix), layers)
+        } else if reader.remaining() >= 4 {
+            // Conquer.exe 0x00481548 / 0x0048f57d: classic scene layers follow objects.
+            let layer_count = checked_count(
+                reader.read_i32_le()?,
+                MAXIMUM_MAP_OBJECTS,
+                "classic scene layer count",
+            )?;
+            let mut layers = Vec::with_capacity(layer_count as usize);
+            for layer_index in 0..layer_count {
+                let insertion_index = reader.read_u32_le()?;
+                let layer_type = reader.read_u32_le()?;
+                if layer_type != 4 {
+                    return Err(invalid(format!(
+                        "unsupported classic scene layer type {layer_type} at index {layer_index}"
+                    )));
+                }
+                let move_rate_x = reader.read_i32_le()?;
+                let move_rate_y = reader.read_i32_le()?;
+                let object_count = checked_count(
+                    reader.read_i32_le()?,
+                    MAXIMUM_MAP_OBJECTS,
+                    "classic scene layer object count",
+                )?;
+                let mut puzzle_paths = Vec::with_capacity(object_count as usize);
+                for object_index in 0..object_count {
+                    let object_type = reader.read_u32_le()?;
+                    match object_type {
+                        8 => {
+                            let path = fixed_string(&mut reader, 260)?;
+                            if !path.is_empty() {
+                                puzzle_paths.push(virtual_path(&path, "DMap additional puzzle")?);
+                            }
+                        }
+                        // Conquer.exe 0x004a1e44 (`C2DMapSceneObj`): 260 + 128 + 6 * 4 = 412 bytes.
+                        3 => reader.skip(412)?,
+                        _ => {
+                            return Err(invalid(format!(
+                                "unsupported classic scene-layer object type {object_type} at layer {layer_index} object {object_index}"
+                            )));
+                        }
+                    }
+                }
+                layers.push(MapAdditionalPuzzleLayer {
+                    insertion_index,
+                    move_rate_x,
+                    move_rate_y,
+                    state_words: [0; 3],
+                    puzzle_paths,
+                });
+            }
+            (None, layers)
         } else {
             (None, Vec::new())
         };

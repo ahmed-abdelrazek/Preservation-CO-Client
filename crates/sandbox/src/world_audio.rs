@@ -17,6 +17,7 @@ struct Track {
 }
 #[derive(Debug)]
 struct Region {
+    #[cfg_attr(not(any(test, feature = "dev-checks")), allow(dead_code))]
     id: u32,
     map: u32,
     bounds: [u32; 4],
@@ -141,6 +142,7 @@ pub struct WorldAudio {
     ambient_worker: Option<AmbientWorker>,
 }
 impl WorldAudio {
+    #[cfg(any(test, feature = "dev-checks"))]
     pub fn check(&self, assets: &mut Assets) -> Result<serde_json::Value> {
         use rodio::Source;
         let paths: std::collections::BTreeSet<_> = self
@@ -232,10 +234,12 @@ impl WorldAudio {
                         self.regions[i].tracks.get(self.index)
                     };
                     let seconds = track.map_or(0, |t| t.seconds);
-                    let voice = rodio::Player::connect_new(mixer.expect("active mixer"));
-                    voice.set_volume(volume.clamp(0.0, 1.0));
-                    voice.append(clip);
-                    self.voice = Some(voice);
+                    if let Some(mixer) = mixer {
+                        let voice = rodio::Player::connect_new(mixer);
+                        voice.set_volume(volume.clamp(0.0, 1.0));
+                        voice.append(clip);
+                        self.voice = Some(voice);
+                    }
                     self.deadline =
                         (seconds > 0).then(|| Instant::now() + Duration::from_secs(seconds));
                 }
@@ -278,8 +282,9 @@ impl WorldAudio {
         let Some(track) = track else {
             return;
         };
-        if self.worker.is_none() {
-            let root = self.root.clone();
+        let root = &self.root;
+        let (tx, _) = self.worker.get_or_insert_with(|| {
+            let root = root.clone();
             let (tx, rx) = mpsc::sync_channel::<(u64, String)>(1);
             let (done, results) = mpsc::sync_channel(1);
             thread::spawn(move || {
@@ -297,16 +302,9 @@ impl WorldAudio {
                     }
                 }
             });
-            self.worker = Some((tx, results));
-        }
-        if self
-            .worker
-            .as_ref()
-            .expect("worker ready")
-            .0
-            .try_send((self.generation, track.path.clone()))
-            .is_ok()
-        {
+            (tx, results)
+        });
+        if tx.try_send((self.generation, track.path.clone())).is_ok() {
             self.loading = true;
         }
     }
@@ -379,8 +377,9 @@ impl WorldAudio {
                 }
                 *next_due = Some(now + Duration::from_millis(u64::from(obj.interval_ms.max(500))));
             } else if !self.ambient_failed.contains(path) && !self.ambient_pending.contains(path) {
-                if self.ambient_worker.is_none() {
-                    let root = self.root.clone();
+                let root = &self.root;
+                let (tx, _) = self.ambient_worker.get_or_insert_with(|| {
+                    let root = root.clone();
                     let (tx, rx) = mpsc::sync_channel::<String>(32);
                     let (done, results) = mpsc::sync_channel(32);
                     thread::spawn(move || {
@@ -398,16 +397,9 @@ impl WorldAudio {
                             }
                         }
                     });
-                    self.ambient_worker = Some((tx, results));
-                }
-                if self
-                    .ambient_worker
-                    .as_ref()
-                    .expect("ambient worker ready")
-                    .0
-                    .try_send(path.to_owned())
-                    .is_ok()
-                {
+                    (tx, results)
+                });
+                if tx.try_send(path.to_owned()).is_ok() {
                     self.ambient_pending.insert(path.to_owned());
                 }
             }

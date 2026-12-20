@@ -173,25 +173,26 @@ impl View {
                 });
                 Command::None
             }
-            Action::BroadcastAccept if self.social_ui.deleting_name.is_some() => {
-                let name = self.social_ui.deleting_name.take().unwrap();
-                if self.social_ui.chat_recipient.trim() == name
-                    && let Some(i) = self.saved_index()
-                {
-                    self.social_ui.saved_names.remove(i);
-                    self.social_ui.chat_recipient.clear();
-                    if let Err(e) = self.save_names() {
-                        return Command::Notice(format!("Could not save chat names: {e}"));
-                    }
-                }
-                Command::None
-            }
             Action::BroadcastCancel => {
                 self.social_ui.deleting_name = None;
                 self.social_ui.confirming_broadcast = false;
                 Command::None
             }
             Action::SendChat | Action::BroadcastAccept => {
+                if action == Action::BroadcastAccept
+                    && let Some(name) = self.social_ui.deleting_name.take()
+                {
+                    if self.social_ui.chat_recipient.trim() == name
+                        && let Some(i) = self.saved_index()
+                    {
+                        self.social_ui.saved_names.remove(i);
+                        self.social_ui.chat_recipient.clear();
+                        if let Err(e) = self.save_names() {
+                            return Command::Notice(format!("Could not save chat names: {e}"));
+                        }
+                    }
+                    return Command::None;
+                }
                 let ui = &mut self.social_ui;
                 let text = ui.chat_input.trim().to_owned();
                 if text.is_empty() {

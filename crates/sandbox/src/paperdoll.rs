@@ -195,6 +195,7 @@ pub fn export(
 }
 type Vertex = ([f32; 3], [f32; 2]);
 /// Explicit software fixture for the world pose/effect path, without GPU/input.
+#[cfg(any(test, feature = "dev-checks"))]
 pub fn export_cool(
     assets: &mut Assets,
     character: &Character,

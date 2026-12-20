@@ -218,11 +218,7 @@ impl View {
             slot_key: String::new(),
             slot_revision: 0,
             slot_frames: Vec::new(),
-            underlay: None,
-            foreground: None,
-            communication_layer: None,
             gpu_pointer: false,
-            tooltip: None,
             battle_power: false,
             binding_edit: None,
             allocation: None,
@@ -245,10 +241,7 @@ impl View {
             minimap_visible: true,
             inspect_mode: false,
             screen_move: false,
-            local_notices: Vec::new(),
-            local_notice_sequence: 0,
-            notice_flash_tick: 0,
-            notice_count: 0,
+            notices: NoticeState::default(),
             shop_page: 0,
             repair: false,
             drop_confirmation: None,
@@ -278,7 +271,6 @@ impl View {
             status_tips,
             status_tick: 0,
             status_epoch: std::time::Instant::now(),
-            revive_locked: false,
             social_ui: Default::default(),
             craft_ui: super::crafting::CraftUiState {
                 fuse_table,
@@ -290,7 +282,7 @@ impl View {
             hover: None,
             details: false,
             revision: 1,
-            cache: None,
+            render_cache: RenderCache::default(),
         })
     }
 }

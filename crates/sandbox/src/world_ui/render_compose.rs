@@ -2,7 +2,8 @@ use super::*;
 impl View {
     pub fn render(&mut self, character: &Character) -> (&RgbaImage, u64) {
         if self
-            .cache
+            .render_cache
+            .image
             .as_ref()
             .is_none_or(|(revision, _)| *revision != self.revision)
         {
@@ -256,13 +257,13 @@ impl View {
             if separate {
                 let mut layer = RgbaImage::new(self.width, self.height);
                 self.draw_communication_controls(&mut layer, controls);
-                self.underlay = Some(image.clone());
+                self.render_cache.underlay = Some(image.clone());
                 image::imageops::overlay(&mut image, &layer, 0, 0);
-                self.communication_layer = Some(layer);
+                self.render_cache.communication = Some(layer);
             } else {
                 self.draw_communication_controls(&mut image, controls);
-                self.underlay = Some(image.clone());
-                self.communication_layer = None;
+                self.render_cache.underlay = Some(image.clone());
+                self.render_cache.communication = None;
             }
             let mut foreground = RgbaImage::new(self.width, self.height);
             let mut has_foreground = false;
@@ -290,24 +291,24 @@ impl View {
                 image::imageops::overlay(&mut foreground, &tip, i64::from(x), i64::from(y));
                 has_foreground = true;
             }
-            self.foreground = has_foreground.then_some(foreground);
-            self.tooltip = if allow_tip { gpu_tooltip } else { None };
+            self.render_cache.foreground = has_foreground.then_some(foreground);
+            self.render_cache.tooltip = if allow_tip { gpu_tooltip } else { None };
 
             if !self.gpu_pointer && self.drag.as_ref().is_some_and(|d| d.active) {
-                let mut layer = self.foreground.take();
+                let mut layer = self.render_cache.foreground.take();
                 if let Some((_, icon, [x, y])) = self.drag_layer() {
                     let image =
                         layer.get_or_insert_with(|| RgbaImage::new(self.width, self.height));
                     image::imageops::overlay(image, icon, x as i64, y as i64);
                 }
-                self.foreground = layer;
+                self.render_cache.foreground = layer;
             }
-            if let Some(foreground) = &self.foreground {
+            if let Some(foreground) = &self.render_cache.foreground {
                 image::imageops::overlay(&mut image, foreground, 0, 0);
             }
-            self.cache = Some((self.revision, image));
+            self.render_cache.image = Some((self.revision, image));
         }
-        let (revision, image) = self.cache.as_ref().expect("HUD composed");
+        let (revision, image) = self.render_cache.image.as_ref().expect("HUD composed");
         (image, *revision)
     }
 }

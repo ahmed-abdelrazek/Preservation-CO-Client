@@ -248,6 +248,7 @@ impl View {
         }
     }
 
+    #[cfg(any(test, feature = "dev-checks"))]
     pub(super) fn export_progress(
         &mut self,
         assets: &mut Assets,

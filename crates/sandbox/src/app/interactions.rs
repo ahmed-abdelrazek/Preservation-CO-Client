@@ -285,6 +285,7 @@ impl App {
                 handoff["nobilityPacketBytes"] =
                     serde_json::json!(status.nobility.as_ref().map(|n| n.raw.len()));
             }
+            #[cfg(feature = "dev-checks")]
             if let Err(error) = self
                 .world_ui
                 .export(&check.output.with_extension("ui"), &self.character)

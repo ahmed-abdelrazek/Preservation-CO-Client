@@ -248,6 +248,7 @@ pub struct Cursors {
     rates: Vec<u32>,
     current: Option<usize>,
 }
+#[cfg(any(test, feature = "dev-checks"))]
 pub fn export_pickup(assets: &mut Assets, output: &std::path::Path) -> Result<()> {
     let animation = ani(&assets.read("data/Cursor/pickup.ani")?)?;
     std::fs::write(

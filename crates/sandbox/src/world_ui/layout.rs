@@ -177,19 +177,19 @@ impl View {
     }
     pub fn push_local_notice(&mut self, text: String) {
         let now = std::time::Instant::now();
-        self.local_notices.retain(|n| {
+        self.notices.local.retain(|n| {
             now.saturating_duration_since(n.created) < std::time::Duration::from_secs(15)
         });
-        if let Some(existing) = self.local_notices.iter_mut().find(|n| n.text == text) {
+        if let Some(existing) = self.notices.local.iter_mut().find(|n| n.text == text) {
             existing.created = now;
             existing.flash_until = Some(now + std::time::Duration::from_secs(3));
         } else {
-            if self.local_notices.len() >= 3 {
-                self.local_notices.remove(0);
+            if self.notices.local.len() >= 3 {
+                self.notices.local.remove(0);
             }
-            self.local_notice_sequence = self.local_notice_sequence.wrapping_add(1);
-            self.local_notices.push(sandbox_net::state::SystemNotice {
-                id: self.local_notice_sequence,
+            self.notices.sequence = self.notices.sequence.wrapping_add(1);
+            self.notices.local.push(sandbox_net::state::SystemNotice {
+                id: self.notices.sequence,
                 personal: false,
                 color: 0xff0000,
                 text,
@@ -212,7 +212,7 @@ impl View {
         let source = self
             .status
             .as_ref()
-            .map_or(self.local_notices.as_slice(), |s| {
+            .map_or(self.notices.local.as_slice(), |s| {
                 s.system_notices.as_slice()
             });
         source

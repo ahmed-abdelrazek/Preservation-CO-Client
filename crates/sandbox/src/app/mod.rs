@@ -1,6 +1,6 @@
 use crate::{
     account_history, action, actors, assets, audio, character, cursors, display_scale, frontend,
-    frontend_audio, frontend_view, labels, map, minimap, motion_math, movement, native_icon, npc,
+    frontend_audio, frontend_view, map, minimap, motion_math, movement, native_icon, npc,
     npc_dialog, online_world, paperdoll, pickup, region_banner, renderer, simulation_clock,
     transfer_view, unicode_text, validation, warmup_check, world_audio, world_dialog,
     world_effects, world_handoff, world_info, world_ui,
@@ -30,6 +30,24 @@ fn app_icon(size: u16) -> Result<Option<winit::window::Icon>> {
         u32::from(frame.width),
         u32::from(frame.height),
     )?))
+}
+struct FrameStats {
+    since: Instant,
+    count: u32,
+    world_fps: Option<u32>,
+}
+impl FrameStats {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            count: 0,
+            world_fps: None,
+        }
+    }
+    fn reset(&mut self, now: Instant) {
+        self.since = now;
+        self.count = 0;
+    }
 }
 struct AutoPathState {
     target: world_ui::AutoPathTarget,
@@ -88,9 +106,7 @@ struct App {
     focused: bool,
     fps_limit: Option<u32>,
     next_redraw: Instant,
-    frame_stats_since: Instant,
-    frame_stats_count: u32,
-    world_fps: Option<u32>,
+    frame_stats: FrameStats,
     error: Option<String>,
     modifiers: winit::keyboard::ModifiersState,
     held: bool,
@@ -108,6 +124,29 @@ struct App {
     autorun_started: Option<Instant>,
     autorun_end: Option<Instant>,
     region_tracker: region_banner::Tracker,
+}
+impl App {
+    pub(super) fn clear_movement_intents(&mut self) {
+        self.held = false;
+        self.queued_jump = None;
+        self.online_goal = None;
+        self.pending_pickup = None;
+    }
+    pub(super) fn reset_map_runtime(&mut self, now: Instant) {
+        self.clear_movement_intents();
+        self.spell_stun_until = None;
+        self.cancel_auto_path();
+        self.autorun_end = None;
+        self.clock.reset();
+        self.last = now;
+        self.previous_pose = self.player.pose();
+        self.npcs = npc::Scene::default();
+        self.npc_dialog
+            .replace(&mut self.assets, sandbox_net::dialog::Snapshot::default());
+        if let Some(audio) = &mut self.audio {
+            audio.reset_combat();
+        }
+    }
 }
 mod commands;
 mod events;

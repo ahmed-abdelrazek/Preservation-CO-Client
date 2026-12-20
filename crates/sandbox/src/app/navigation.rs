@@ -84,7 +84,7 @@ impl App {
             };
             match result {
                 Ok(true) => {
-                    self.frame_stats_count += 1;
+                    self.frame_stats.count += 1;
                     if let Some(intro) = &mut self.front.intro {
                         intro.presented(now);
                     }
@@ -103,7 +103,7 @@ impl App {
                 }
             }
         }
-        let elapsed = self.frame_stats_since.elapsed();
+        let elapsed = self.frame_stats.since.elapsed();
         if elapsed >= Duration::from_millis(500) {
             let phase = match self.front.page {
                 frontend::Page::Login => "Login",
@@ -113,7 +113,7 @@ impl App {
                 _ => "",
             };
             if let Some(window) = &self.window {
-                let frames = f64::from(self.frame_stats_count);
+                let frames = f64::from(self.frame_stats.count);
                 window.set_title(&format!(
                     "Conquer 5065 | {} | {} | FPS: {:.1} | Frame: {:.2} ms",
                     if self.front.online {
@@ -126,8 +126,7 @@ impl App {
                     elapsed.as_secs_f64() * 1000.0 / frames.max(1.0)
                 ));
             }
-            self.frame_stats_since = Instant::now();
-            self.frame_stats_count = 0;
+            self.frame_stats.reset(Instant::now());
         }
     }
     pub(super) fn move_cursor(&mut self) {

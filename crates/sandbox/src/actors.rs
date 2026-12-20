@@ -279,7 +279,9 @@ mod reactions;
 mod visuals;
 use motion::*;
 mod motion;
-pub use validation::{check_assets, export_pickup};
+pub use validation::check_assets;
+#[cfg(feature = "dev-checks")]
+pub use validation::export_pickup;
 #[cfg(test)]
 #[path = "tests/actors.rs"]
 mod tests;

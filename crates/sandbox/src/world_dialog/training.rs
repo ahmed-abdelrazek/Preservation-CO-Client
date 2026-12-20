@@ -159,6 +159,7 @@ impl Art {
         img
     }
 }
+#[cfg(any(test, feature = "dev-checks"))]
 pub(crate) fn check(assets: &mut Assets, out: &std::path::Path) -> Result<()> {
     let mut f = Frontend::new(
         sandbox_data::servers::ServerCatalog { groups: Vec::new() },

@@ -1,5 +1,6 @@
 use super::*;
 impl View {
+    #[cfg(any(test, feature = "dev-checks"))]
     pub(in super::super) fn draw_communication(&self, image: &mut RgbaImage) {
         self.draw_communication_controls(image, self.communication_controls());
     }

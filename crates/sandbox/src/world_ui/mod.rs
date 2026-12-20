@@ -143,6 +143,7 @@ pub struct View {
     slot_frames: Vec<SlotFrames>,
     last_item_click: Option<(u32, std::time::Instant)>,
     experience: sandbox_data::experience::Table,
+    #[cfg_attr(not(any(test, feature = "dev-checks")), allow(dead_code))]
     portrait_key: String,
     portrait: Option<RgbaImage>,
     battle_power: bool,
@@ -166,11 +167,7 @@ pub struct View {
     pub minimap_visible: bool,
     pub inspect_mode: bool,
     pub screen_move: bool,
-    local_notices: Vec<sandbox_net::state::SystemNotice>,
-    local_notice_sequence: u64,
-    notice_flash_tick: u64,
-    notice_count: usize,
-    revive_locked: bool,
+    notices: NoticeState,
     pub social_ui: social_panels::SocialUiState,
     pub craft_ui: crafting::CraftUiState,
     shop_page: usize,
@@ -197,15 +194,27 @@ pub struct View {
     hover: Option<Action>,
     details: bool,
     revision: u64,
-    cache: Option<(u64, RgbaImage)>,
-    underlay: Option<RgbaImage>,
-    foreground: Option<RgbaImage>,
-    communication_layer: Option<RgbaImage>,
+    render_cache: RenderCache,
     /// Set once the GPU path drives this UI: tooltips and carried icons then
     /// follow the pointer as separate quads instead of being baked into the
     /// composed HUD (headless exports keep the baked path).
     gpu_pointer: bool,
+}
+#[derive(Default)]
+struct RenderCache {
+    image: Option<(u64, RgbaImage)>,
+    underlay: Option<RgbaImage>,
+    foreground: Option<RgbaImage>,
+    communication: Option<RgbaImage>,
     tooltip: Option<(RgbaImage, [f32; 4])>,
+}
+#[derive(Default)]
+struct NoticeState {
+    local: Vec<sandbox_net::state::SystemNotice>,
+    sequence: u64,
+    flash_tick: u64,
+    count: usize,
+    revive_locked: bool,
 }
 struct Drag {
     source: DragSource,
@@ -356,12 +365,14 @@ mod composer;
 mod friends_panel;
 mod guild_panel;
 mod item_lock;
+#[cfg(feature = "dev-checks")]
 mod market_checks;
 mod market_dialog;
 pub mod mentor;
 mod mentor_rewards;
 mod nobility;
 mod partner_panel;
+#[cfg(feature = "dev-checks")]
 mod social_checks;
 mod social_input;
 mod social_overlays;
@@ -371,11 +382,17 @@ mod trade_and_messages;
 mod trade_panel;
 
 // Headless exports and regression checks
+#[cfg(feature = "dev-checks")]
 mod exports;
+#[cfg(feature = "dev-checks")]
 mod hotbar_checks;
+#[cfg(feature = "dev-checks")]
 mod hud_exports;
+#[cfg(feature = "dev-checks")]
 mod shop_checks;
+#[cfg(feature = "dev-checks")]
 mod skill_checks;
+#[cfg(feature = "dev-checks")]
 mod unicode_checks;
 
 #[cfg(test)]

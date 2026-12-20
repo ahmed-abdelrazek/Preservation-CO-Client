@@ -114,20 +114,20 @@ impl Scene {
                 .source_position
                 .map(|a| a.map(f32::from))
                 .or_else(|| location(p.actor));
-            if let std::collections::hash_map::Entry::Vacant(entry) = self.missiles.entry(key) {
-                let Some(source) = source else { continue };
-                if d.projectile().is_none() {
-                    continue;
+            let track = match self.missiles.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let Some(source) = source else { continue };
+                    if d.projectile().is_none() {
+                        continue;
+                    }
+                    entry.insert(Track::new(
+                        source,
+                        target.unwrap_or(p.position.map(f32::from)),
+                    ))
                 }
-                entry.insert(Track::new(
-                    source,
-                    target.unwrap_or(p.position.map(f32::from)),
-                ));
-            }
-            self.missiles
-                .get_mut(&key)
-                .unwrap()
-                .advance(now.saturating_duration_since(*start), target);
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            };
+            track.advance(now.saturating_duration_since(*start), target);
         }
     }
     pub fn missile_pending(&self, key: (u64, Instant)) -> bool {

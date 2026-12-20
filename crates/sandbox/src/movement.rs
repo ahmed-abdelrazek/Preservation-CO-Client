@@ -357,7 +357,9 @@ impl Player {
                     return;
                 }
             }
-            let segment = self.segment.as_mut().unwrap();
+            let Some(segment) = self.segment.as_mut() else {
+                return;
+            };
             let used = remaining.min(segment.duration - segment.elapsed);
             segment.elapsed += used;
             remaining -= used;

@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(feature = "dev-checks")]
 pub(super) fn world(
     mut assets: Assets,
     root: &std::path::Path,
@@ -12,6 +13,7 @@ pub(super) fn world(
     export(assets, character, view, output)
 }
 
+#[cfg(feature = "dev-checks")]
 fn export(
     mut assets: Assets,
     character: character::Character,
@@ -62,7 +64,7 @@ fn export(
             weekday: 3,
         }),
     );
-    labels::status_banner(&sample)?.save(output.join("world-info-synthetic.png"))?;
+    crate::labels::status_banner(&sample)?.save(output.join("world-info-synthetic.png"))?;
     let mut transfer = transfer_view::View::default();
     for size in [[1024, 768], [1366, 768]] {
         transfer

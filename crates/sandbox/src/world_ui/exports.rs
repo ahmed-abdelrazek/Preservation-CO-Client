@@ -388,7 +388,7 @@ impl View {
             let point = center(self, action)?;
             self.pointer(point, viewport);
             self.render(character);
-            if self.foreground.is_some() {
+            if self.render_cache.foreground.is_some() {
                 return Err("A bottom-panel button still shows a tooltip".into());
             }
             self.render(character)

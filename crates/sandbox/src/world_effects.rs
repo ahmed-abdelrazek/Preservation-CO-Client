@@ -8,6 +8,7 @@ use crate::{
 use sandbox_data::{c3::Vector3, ini::IdPathCatalog, map::DMap};
 use std::sync::Arc;
 pub struct Model {
+    #[cfg_attr(not(any(test, feature = "dev-checks")), allow(dead_code))]
     pub name: String,
     parts: Vec<Part>,
     particles: Vec<ParticleEffect>,
@@ -152,6 +153,7 @@ impl Model {
             .map(|p| p.texture.as_str())
             .chain(self.particles.iter().map(|p| p.texture.as_str()))
     }
+    #[cfg(any(test, feature = "dev-checks"))]
     pub fn sample(&self, seconds: f32) -> Vec<Batch> {
         Self::sample_parts(&self.parts, &self.particles, seconds, true)
     }
@@ -271,6 +273,7 @@ impl Model {
         }
         batches
     }
+    #[cfg(any(test, feature = "dev-checks"))]
     pub fn export(&self, assets: &mut Assets, directory: &std::path::Path) -> Result<()> {
         for i in 0..6 {
             let mut batches = self.sample(i as f32 * 0.164);

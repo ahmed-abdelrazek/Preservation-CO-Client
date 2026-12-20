@@ -96,6 +96,7 @@ impl View {
     pub fn maximum_health(&self) -> Option<u64> {
         self.status.as_ref().and_then(|s| self.vitals.maxima(s)[0])
     }
+    #[cfg(any(test, feature = "dev-checks"))]
     pub fn prepare_portrait(&mut self, assets: &mut Assets, character: &Character) {
         if self.panel != Some(Panel::Equipment) {
             return;
@@ -286,17 +287,17 @@ impl View {
         let flash_tick = active_notices.iter().fold(0u64, |key, n| {
             (key << 8) | u64::from(notice_color(n, now)[0])
         });
-        if active_notices.len() != self.notice_count || flash_tick != self.notice_flash_tick {
-            self.notice_count = active_notices.len();
-            self.notice_flash_tick = flash_tick;
+        if active_notices.len() != self.notices.count || flash_tick != self.notices.flash_tick {
+            self.notices.count = active_notices.len();
+            self.notices.flash_tick = flash_tick;
             self.revision = self.revision.wrapping_add(1);
         }
         let revive_locked = self
             .status
             .as_ref()
             .is_some_and(|s| s.revive_controls_visible() && !s.revive_ready_at(now));
-        if revive_locked != self.revive_locked {
-            self.revive_locked = revive_locked;
+        if revive_locked != self.notices.revive_locked {
+            self.notices.revive_locked = revive_locked;
             self.revision = self.revision.wrapping_add(1);
         }
         let status_effects = self
@@ -305,7 +306,7 @@ impl View {
             .filter_map(|c| Some((c.effect?, c.rect)))
             .collect();
         self.render(character);
-        let tooltip = self.tooltip.as_ref().map(|(image, rect)| {
+        let tooltip = self.render_cache.tooltip.as_ref().map(|(image, rect)| {
             let [x, y] = self.tooltip_origin([image.width(), image.height()], *rect);
             (image, [x as f32, y as f32])
         });
@@ -337,9 +338,13 @@ impl View {
                 }),
             ),
 
-            image: self.underlay.as_ref().expect("HUD underlay composed"),
-            foreground: self.foreground.as_ref(),
-            communication: self.communication_layer.as_ref(),
+            image: self
+                .render_cache
+                .underlay
+                .as_ref()
+                .expect("HUD underlay composed"),
+            foreground: self.render_cache.foreground.as_ref(),
+            communication: self.render_cache.communication.as_ref(),
             revision: self.revision,
             equipment: self.equipment_frames(),
             item_use: (&self.art["ItemUse"], self.activation_frame()),

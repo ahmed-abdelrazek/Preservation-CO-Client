@@ -1,5 +1,6 @@
 use super::*;
 /// Explicit headless regression through the same reaction/mesh path as the GPU.
+#[cfg(any(test, feature = "dev-checks"))]
 pub fn export_pickup(
     assets: &mut Assets,
     character: &Character,

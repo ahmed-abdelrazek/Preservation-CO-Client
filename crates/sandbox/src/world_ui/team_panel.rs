@@ -283,6 +283,7 @@ impl View {
             }
         }
     }
+    #[cfg(feature = "dev-checks")]
     pub(super) fn check_team_controls(
         &mut self,
         dir: &std::path::Path,

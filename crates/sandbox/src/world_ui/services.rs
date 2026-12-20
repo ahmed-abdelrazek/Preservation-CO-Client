@@ -145,7 +145,9 @@ impl View {
                 }
                 return Command::None;
             }
-            let p = self.purchase.take().expect("Validated purchase");
+            let Some(p) = self.purchase.take() else {
+                return Command::None;
+            };
             return self
                 .status
                 .as_ref()

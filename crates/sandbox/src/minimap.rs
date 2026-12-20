@@ -242,7 +242,9 @@ impl Minimap {
         .enumerate()
         {
             let key = key[usize::from(self.pressed == Some(index))];
-            let image = &self.images.iter().find(|(name, _)| *name == key).unwrap().1;
+            let Some((_, image)) = self.images.iter().find(|(name, _)| *name == key) else {
+                continue;
+            };
             quads.push(Quad {
                 texture: key,
                 rect: [

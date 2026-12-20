@@ -126,25 +126,8 @@ impl App {
                                 player.facing = -(f32::from(world.location.facing) + 1.0)
                                     * std::f32::consts::FRAC_PI_4;
                                 self.player = player;
-                                self.previous_pose = self.player.pose();
                                 self.initial_spawn = self.player.cell();
-                                self.clock.reset();
-                                self.last = Instant::now();
-                                self.held = false;
-                                self.queued_jump = None;
-                                self.online_goal = None;
-                                self.pending_pickup = None;
-                                self.spell_stun_until = None;
-                                self.cancel_auto_path();
-                                self.autorun_end = None;
-                                self.npcs = npc::Scene::default();
-                                self.npc_dialog.replace(
-                                    &mut self.assets,
-                                    sandbox_net::dialog::Snapshot::default(),
-                                );
-                                if let Some(audio) = &mut self.audio {
-                                    audio.reset_combat();
-                                }
+                                self.reset_map_runtime(Instant::now());
                                 let points = self
                                     .map
                                     .data
@@ -222,10 +205,7 @@ impl App {
                     self.front.confirmation = None;
                     self.front.edited();
                     self.world_ready = false;
-                    self.held = false;
-                    self.queued_jump = None;
-                    self.online_goal = None;
-                    self.pending_pickup = None;
+                    self.clear_movement_intents();
                     self.npcs = npc::Scene::default();
                     self.npc_dialog
                         .replace(&mut self.assets, sandbox_net::dialog::Snapshot::default());
@@ -414,13 +394,9 @@ impl App {
                 self.front.online_progress = None;
                 self.front.notice = None;
                 self.front.edited();
-                self.held = false;
-                self.online_goal = None;
-                self.pending_pickup = None;
-                self.queued_jump = None;
+                self.clear_movement_intents();
                 self.last = Instant::now();
-                self.frame_stats_since = self.last;
-                self.frame_stats_count = 0;
+                self.frame_stats.reset(self.last);
                 self.clock.reset();
                 self.previous_pose = self.player.pose();
                 self.world_handoff = None;

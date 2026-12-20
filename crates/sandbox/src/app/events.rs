@@ -54,8 +54,7 @@ impl ApplicationHandler for App {
                 self.clock.reset();
                 self.previous_pose = self.player.pose();
                 self.next_redraw = self.last;
-                self.frame_stats_since = self.last;
-                self.frame_stats_count = 0;
+                self.frame_stats.reset(self.last);
             }
             Err(e) => {
                 self.error = Some(e.to_string());

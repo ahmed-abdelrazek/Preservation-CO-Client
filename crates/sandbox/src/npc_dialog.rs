@@ -156,6 +156,7 @@ impl View {
         }
         Ok(())
     }
+    #[cfg(any(test, feature = "dev-checks"))]
     pub fn export_checks(assets: &mut Assets, directory: &std::path::Path) -> Result<()> {
         let mut view = Self::load(assets)?;
         for (revision, name, count) in [

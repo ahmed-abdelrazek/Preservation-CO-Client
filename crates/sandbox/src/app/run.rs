@@ -212,7 +212,15 @@ pub(crate) fn run() -> Result<()> {
         return online_world::check_snapshot(&root, &input);
     }
     if let Some((input, output)) = check_world_ui {
-        return checks::world(assets, &root, input, output);
+        #[cfg(feature = "dev-checks")]
+        {
+            return checks::world(assets, &root, input, output);
+        }
+        #[cfg(not(feature = "dev-checks"))]
+        {
+            let _ = (input, output);
+            return Err("--check-world-ui requires the dev-checks feature".into());
+        }
     }
     if check_creation {
         return checks::creation(assets);
@@ -413,9 +421,7 @@ pub(crate) fn run() -> Result<()> {
         focused: true,
         fps_limit: None,
         next_redraw: Instant::now(),
-        frame_stats_since: Instant::now(),
-        frame_stats_count: 0,
-        world_fps: None,
+        frame_stats: FrameStats::new(Instant::now()),
         error: None,
         modifiers: Default::default(),
         held: false,

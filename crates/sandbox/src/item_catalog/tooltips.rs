@@ -97,6 +97,7 @@ impl Catalog {
             .map(|i| i.name.clone())
             .unwrap_or_else(|| format!("Item {id}"))
     }
+    #[cfg(any(test, feature = "dev-checks"))]
     pub fn display_report(&self, items: &[sandbox_net::packet::ItemInfo]) -> serde_json::Value {
         serde_json::json!(
             items

@@ -184,6 +184,7 @@ impl View {
             );
         }
     }
+    #[cfg(feature = "dev-checks")]
     pub(super) fn check_lock_and_team(&mut self, dir: &std::path::Path) -> Result<()> {
         let viewport = [self.width as f32, self.height as f32];
         let prior = (

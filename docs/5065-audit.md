@@ -22,15 +22,15 @@ gameplay compatibility. There is no defensible completion percentage yet.
 | Area | What exists | Work required for the original experience |
 | --- | --- | --- |
 | Transport and login | Shared Rust sockets, native DH/CFB, bounded admission/world entry and online character creation; online default | Complete gameplay synchronization, richer server errors, reconnect and production transport |
-| World state | Online local player/movement/corrections, bounded NPC/dialog/transfer and floor-item lifecycle | Remote players, monsters, other moving entities, full visibility/map lifecycle and status effects |
+| World state | Online local player/movement/corrections, bounded NPC/dialog/transfer, floor-item lifecycle and bounded remote actors/monsters/siege entities | Full multi-player visibility/map lifecycle parity and complete live siege/boss verification |
 | Movement | Local A* collision plus network-worker walk/run/jump scheduling, authored durations, correction epochs and native acknowledgements | Native portal traversal verification, dynamic constraints, native speed calibration and recorded timing/collision comparisons |
 | Character appearance | Offline `character.ini` plus initial online identity/equipment snapshot, body/hair/weapons, six movement actions | Complete item-action updates, headgear/face parity, broader appearance catalogs, NPC/monster rendering, attack/cast/hurt/death/emote actions |
-| Map loading | DMap, flat puzzles, terrain sprites and fixed scenes | Layered PUX rendering, extra puzzle layers, native portal traversal verification, map effects and region behavior |
-| Rendering | Textured sprites, CPU character transforms, depth ordering, reusable GPU vertex buffer | Original material behavior, animated transparency/visibility/texture keys, effect rendering, representative Windows screenshot comparisons |
-| Audio | Cached movement/frontend sounds, volume settings and original region-music playlists decoded on a worker | Ambient map sounds, combat/effect sounds, remote sources and broader audible timing comparisons |
-| Interface | Native login/creation/loading, dynamic catalog, HUD/Status/settings, inventory/equipment, silver shops, warehouse/savings and shortcut editor | Original animation/audio parity, outgoing chat/input/IME, skills, native dialog comparison, CP shops/repair, trade, team, full guild and friends |
-| Items and progression | Server item/attribute updates, equip/unequip/removal/durability, use/drop/pickup, storage, point allocation and display refresh | Drag/drop and hotbar, full modifiers/expiry, progression commands, proficiency, skills and status effects |
-| Combat and magic | Absent | Targeting, input commands, server result application, projectiles, attack/cast timing, damage presentation, death/revive |
+| Map loading | DMap, flat puzzles, additional parallax puzzle layers, terrain sprites and fixed scenes | Layered PUX cell layers, classic type-15/19 payloads, native portal traversal verification and region behavior |
+| Rendering | Textured sprites, CPU character transforms, depth ordering, interned `TextureId` + adjacent-quad batching, reusable GPU staging buffer, background texture streaming and frame-age eviction | Original material behavior, animated transparency/visibility/texture keys, crowded-player profiling and representative Windows screenshot comparisons |
+| Audio | Cached movement/frontend/combat sounds, volume settings and original region-music playlists decoded on a worker | Ambient map sounds, remote sources and broader audible timing comparisons |
+| Interface | Native login/creation/loading, dynamic catalog, HUD/Status/settings, inventory/equipment, silver/CP shops, Mall, warehouse, hotbar/actions and chat/whisper/team/friends/guild/trade/booth/mentor/nobility/crafting panels | Original animation/audio parity, IME parity, native dialog comparison and full live multiplayer UI verification |
+| Items and progression | Server item/attribute updates, equip/unequip/removal/durability, use/drop/pickup, storage, crafting/composition, item lock, point allocation, proficiency and skills | Full modifiers/expiry, progression edge cases and complete live verification |
+| Combat and magic | Bounded targeting, melee/bow/spell requests, server result application, projectiles, damage counters, knockback/death/revive and status/gem/XP presentation | Full remote-player combat round trips, complete spell/corpse visual parity and interactive timing comparisons |
 | Persistence and launch | Command-line asset path and compiled profile | Runtime preferences, account/server selection, packaging and Windows launch behavior |
 | Verification | Unit tests and a selected-map asset smoke check | Full catalog inventories, stream/cipher vectors, server replays, original/rewrite comparison cases, native Windows rendering and audio checks |
 
@@ -60,14 +60,21 @@ and a linked MSVC executable remain separate validation tasks.
 
 ## Important findings in the Rust source
 
-1. **Map parsing exceeds runtime coverage.**
-   `crates/sandbox/src/map.rs::Map::load` rejects cell layers and additional puzzle
-   layers even though `sandbox-data/src/map/pux.rs` and `dmap.rs` parse them.
-   `DMap` also retains portals, ordinary effects and trailing bytes. Version 1005
-   exposes sound/transformed-effect records, while the classic paths skip
-   type-15/type-19 payloads. Recover those classic layouts as well as implementing
-   their runtime consumers. Loading a map does not establish that all its features
-   are displayed or acted upon.
+1. **Map parsing and classic DMap coverage.**
+   `crates/sandbox/src/map.rs::Map::load` now loads `additional_puzzle_layers`
+   into `parallax_layers` (skipping missing optional parallax puzzle files with
+   a warning, matching `Conquer.exe 0x004a2042`), and `puzzle_sprites` consumes
+   PUX `cell_layers`. REA 7.2.0 analysis of `Conquer.exe` (`0x00481548`,
+   `0x0048aec3`, `0x0048f57d`, `0x0049cb4d`, `0x0049cb98`, `0x004a1e44`) and
+   `NDsound.dll` (`0x10007ff0` / `0x100055f0`) verified that classic DMaps have
+   no type-19 branch, use 276-byte continuous type-15 ambient sound records
+   (skipping empty paths), and append classic scene/parallax layers (`type 4`
+   with `type 8` puzzle paths and `type 3` 412-byte scene sprites) after the
+   object list. `DMap::parse` now parses both classic type-15 sounds and
+   classic scene layers, leaving zero unexplained trailing bytes across all
+   144 supplied 5065 DMaps while retaining portals and ordinary effects.
+   Loading a map still does not establish that all decorative effects or
+   audible ambient playback are visually/audibly verified on live GPUs/audio.
 
 2. **The current smoke check cannot certify terrain textures.**
    `main.rs` checks character textures, movement, audio and the minimap, but does
@@ -85,13 +92,23 @@ and a linked MSVC executable remain separate validation tasks.
    original draw/material rules before implementing equipment and effects that
    depend on them.
 
-4. **Asset IO runs in the draw path.**
-   `Renderer::draw` calls `texture`, which can resolve files, read WDF entries,
-   decode images and upload GPU data synchronously. The texture cache has no
-   eviction policy. Map loading also repeatedly reads/parses ANI definitions for
-   scene parts. Preload definitions by normalized path, decode on workers, bound
-   uploads per frame, and add a texture memory budget. Measure frame times and
-   cache residency with crowded scenes before choosing batching or GPU skinning.
+4. **Streaming, eviction, batching, and Z-sliced depth passes in the draw path.**
+   Online scene rendering now uses a background texture-streaming worker
+   (`texture_stream.rs`), frame-age and periodic byte-budget eviction
+   (`trim_textures` / `maybe_trim_textures`), interned `TextureId` handles,
+   reusable frame scratch buffers + flat per-frame vertex arena (`FrameScratch.arena`),
+   `SpriteGrid` spatial bucketing for static map sprites, ground-tile texture
+   sorting, dirty-state tracking, adjacent-quad batching in `presentation.rs`,
+   Z-sliced depth-pass consolidation (`plan_depth_passes` / `remap_slice_z`,
+   packing up to `MAX_DEPTH_SLICES_PER_PASS = 128` painter-ordered actor groups
+   into one `RenderPass`), and `RenderStats` frame counters surfaced in slow-frame
+   diagnostics and `warmup_check` reports. Live crowded-scene GPU measurements
+   and representative Windows/Linux graphical comparisons remain acceptance work.
+
+   `sandbox-net` now exposes a typed `NetError` enum and volatile secret
+   zeroization on `Login`, `Credentials`, `Blowfish`, `Cfb` and `AccountCipher`,
+   and `conquer-sandbox` gates offline UI check/export suites behind the
+   default `dev-checks` Cargo feature.
 
 5. **Simulation uses a fixed clock with bounded catch-up.**
    The local simulation now advances in 10 ms steps, with render interpolation

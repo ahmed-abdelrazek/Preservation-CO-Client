@@ -29,10 +29,21 @@
 This fork starts in **online mode**. Its Rust transport can authenticate against
 the compatibility lab, complete the native game exchange/admission and receive
 character data and the server's initial map/position through its ordered entry
-handshake. The initial online scene loads the server character's equipment and
-map, with nearby ordinary static NPCs and server-backed walking/running/jumping.
-NPC dialogs, direct portal transfers, silver shops, warehouse storage/banking and inventory/equipment controls are implemented. Disposable native-server probes cover buying/selling, equipment, storage and allocation. Combat and other moving entities remain pending; see [world UI](docs/world-ui.md) for supported controls and limits.
-Use **`--offline`** for the independent login/creation/Twin City preview.
+handshake. Implemented online systems include:
+
+- Server-backed character equipment/maps, static NPCs, dialogs and portal/map transfers
+- Walking, running, jumping, pathing and server corrections
+- Bounded remote actors, monsters, combat/spell/status presentation, floor items and pickups
+- Inventory, equipment, silver/CP shops, Mall, warehouse storage/banking, crafting/composition and item lock
+- Skills, weapon proficiencies, F1–F10 hotbar, social actions, region music and SFX
+- Chat, whispers, team, friends, guild, trade, booths, mentor and nobility UI & packets
+
+Remaining work and verification boundaries include full multiplayer/remote-player
+visual parity, complete spell/corpse/effect parity, automatic reconnect, live
+Linux graphical validation and Stage 14 modern TLS/production security. See
+[world UI](docs/world-ui.md) and [online setup and current limits](docs/online-client.md).
+Use **`--offline`** for the independent login/creation/Twin City preview (which
+can also populate Twin City NPCs/guards and preview attacks offline).
 
 Arabic/RTL shaping and color emoji are available behind **`--experimental-unicode`**
 (`run.ps1 -ExperimentalUnicode`). See [Unicode text](docs/unicode-text.md) for font
@@ -46,12 +57,13 @@ server; the current transport retains its strict legacy GBK encoding.
 - Readers for the original client files
 - Native login, dynamic Server.dat groups/servers, creation and timed loading previews
 
-**This is a rewrite in progress, not the full client.** Online creation now uses
-the native registration protocol. A centered native-art HUD, status and settings
-windows show continuing character updates. Other moving entities, combat,
-trade and social windows remain pending. Offline movement,
-class equipment and Super effects are available for visual testing. Game assets
-are not included. See [online setup and current limits](docs/online-client.md).
+**This is a rewrite in progress, not the full client.** Online creation uses
+the native registration protocol, and a centered native-art HUD, status,
+inventory, social and combat windows are implemented against the compatibility
+protocol. Full live multiplayer parity, complete spell/effect visuals and
+Stage 14 production security remain pending. Offline movement, snapshot
+replays, class equipment and Super effects are available for visual testing.
+Game assets are not included. See [online setup and current limits](docs/online-client.md).
 
 Want to play the full client? **[Try it on the Preservation CO server](https://playconqueronline.com/).**
 
@@ -179,7 +191,7 @@ format-tool references, asset inventories, DAT checks and REA investigation comm
 - [Repo server baseline](server/README.md): SQL-first fresh setups preserving the configured character and inventory; [monster-name audit](docs/monster-names.md).
 - [Protocol investigation](docs/protocol.md): native client/server analysis, offline crypto/framing checks and remaining integration gates.
 - [Coding agent workflow](docs/agent-workflow.md): setup for ChatGPT/Codex, Claude Code, Gemini CLI and Cursor.
-- [Shared agent instructions](AGENTS.md): project scope, Docker requirements, reference boundaries and completion checks.
+- [Shared agent instructions](AGENTS.md) and [subsystem invariants](docs/agent-invariants.md): project scope, Docker requirements, reference boundaries and completion checks.
 - [5065 compatibility target](docs/compatibility-target.md): frozen input identity, known content gaps and comparison cases.
 - [Original-server lab](docs/server-lab.md): identified builds, disposable test copies and network-isolated startup evidence.
 - [Login, creation and loading reference](docs/login-ui-reference.md): original Flash design evidence for a native Rust UI, without a Flash runtime.

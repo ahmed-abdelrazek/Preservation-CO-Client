@@ -8,19 +8,20 @@ session/map changes. Offline previews and synthetic/headless checks support
 development; they do not establish that an online feature is complete. State
 what was verified against a server and what remains unsupported.
 
-Start with [AGENTS.md](../AGENTS.md), [the tool guide](tools.md) and
-[the audit and roadmap](5065-audit.md). The project is a Rust rewrite in progress;
-its executable now defaults to online login, with real compatibility transport
-through native user-info reception and the ordered world-entry handshake.
+Start with [AGENTS.md](../AGENTS.md), [subsystem invariants](agent-invariants.md),
+[the tool guide](tools.md) and [the audit and roadmap](5065-audit.md). The
+project is a Rust rewrite in progress; its executable defaults to online login,
+with real compatibility transport through native user-info reception and the
+ordered world-entry handshake.
 The scene uses server map/coordinates and initial equipment.
-Nearby ordinary static NPCs have native lifecycle decoding and catalog rendering;
-walking/running/jumping now use the native transport with server corrections.
-Native NPC dialog pages/replies and direct portal map transfers are implemented; native
-portal traversal and interactive comparisons still need verification. Silver shops,
-warehouse storage/banking and inventory/equipment now use native transactions.
-Other moving actors, combat and full gameplay remain pending.
+Nearby static NPCs, remote actors/monsters, walking/running/jumping with server
+corrections, NPC dialogs, portal transfers, silver/CP shops, Mall, warehouse,
+inventory/equipment, skills/hotbar, combat/spell presentation and social/trade
+windows are implemented at varying verification stages; full remote-player
+visual parity, complete spell/corpse parity, automatic reconnect and Stage 14
+production security remain pending.
 Native character registration, continuing local attributes/item updates and the
-bottom HUD/status/settings are now implemented. See [world UI](world-ui.md) for
+bottom HUD/status/settings are implemented. See [world UI](world-ui.md) for
 supported controls and [content coverage](content-coverage.md) for measured gaps.
 Use `--offline` for the separate login/creation preview followed by a local scene.
 See [frontend preview](frontend-preview.md) for artwork preparation, transitions

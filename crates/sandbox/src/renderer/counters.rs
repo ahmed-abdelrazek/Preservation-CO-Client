@@ -6,14 +6,14 @@ impl Renderer {
         red: bool,
         glyph: char,
         tint: Option<(u8, [u8; 3])>,
-    ) -> Option<(String, [f32; 2])> {
+    ) -> Option<(textures::TextureId, [f32; 2])> {
         let key = match (red, tint) {
             (true, None) => format!("@ko-red-{glyph}"),
             (true, Some((id, _))) => format!("@ko-red-{id}-{glyph}"),
             (false, None) => format!("@ko-normal-{glyph}"),
             (false, Some((id, _))) => format!("@ko-xp-{id}-{glyph}"),
         };
-        if !self.textures.contains_key(&key) && !self.missing.contains(&key) {
+        if !self.textures.contains(&key) && !self.missing.contains(&key) {
             let asset = if red {
                 format!("c3/effect/CountR/CountR{glyph}.dds")
             } else {
@@ -29,11 +29,14 @@ impl Renderer {
                 }
             }
         }
-        self.textures.get(&key).map(|t| (key, t.size))
+        self.textures.get_by_name(&key).map(|(id, t)| (id, t.size))
     }
-    pub(super) fn ko_emblem(&mut self, assets: &mut Assets) -> Option<[f32; 2]> {
+    pub(super) fn ko_emblem(
+        &mut self,
+        assets: &mut Assets,
+    ) -> Option<(textures::TextureId, [f32; 2])> {
         let key = "@ko-emblem";
-        if !self.textures.contains_key(key) && !self.missing.contains(key) {
+        if !self.textures.contains(key) && !self.missing.contains(key) {
             match assets.image("data/pic/ko/ko.dds") {
                 Ok(raw) => {
                     let opaque = raw.pixels().all(|p| p[3] == 255);
@@ -60,7 +63,7 @@ impl Renderer {
                 }
             }
         }
-        self.textures.get(key).map(|t| t.size)
+        self.textures.get_by_name(key).map(|(id, t)| (id, t.size))
     }
     pub(super) fn draw_counter_run(
         &mut self,
@@ -70,19 +73,19 @@ impl Renderer {
     ) -> Option<CounterRun> {
         let mut items = Vec::with_capacity(glyphs.len());
         for &g in glyphs {
-            let (key, size) = self.counter_glyph(assets, style.red, g, style.tint)?;
+            let (id, size) = self.counter_glyph(assets, style.red, g, style.tint)?;
             let scale_h = if g == 'Z' { style.z_h } else { style.digit_h };
             let aspect = if size[1] > 0.0 {
                 size[0] / size[1]
             } else {
                 0.72
             };
-            items.push((key, [scale_h * aspect, scale_h]));
+            items.push((id, [scale_h * aspect, scale_h], g == 'Z'));
         }
         if items.is_empty() {
             return None;
         }
-        let total_w = items.iter().map(|(_, s)| s[0]).sum::<f32>()
+        let total_w = items.iter().map(|(_, s, _)| s[0]).sum::<f32>()
             + style.spacing * (items.len().saturating_sub(1) as f32);
         Some(CounterRun { items, total_w })
     }
@@ -135,11 +138,12 @@ impl Renderer {
             ) {
                 let mut x = (viewport[0] - total_w - 22.0).max(8.0);
                 let y = (viewport[1] - 178.0).max(8.0);
-                for (key, size) in items {
-                    let dy = if key.ends_with('Z') { -7.0 * pop } else { 0.0 };
+                for (texture, size, is_z) in items {
+                    let dy = if is_z { -7.0 * pop } else { 0.0 };
+                    let vertices = self.push_quad([x, y + dy], size, viewport);
                     draws.push(Draw {
-                        texture: key,
-                        vertices: quad([x, y + dy], size, viewport),
+                        texture,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -153,15 +157,16 @@ impl Renderer {
             let zoom = self.zoom.factor();
             let anchor_x = self.zoom_anchor[0] + (player_ground[0] - self.zoom_anchor[0]) * zoom;
             let anchor_y = self.zoom_anchor[1] + (player_ground[1] - self.zoom_anchor[1]) * zoom;
-            if let Some(emblem_size) = self.ko_emblem(assets) {
+            if let Some((emblem_id, emblem_size)) = self.ko_emblem(assets) {
                 let ko_size = [emblem_size[0] * (2.0 / 3.0), emblem_size[1] * (2.0 / 3.0)];
                 let ko_x = (anchor_x - ko_size[0] * 0.95)
                     .clamp(8.0, (viewport[0] - ko_size[0] - 8.0).max(8.0));
                 let ko_y = (anchor_y - (player_height + 100.0) * zoom - ko_size[1] * 0.5)
                     .clamp(8.0, (viewport[1] - 150.0).max(8.0));
+                let vertices = self.push_quad([ko_x, ko_y], ko_size, viewport);
                 draws.push(Draw {
-                    texture: "@ko-emblem".into(),
-                    vertices: quad([ko_x, ko_y], ko_size, viewport),
+                    texture: emblem_id,
+                    vertices,
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -190,10 +195,11 @@ impl Renderer {
                     (anchor_x - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
                 let y = (anchor_y - (player_height + 126.0) * zoom)
                     .clamp(8.0, (viewport[1] - 150.0).max(8.0));
-                for (key, size) in items {
+                for (texture, size, _) in items {
+                    let vertices = self.push_quad([x, y], size, viewport);
                     draws.push(Draw {
-                        texture: key,
-                        vertices: quad([x, y], size, viewport),
+                        texture,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -243,11 +249,12 @@ impl Renderer {
                 let mut x = (viewport[0] - total_w - 20.0).max(8.0);
                 center_x = x + total_w * 0.45;
                 let y = (viewport[1] - 138.0).max(8.0);
-                for (key, size) in items {
-                    let dy = if key.ends_with('Z') { -4.0 } else { 0.0 };
+                for (texture, size, is_z) in items {
+                    let dy = if is_z { -4.0 } else { 0.0 };
+                    let vertices = self.push_quad([x, y + dy], size, viewport);
                     draws.push(Draw {
-                        texture: key,
-                        vertices: quad([x, y + dy], size, viewport),
+                        texture,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -276,13 +283,11 @@ impl Renderer {
                 let mut x =
                     (center_x - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
                 let y = (viewport[1] - 200.0 - elapsed * 10.0).max(8.0);
-                for (key, size) in items {
-                    let mut vertices = quad([x, y], size, viewport);
-                    for v in &mut vertices {
-                        v.opacity = fade;
-                    }
+                for (texture, size, _) in items {
+                    let vertices =
+                        self.push_quad_with([x, y], size, viewport, |v| v.opacity = fade);
                     draws.push(Draw {
-                        texture: key,
+                        texture,
                         vertices,
                         depth_test: false,
                         depth_write: false,

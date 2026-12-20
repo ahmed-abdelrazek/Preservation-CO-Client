@@ -27,13 +27,150 @@ pub struct KoDisplay {
     pub xp_bonus: Option<(u32, u32, std::time::Instant)>,
 }
 struct Draw {
-    texture: String,
-    vertices: Vec<Vertex>,
+    texture: textures::TextureId,
+    vertices: std::ops::Range<usize>,
     depth_test: bool,
     depth_write: bool,
     depth_group: u64,
     scissor: Option<[u32; 4]>,
     blend: Blend,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+enum PipelineKey {
+    Sprites,
+    SpritesAdditive,
+    Actor,
+    EffectAlpha,
+    Additive,
+    ColorAdditive,
+    DestAdditive,
+    AlphaDest,
+    InvDestInvSrc,
+    Npc(usize),
+}
+impl PipelineKey {
+    fn for_draw(depth_test: bool, depth_write: bool, blend: Blend) -> Self {
+        match (depth_test, depth_write, blend) {
+            (false, _, Blend::Additive) => Self::SpritesAdditive,
+            (false, _, _) => Self::Sprites,
+            (true, true, Blend::Alpha) => Self::Actor,
+            (true, false, Blend::Alpha) => Self::EffectAlpha,
+            (true, _, Blend::Additive) => Self::Additive,
+            (true, _, Blend::ColorAdditive) => Self::ColorAdditive,
+            (true, _, Blend::DestAdditive) => Self::DestAdditive,
+            (true, _, Blend::AlphaDest) => Self::AlphaDest,
+            (true, _, Blend::InvDestInvSrc) => Self::InvDestInvSrc,
+            (true, _, Blend::Npc(index)) => Self::Npc(index),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+struct BatchKey {
+    pipeline: PipelineKey,
+    texture: textures::TextureId,
+    scissor: [u32; 4],
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DrawBatch {
+    key: BatchKey,
+    vertices: std::ops::Range<u32>,
+}
+/// Coalesces consecutive draws that share pipeline, texture, scissor, and
+/// contiguous vertex ranges without reordering any draw calls.
+fn plan_batches_into(
+    draws: &[Draw],
+    ranges: &[std::ops::Range<u32>],
+    full_scissor: [u32; 4],
+    out: &mut Vec<DrawBatch>,
+) {
+    out.clear();
+    for (draw, range) in draws.iter().zip(ranges) {
+        let key = BatchKey {
+            pipeline: PipelineKey::for_draw(draw.depth_test, draw.depth_write, draw.blend),
+            texture: draw.texture,
+            scissor: draw.scissor.unwrap_or(full_scissor),
+        };
+        if let Some(last) = out.last_mut()
+            && last.key == key
+            && last.vertices.end == range.start
+        {
+            last.vertices.end = range.end;
+        } else {
+            out.push(DrawBatch {
+                key,
+                vertices: range.clone(),
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+fn plan_batches(
+    draws: &[Draw],
+    ranges: &[std::ops::Range<u32>],
+    full_scissor: [u32; 4],
+) -> Vec<DrawBatch> {
+    let mut batches = Vec::with_capacity(draws.len());
+    plan_batches_into(draws, ranges, full_scissor, &mut batches);
+    batches
+}
+
+/// Groups map puzzle tile draws by `TextureId` so `plan_batches_into` can merge
+/// repeated terrain tiles without disturbing parallax or floor-NPC layers.
+fn sort_ground_tiles(tiles: &mut [Draw]) {
+    tiles.sort_unstable_by_key(|draw| draw.texture.0);
+}
+
+#[derive(Default)]
+struct PickingState {
+    view: Option<crate::scene_zoom::PresentedView>,
+    actors: Vec<actor_draws::ActorPick>,
+    ground: Vec<entities::GroundPick>,
+    npcs: Vec<entities::NpcPick>,
+    terrain: Vec<furniture::TerrainPick>,
+}
+impl PickingState {
+    fn clear(&mut self) {
+        self.view = None;
+        self.actors.clear();
+        self.ground.clear();
+        self.npcs.clear();
+        self.terrain.clear();
+    }
+    fn clear_view(&mut self) {
+        self.view = None;
+    }
+}
+#[derive(Default)]
+struct LabelCache {
+    npc: HashMap<u32, String>,
+    actor: HashMap<u32, String>,
+    ground: HashMap<u32, String>,
+    combat: HashSet<String>,
+}
+impl LabelCache {
+    fn clear(&mut self) {
+        self.npc.clear();
+        self.actor.clear();
+        self.ground.clear();
+        self.combat.clear();
+    }
+}
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RenderStats {
+    pub passes: usize,
+    pub batches: usize,
+    pub draws: usize,
+    pub vertices: u32,
+    pub resident_textures: usize,
+    pub resident_texture_bytes: u64,
+}
+#[derive(Default)]
+struct FrameScratch {
+    arena: Vec<Vertex>,
+    draws: Vec<Draw>,
+    ranges: Vec<std::ops::Range<u32>>,
+    batches: Vec<DrawBatch>,
 }
 struct WorldObject {
     tile: [f32; 2],
@@ -55,6 +192,7 @@ struct Texture {
     texture: wgpu::Texture,
     bind: wgpu::BindGroup,
     size: [f32; 2],
+    bytes: u64,
     /// Renderer frame that last submitted or uploaded this texture.
     used: std::cell::Cell<u64>,
 }
@@ -65,7 +203,6 @@ pub struct Renderer {
     hover_npc: Option<u32>,
     hover_actor: Option<u32>,
     ground_names: HashMap<u32, String>,
-    ground_labels: HashMap<u32, String>,
     hud: Option<(u64, [f32; 4])>,
     hud_foreground: bool,
     hud_communication: bool,
@@ -89,11 +226,7 @@ pub struct Renderer {
     pub full_shadow: bool,
     pub npc_overlay: bool,
     pub hero_level: u8,
-    presented_view: Option<crate::scene_zoom::PresentedView>,
-    presented_actors: Vec<actor_draws::ActorPick>,
-    presented_ground: Vec<entities::GroundPick>,
-    presented_npcs: Vec<entities::NpcPick>,
-    presented_terrain: Vec<furniture::TerrainPick>,
+    picking: PickingState,
     world_cursor: Option<[f32; 2]>,
     pub minimap_visible: bool,
     pub minimap_region: Option<String>,
@@ -134,7 +267,7 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     vertex_buffer: wgpu::Buffer,
     vertex_capacity: u64,
-    textures: HashMap<String, Texture>,
+    textures: textures::TextureStore<Texture>,
     linear_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
     frame: u64,
@@ -145,15 +278,15 @@ pub struct Renderer {
     world_dialog_revision: Option<u64>,
     server_name: String,
     banner_scale: f32,
-    npc_labels: HashMap<u32, String>,
-    actor_labels: HashMap<u32, String>,
-    combat_labels: HashSet<String>,
+    labels: LabelCache,
     overlay_effects_catalog: Option<(
         crate::weapon_effects::Catalog,
         sandbox_data::ini::IdPathCatalog,
     )>,
     overlay_effects: HashMap<String, Option<crate::character::CoolEffect>>,
     minimap_region_cached: Option<(String, [f32; 2])>,
+    scratch: FrameScratch,
+    last_stats: RenderStats,
 }
 struct CounterRunStyle {
     red: bool,
@@ -164,7 +297,7 @@ struct CounterRunStyle {
 }
 
 struct CounterRun {
-    items: Vec<(String, [f32; 2])>,
+    items: Vec<(textures::TextureId, [f32; 2], bool)>,
     total_w: f32,
 }
 
@@ -244,14 +377,16 @@ fn scissor_rect(rect: [f32; 4], viewport: [u32; 2]) -> Option<[u32; 4]> {
         bottom.saturating_sub(top),
     ])
 }
-fn trail_ribbon_vertices(
+fn push_trail_ribbon_vertices(
+    arena: &mut Vec<Vertex>,
     trail: &[[f32; 2]],
     base_origin: [f32; 2],
     viewport: [f32; 2],
     head_half_width: f32,
-) -> Vec<Vertex> {
+) -> std::ops::Range<usize> {
+    let start = arena.len();
     if trail.len() < 2 {
-        return Vec::new();
+        return start..start;
     }
     let last = trail.len() - 1;
     let mut slices = Vec::with_capacity(trail.len());
@@ -301,31 +436,116 @@ fn trail_ribbon_vertices(
             },
         ));
     }
-    let mut vertices = Vec::with_capacity(last * 12);
+    arena.reserve(last * 12);
     for pair in slices.windows(2) {
         let (a_l, a_c, a_r) = pair[0];
         let (b_l, b_c, b_r) = pair[1];
-        vertices.extend([a_l, a_c, b_l, b_l, a_c, b_c, a_c, a_r, b_c, b_c, a_r, b_r]);
+        arena.extend([a_l, a_c, b_l, b_l, a_c, b_c, a_c, a_r, b_c, b_c, a_r, b_r]);
     }
-    vertices
+    start..arena.len()
 }
-fn depth_passes(groups: impl Iterator<Item = Option<u64>>) -> Vec<std::ops::Range<usize>> {
+#[cfg(test)]
+fn trail_ribbon_vertices(
+    trail: &[[f32; 2]],
+    base_origin: [f32; 2],
+    viewport: [f32; 2],
+    head_half_width: f32,
+) -> Vec<Vertex> {
+    let mut arena = Vec::new();
+    push_trail_ribbon_vertices(&mut arena, trail, base_origin, viewport, head_half_width);
+    arena
+}
+const MAX_DEPTH_SLICES_PER_PASS: usize = 128;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct DepthPassPlan {
+    draws: std::ops::Range<usize>,
+    slices: Vec<(std::ops::Range<usize>, usize)>,
+    slice_count: usize,
+}
+
+/// Packs consecutive depth-tested actor/effect groups into one `RenderPass` using
+/// non-overlapping Z slices (`MAX_DEPTH_SLICES_PER_PASS`), splitting into a fresh
+/// pass only when the slice budget is exhausted.
+fn plan_depth_passes(
+    groups: impl Iterator<Item = Option<u64>>,
+    max_slices: usize,
+) -> Vec<DepthPassPlan> {
+    let max_slices = max_slices.max(1);
     let mut result = Vec::new();
-    let mut start = 0;
+    let mut pass_start = 0;
     let mut length = 0;
-    let mut current = None;
+    let mut current_group: Option<u64> = None;
+    let mut current_ordinal = 0usize;
+    let mut slice_count = 0usize;
+    let mut open_slice: Option<(usize, usize)> = None;
+    let mut slices = Vec::new();
+
     for (index, group) in groups.enumerate() {
-        if let Some(actor) = group {
-            if current.is_some_and(|previous| previous != actor) {
-                result.push(start..index);
-                start = index;
+        match group {
+            Some(actor) => {
+                if current_group == Some(actor) {
+                    if open_slice.is_none() {
+                        open_slice = Some((index, current_ordinal));
+                    }
+                } else {
+                    if let Some((start, ordinal)) = open_slice.take() {
+                        slices.push((start..index, ordinal));
+                    }
+                    if slice_count >= max_slices {
+                        result.push(DepthPassPlan {
+                            draws: pass_start..index,
+                            slices: std::mem::take(&mut slices),
+                            slice_count,
+                        });
+                        pass_start = index;
+                        slice_count = 0;
+                    }
+                    current_group = Some(actor);
+                    current_ordinal = slice_count;
+                    slice_count += 1;
+                    open_slice = Some((index, current_ordinal));
+                }
             }
-            current = Some(actor);
+            None => {
+                if let Some((start, ordinal)) = open_slice.take() {
+                    slices.push((start..index, ordinal));
+                }
+            }
         }
         length = index + 1;
     }
-    result.push(start..length);
+    if let Some((start, ordinal)) = open_slice.take() {
+        slices.push((start..length, ordinal));
+    }
+    result.push(DepthPassPlan {
+        draws: pass_start..length,
+        slices,
+        slice_count,
+    });
     result
+}
+
+/// Maps local mesh depth `z` in `[0, 1]` into a back-to-front disjoint Z slice
+/// so earlier painter-ordered actors (`group_ordinal = 0`) sit behind later ones.
+fn remap_slice_z(z: f32, group_ordinal: usize, slice_count: usize) -> f32 {
+    if slice_count <= 1 {
+        return z;
+    }
+    let width = 1.0 / slice_count as f32;
+    let margin = width * 0.01;
+    let span = width - 2.0 * margin;
+    let back = (slice_count - 1 - group_ordinal) as f32;
+    let lo = back * width + margin;
+    lo + z.clamp(0.0, 1.0) * span
+}
+
+#[cfg(test)]
+fn depth_passes(groups: impl Iterator<Item = Option<u64>>) -> Vec<std::ops::Range<usize>> {
+    plan_depth_passes(groups, 1)
+        .into_iter()
+        .map(|plan| plan.draws)
+        .collect()
 }
 /// Native `Conquer.exe 0x4908a3` (`InMyBase`) footprint test for `C2DMapTerrainObjPart`.
 fn in_scene_part_base(part: &WorldObject, tile: [f32; 2]) -> bool {
@@ -430,21 +650,63 @@ fn clip(p: [f32; 2], z: f32, viewport: [f32; 2]) -> [f32; 3] {
         z,
     ]
 }
-fn quad(p: [f32; 2], size: [f32; 2], viewport: [f32; 2]) -> Vec<Vertex> {
+fn push_quad_into(
+    arena: &mut Vec<Vertex>,
+    p: [f32; 2],
+    size: [f32; 2],
+    viewport: [f32; 2],
+) -> std::ops::Range<usize> {
+    let start = arena.len();
     let points = [
         ([p[0], p[1]], [0.0, 0.0]),
         ([p[0] + size[0], p[1]], [1.0, 0.0]),
         ([p[0] + size[0], p[1] + size[1]], [1.0, 1.0]),
         ([p[0], p[1] + size[1]], [0.0, 1.0]),
     ];
-    [0, 1, 2, 0, 2, 3]
-        .map(|i| Vertex {
-            brightness: 1.0,
-            position: clip(points[i].0, 0.9, viewport),
-            uv: points[i].1,
-            opacity: 1.0,
-        })
-        .to_vec()
+    arena.extend([0, 1, 2, 0, 2, 3].map(|i| Vertex {
+        brightness: 1.0,
+        position: clip(points[i].0, 0.9, viewport),
+        uv: points[i].1,
+        opacity: 1.0,
+    }));
+    start..arena.len()
+}
+#[cfg(test)]
+fn quad(p: [f32; 2], size: [f32; 2], viewport: [f32; 2]) -> Vec<Vertex> {
+    let mut arena = Vec::new();
+    push_quad_into(&mut arena, p, size, viewport);
+    arena
+}
+impl Renderer {
+    pub fn last_stats(&self) -> RenderStats {
+        self.last_stats
+    }
+    fn push_quad(
+        &mut self,
+        p: [f32; 2],
+        size: [f32; 2],
+        viewport: [f32; 2],
+    ) -> std::ops::Range<usize> {
+        push_quad_into(&mut self.scratch.arena, p, size, viewport)
+    }
+    fn push_quad_with(
+        &mut self,
+        p: [f32; 2],
+        size: [f32; 2],
+        viewport: [f32; 2],
+        mut edit: impl FnMut(&mut Vertex),
+    ) -> std::ops::Range<usize> {
+        let range = push_quad_into(&mut self.scratch.arena, p, size, viewport);
+        for vertex in &mut self.scratch.arena[range.clone()] {
+            edit(vertex);
+        }
+        range
+    }
+    fn push_vertices(&mut self, iter: impl IntoIterator<Item = Vertex>) -> std::ops::Range<usize> {
+        let start = self.scratch.arena.len();
+        self.scratch.arena.extend(iter);
+        start..self.scratch.arena.len()
+    }
 }
 fn depth(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::TextureView {
     device
@@ -521,6 +783,7 @@ mod resources;
 mod setup;
 mod shadows;
 mod speech;
+mod textures;
 
 #[cfg(test)]
 #[path = "../tests/renderer_actor_depth.rs"]

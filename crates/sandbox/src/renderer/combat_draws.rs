@@ -104,13 +104,19 @@ impl Renderer {
             let mut visual_draws = Vec::with_capacity(batches.len() + 1);
             if visual.trail.len() >= 2
                 && let Some(trail_texture) = &visual.trail_texture
+                && let Some(texture) = self.texture(assets, trail_texture)
             {
                 let base_origin = [point[0] - camera[0], point[1] - camera[1] - height];
-                let vertices = trail_ribbon_vertices(&visual.trail, base_origin, viewport, 5.2);
+                let vertices = push_trail_ribbon_vertices(
+                    &mut self.scratch.arena,
+                    &visual.trail,
+                    base_origin,
+                    viewport,
+                    5.2,
+                );
                 if !vertices.is_empty() {
-                    self.texture(assets, trail_texture);
                     visual_draws.push(Draw {
-                        texture: trail_texture.clone(),
+                        texture,
                         vertices,
                         depth_test: true,
                         depth_write: false,
@@ -122,32 +128,33 @@ impl Renderer {
             }
 
             for batch in batches {
-                self.texture(assets, &batch.texture);
-                visual_draws.push(Draw {
-                    texture: batch.texture,
-                    vertices: batch
-                        .vertices
-                        .into_iter()
-                        .map(|(p, uv, opacity)| Vertex {
-                            brightness: 1.0,
-                            position: clip(
-                                [
-                                    ground[0] + p[0] * visual.scale,
-                                    ground[1] + p[1] * visual.scale,
-                                ],
-                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                                viewport,
-                            ),
-                            uv,
-                            opacity,
-                        })
-                        .collect(),
-                    depth_test: true,
-                    depth_write: false,
-                    depth_group,
-                    scissor: None,
-                    blend: batch.blend,
-                });
+                if let Some(texture) = self.texture(assets, &batch.texture) {
+                    let vertices =
+                        self.push_vertices(batch.vertices.into_iter().map(|(p, uv, opacity)| {
+                            Vertex {
+                                brightness: 1.0,
+                                position: clip(
+                                    [
+                                        ground[0] + p[0] * visual.scale,
+                                        ground[1] + p[1] * visual.scale,
+                                    ],
+                                    (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                                    viewport,
+                                ),
+                                uv,
+                                opacity,
+                            }
+                        }));
+                    visual_draws.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: true,
+                        depth_write: false,
+                        depth_group,
+                        scissor: None,
+                        blend: batch.blend,
+                    });
+                }
             }
             if !visual_draws.is_empty() {
                 objects.push(WorldObject {
@@ -208,13 +215,11 @@ impl Renderer {
             ) {
                 let mut x = point[0] - camera[0] - total_w * 0.5;
                 let y = point[1] - camera[1] - 88.0 - elapsed * 42.0;
-                for (key, size) in items {
-                    let mut vertices = quad([x, y], size, viewport);
-                    for v in &mut vertices {
-                        v.opacity = fade;
-                    }
+                for (texture, size, _) in items {
+                    let vertices =
+                        self.push_quad_with([x, y], size, viewport, |v| v.opacity = fade);
                     overlays.push(Draw {
-                        texture: key,
+                        texture,
                         vertices,
                         depth_test: false,
                         depth_write: false,
@@ -227,7 +232,7 @@ impl Renderer {
                 continue;
             }
             let name = format!("@damage/{value}");
-            if labels.insert(name.clone()) && !self.combat_labels.contains(&name) {
+            if labels.insert(name.clone()) && !self.labels.combat.contains(&name) {
                 let mut label = image::RgbaImage::new(
                     (128. * self.scale).round() as u32,
                     (32. * self.scale).round() as u32,
@@ -242,27 +247,30 @@ impl Renderer {
                 );
                 self.upload(&name, label);
             }
-            overlays.push(Draw {
-                texture: name,
-                vertices: quad(
+            if let Some(texture) = self.textures.id(&name) {
+                let vertices = self.push_quad(
                     [
                         point[0] - camera[0] - 16.,
                         point[1] - camera[1] - 80. - elapsed * 35.,
                     ],
                     [128., 32.],
                     viewport,
-                ),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            });
+                );
+                overlays.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
         }
-        for name in self.combat_labels.difference(&labels) {
+        for name in self.labels.combat.difference(&labels) {
             self.textures.remove(name);
         }
-        self.combat_labels = labels;
+        self.labels.combat = labels;
         Ok(())
     }
 }

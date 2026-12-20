@@ -21,36 +21,54 @@ impl Renderer {
         draws: &mut Vec<Draw>,
     ) {
         const BLACK: &str = "@shadow-ink";
-        if !self.textures.contains_key(BLACK) {
+        let black_id = self.textures.id(BLACK).or_else(|| {
             self.upload(
                 BLACK,
                 image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])),
-            );
-        }
+            )
+        });
         let size = self.logical();
-        let mut vertices = Vec::new();
-        for mesh in meshes.iter().filter(|m| m.depth_write) {
-            for tri in mesh.vertices.as_chunks::<3>().0 {
+        let start = self.scratch.arena.len();
+        let total_tris = meshes
+            .iter()
+            .filter(|m| m.depth_write)
+            .map(|m| m.vertices.len() / 3)
+            .sum::<usize>()
+            .min(16_384);
+        let mut tri_count = 0usize;
+        'meshes: for mesh in meshes.iter().filter(|m| m.depth_write) {
+            let mut i = mesh.vertices.start;
+            while i + 3 <= mesh.vertices.end {
                 // Strictly increasing depth makes the first triangle at each
                 // pixel win, so overlapping limbs only darken the floor once.
-                let z = (vertices.len() / 3) as f32 * 0.000001;
-                if z >= 1. {
-                    break;
+                if tri_count >= total_tris {
+                    break 'meshes;
                 }
+                let z = tri_count as f32 / total_tris.max(1) as f32;
+                tri_count += 1;
+                let tri = [
+                    self.scratch.arena[i],
+                    self.scratch.arena[i + 1],
+                    self.scratch.arena[i + 2],
+                ];
                 for v in tri {
-                    vertices.push(Vertex {
+                    self.scratch.arena.push(Vertex {
                         brightness: 1.0,
                         position: clip(project(v.position, origin, ground, size), z, size),
                         uv: [0.5, 0.5],
                         opacity: opacity * 0.36,
                     });
                 }
+                i += 3;
             }
         }
-        if !vertices.is_empty() {
+        let end = self.scratch.arena.len();
+        if end > start
+            && let Some(texture) = black_id
+        {
             draws.push(Draw {
-                texture: BLACK.into(),
-                vertices,
+                texture,
+                vertices: start..end,
                 depth_test: true,
                 depth_write: true,
                 depth_group: u64::MAX,

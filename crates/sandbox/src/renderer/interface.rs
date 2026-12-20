@@ -22,23 +22,25 @@ impl Renderer {
         } = scene;
         let camera = self.camera(map, player.position);
         let viewport = self.logical();
-        if !self.textures.contains_key("@build") {
+        if !self.textures.contains("@build") {
             self.upload("@build", crate::labels::build_banner(&self.server_name)?);
         }
-        let banner_size = self.textures["@build"].size.map(|v| v / self.scale);
-        draws.push(Draw {
-            texture: "@build".into(),
-            vertices: {
-                // Texture pixels are physical: draw 1:1 on whole device pixels.
-                let origin = [4.0, 3.0].map(|v: f32| (v * self.scale).round() / self.scale);
-                quad(origin, banner_size, viewport)
-            },
-            depth_test: false,
-            depth_write: false,
-            depth_group: 0,
-            scissor: None,
-            blend: Blend::Alpha,
-        });
+        let mut banner_size = [0.0, 0.0];
+        if let Some((build_id, build_tex)) = self.textures.get_by_name("@build") {
+            banner_size = build_tex.size.map(|v| v / self.scale);
+            // Texture pixels are physical: draw 1:1 on whole device pixels.
+            let origin = [4.0, 3.0].map(|v: f32| (v * self.scale).round() / self.scale);
+            let vertices = self.push_quad(origin, banner_size, viewport);
+            draws.push(Draw {
+                texture: build_id,
+                vertices,
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+        }
         if self.minimap_map != Some(map.id) {
             self.minimap_map = Some(map.id);
             self.minimap = None;
@@ -59,26 +61,28 @@ impl Renderer {
             let quads = minimap.quads(map, player.position, camera, viewport);
             let map_rect = quads.first().map(|q| q.rect);
             for item in quads {
-                let mut vertices = quad(
-                    [item.rect[0], item.rect[1]],
-                    [item.rect[2], item.rect[3]],
-                    viewport,
-                );
-                for vertex in &mut vertices {
-                    vertex.uv = [
-                        item.uv[0] + vertex.uv[0] * item.uv[2],
-                        item.uv[1] + vertex.uv[1] * item.uv[3],
-                    ];
+                if let Some(texture) = self.textures.id(item.texture) {
+                    let vertices = self.push_quad_with(
+                        [item.rect[0], item.rect[1]],
+                        [item.rect[2], item.rect[3]],
+                        viewport,
+                        |vertex| {
+                            vertex.uv = [
+                                item.uv[0] + vertex.uv[0] * item.uv[2],
+                                item.uv[1] + vertex.uv[1] * item.uv[3],
+                            ];
+                        },
+                    );
+                    draws.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                    });
                 }
-                draws.push(Draw {
-                    texture: item.texture.into(),
-                    vertices,
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
             }
             if let Some(rect) = map_rect
                 && let Some(region_name) = self
@@ -91,7 +95,7 @@ impl Renderer {
                     .minimap_region_cached
                     .as_ref()
                     .is_none_or(|(cached, _)| cached != &region_name)
-                    || !self.textures.contains_key("@minimap-region");
+                    || !self.textures.contains("@minimap-region");
                 if needs_upload && let Ok(font) = crate::labels::font() {
                     let s = self.scale;
                     let w = (crate::labels::width_at(font.as_ref(), &region_name, 12. * s) + 4. * s)
@@ -114,10 +118,12 @@ impl Renderer {
                     && cached == &region_name
                     && let Some([x, y, w, h]) =
                         crate::minimap::region_rect(rect, *size, banner_size)
+                    && let Some(texture) = self.textures.id("@minimap-region")
                 {
+                    let vertices = self.push_quad([x, y], [w, h], viewport);
                     draws.push(Draw {
-                        texture: "@minimap-region".into(),
-                        vertices: quad([x, y], [w, h], viewport),
+                        texture,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -138,27 +144,38 @@ impl Renderer {
                 self.draw_overlay_effect(assets, &name, started, looping, anchor, &mut ui);
             }
             self.draw_kill_counter(assets, ground, player.height, &mut ui);
-            ui.push(Draw {
-                texture: "@hud".into(),
-                vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            });
+            if let Some(hud_id) = self.textures.id("@hud") {
+                let vertices = self.push_quad([rect[0], rect[1]], [rect[2], rect[3]], viewport);
+                ui.push(Draw {
+                    texture: hud_id,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
             if let Some((started, anchor)) = self.hud_pigeon {
                 self.draw_overlay_effect(assets, "Pigeon", started, false, anchor, &mut ui);
             }
             let mut modal_slots = Vec::new();
             if !self.equipment_slots.is_empty() {
                 let started = *self.equipment_started.get_or_insert(time);
+                let mut pending_slots = Vec::with_capacity(self.equipment_slots.len());
                 for (i, (slot, count, modal)) in self.equipment_slots.iter().enumerate() {
                     let frame = quality_frame(time - started, *count);
-                    let layer = if *modal { &mut modal_slots } else { &mut ui };
+                    if let Some(texture) = self.textures.id(&format!("@equipment-slot/{i}/{frame}"))
+                    {
+                        pending_slots.push((texture, *slot, *modal));
+                    }
+                }
+                for (texture, slot, modal) in pending_slots {
+                    let vertices = self.push_quad([slot[0], slot[1]], [slot[2], slot[3]], viewport);
+                    let layer = if modal { &mut modal_slots } else { &mut ui };
                     layer.push(Draw {
-                        texture: format!("@equipment-slot/{i}/{frame}"),
-                        vertices: quad([slot[0], slot[1]], [slot[2], slot[3]], viewport),
+                        texture,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -186,10 +203,13 @@ impl Renderer {
             } else {
                 self.inspected_fit = None;
             }
-            if let Some((frame, r)) = self.hud_item_use {
+            if let Some((frame, r)) = self.hud_item_use
+                && let Some(texture) = self.textures.id(&format!("@item-use/{frame}"))
+            {
+                let vertices = self.push_quad([r[0], r[1]], [r[2], r[3]], viewport);
                 ui.push(Draw {
-                    texture: format!("@item-use/{frame}"),
-                    vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
+                    texture,
+                    vertices,
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -197,11 +217,14 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
-            if let Some((frame, blocks)) = &self.hud_xp_blocks {
+            if let Some((frame, blocks)) = self.hud_xp_blocks.clone()
+                && let Some(texture) = self.textures.id(&format!("@xp-block/{frame}"))
+            {
                 for r in blocks {
+                    let vertices = self.push_quad([r[0], r[1]], [r[2], r[3]], viewport);
                     ui.push(Draw {
-                        texture: format!("@xp-block/{frame}"),
-                        vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
+                        texture,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -210,13 +233,15 @@ impl Renderer {
                     });
                 }
             }
-            if let Some((r, index)) = self.hud_xp_bar {
-                let mut vertices = quad([r[0], r[1]], [r[2], r[3]], viewport);
-                for vertex in &mut vertices {
-                    vertex.uv = [(index as f32 + 0.5) / 511., 0.5];
-                }
+            if let Some((r, index)) = self.hud_xp_bar
+                && let Some(texture) = self.textures.id("@xp-bar")
+            {
+                let vertices =
+                    self.push_quad_with([r[0], r[1]], [r[2], r[3]], viewport, |vertex| {
+                        vertex.uv = [(index as f32 + 0.5) / 511., 0.5];
+                    });
                 ui.push(Draw {
-                    texture: "@xp-bar".into(),
+                    texture,
                     vertices,
                     depth_test: false,
                     depth_write: false,
@@ -231,10 +256,13 @@ impl Renderer {
                 self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);
             }
             self.draw_revive_countdown(assets, &mut ui);
-            if self.hud_communication {
+            if self.hud_communication
+                && let Some(texture) = self.textures.id("@hud-communication")
+            {
+                let vertices = self.push_quad([rect[0], rect[1]], [rect[2], rect[3]], viewport);
                 ui.push(Draw {
-                    texture: "@hud-communication".into(),
-                    vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
+                    texture,
+                    vertices,
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -245,10 +273,13 @@ impl Renderer {
             // NPC choices take input before ordinary windows. Confirmations
             // and carried items stay above them, as in pointer dispatch.
             npc_layer = ui.len();
-            if self.hud_foreground {
+            if self.hud_foreground
+                && let Some(texture) = self.textures.id("@hud-foreground")
+            {
+                let vertices = self.push_quad([rect[0], rect[1]], [rect[2], rect[3]], viewport);
                 ui.push(Draw {
-                    texture: "@hud-foreground".into(),
-                    vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
+                    texture,
+                    vertices,
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -263,15 +294,18 @@ impl Renderer {
                 .into_iter()
                 .chain(self.hud_drag.clone());
             for (texture, r) in pointer_layers {
-                ui.push(Draw {
-                    texture,
-                    vertices: quad([r[0], r[1]], [r[2], r[3]], viewport),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: Blend::Alpha,
-                });
+                if let Some(texture) = self.textures.id(&texture) {
+                    let vertices = self.push_quad([r[0], r[1]], [r[2], r[3]], viewport);
+                    ui.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                    });
+                }
             }
         }
         if let Some((image, revision, rect)) = overlay {
@@ -279,19 +313,22 @@ impl Renderer {
                 self.upload("@world-dialog", image);
                 self.world_dialog_revision = Some(revision);
             }
-            let dialog = Draw {
-                texture: "@world-dialog".into(),
-                vertices: quad([rect[0], rect[1]], [rect[2], rect[3]], viewport),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            };
-            if self.npc_overlay {
-                ui.insert(npc_layer, dialog);
-            } else {
-                ui.push(dialog);
+            if let Some(texture) = self.textures.id("@world-dialog") {
+                let vertices = self.push_quad([rect[0], rect[1]], [rect[2], rect[3]], viewport);
+                let dialog = Draw {
+                    texture,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                };
+                if self.npc_overlay {
+                    ui.insert(npc_layer, dialog);
+                } else {
+                    ui.push(dialog);
+                }
             }
         }
         self.draw_weather(time, draws);

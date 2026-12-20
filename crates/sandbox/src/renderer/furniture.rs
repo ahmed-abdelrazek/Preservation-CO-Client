@@ -126,7 +126,7 @@ impl Renderer {
         siege: bool,
     ) -> Option<u32> {
         let point = self.pick_view(scene.map)?.point(point);
-        pick_terrain(&self.presented_terrain, scene.npcs, point, siege)
+        pick_terrain(&self.picking.terrain, scene.npcs, point, siege)
     }
     pub(super) fn draw_furniture(
         &mut self,
@@ -154,35 +154,40 @@ impl Renderer {
             for (sprite, part) in parts.sprites.iter().enumerate() {
                 let (pos, xy, i) = self.furniture_part(scene.map, tile, part, time, camera);
                 let path = &part.frames[i];
-                self.texture(assets, path);
-                let Some(texture) = self.textures.get(path) else {
+                let Some((texture_id, texture)) = self
+                    .texture(assets, path)
+                    .and_then(|id| self.textures.get(id).map(|t| (id, t)))
+                else {
                     continue;
                 };
-                let mut vertices = quad(xy, texture.size, self.logical());
-                if let Some(p) = record {
-                    if (p.kind == 26 && p.siege_health().is_some()) || p.sort & 32 != 0 {
-                        picks.push(TerrainPick {
-                            id: p.identity,
-                            face,
-                            kind: p.kind,
-                            tile,
-                            sprite,
-                            frame: i,
-                            origin: xy,
-                            size: texture.size,
-                        });
-                    }
-                } else {
-                    for v in &mut vertices {
+                let size = texture.size;
+                let logical = self.logical();
+                let preview = record.is_none();
+                if let Some(p) = record
+                    && ((p.kind == 26 && p.siege_health().is_some()) || p.sort & 32 != 0)
+                {
+                    picks.push(TerrainPick {
+                        id: p.identity,
+                        face,
+                        kind: p.kind,
+                        tile,
+                        sprite,
+                        frame: i,
+                        origin: xy,
+                        size,
+                    });
+                }
+                let vertices = self.push_quad_with(xy, size, logical, |v| {
+                    if preview {
                         v.opacity = 0.62;
                     }
-                }
+                });
                 objects.push(WorldObject {
                     tile: pos,
                     base: part.base,
                     scene_part: true,
                     draws: vec![Draw {
-                        texture: path.clone(),
+                        texture: texture_id,
                         vertices,
                         depth_test: false,
                         depth_write: false,

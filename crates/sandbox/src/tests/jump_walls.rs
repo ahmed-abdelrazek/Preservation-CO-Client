@@ -50,6 +50,7 @@ fn corners_gates_and_low_obstacles_have_distinct_jump_rules() {
         id: 1038,
         gates: Default::default(),
         sprites: Vec::new(),
+        sprite_grid: crate::map::SpriteGrid::build(&[]),
         parallax_layers: Vec::new(),
         extent: [0.; 2],
         data: DMap::parse(&std::fs::read(root).unwrap()).unwrap(),

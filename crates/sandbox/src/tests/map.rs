@@ -35,3 +35,61 @@ fn parallax_origin_scales_camera_by_move_rate() {
     assert_eq!(parallax_origin([400.0, 200.0], 50, 25), [200.0, 50.0]);
     assert_eq!(parallax_origin([400.0, 200.0], 0, 100), [0.0, 200.0]);
 }
+
+#[test]
+fn sprite_grid_matches_linear_scan_across_ground_objects_and_bounds() {
+    use super::{Sprite, SpriteGrid};
+    let empty = SpriteGrid::build(&[]);
+    let mut hits = Vec::new();
+    empty.query_rect(true, [-1000.0, -1000.0], [1000.0, 1000.0], |i| hits.push(i));
+    assert!(hits.is_empty());
+
+    let mk = |origin: [f32; 2], depth: f32| Sprite {
+        frames: vec!["t".into()],
+        origin,
+        depth,
+        tile: [0.0, 0.0],
+        base: [1.0, 1.0],
+        interval: 100,
+        scene_part: false,
+    };
+    let sprites = vec![
+        mk([-600.0, -100.0], f32::NEG_INFINITY),
+        mk([0.0, 0.0], f32::NEG_INFINITY),
+        mk([511.9, 511.9], f32::NEG_INFINITY),
+        mk([1200.0, 900.0], f32::NEG_INFINITY),
+        mk([-200.0, 300.0], 10.0),
+        mk([600.0, 600.0], 20.0),
+        mk([2000.0, 2000.0], 30.0),
+    ];
+    let grid = SpriteGrid::build(&sprites);
+
+    // Query covering [-512..1024] x [-512..1024]
+    let min = [-256.0, -256.0];
+    let max = [900.0, 900.0];
+    for ground in [true, false] {
+        let mut got = Vec::new();
+        grid.query_rect(ground, min, max, |i| got.push(i));
+        got.sort_unstable();
+        let expected: Vec<usize> = sprites
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| (s.depth == f32::NEG_INFINITY) == ground)
+            .filter(|(_, s)| {
+                let cx = (s.origin[0] / 512.0).floor();
+                let cy = (s.origin[1] / 512.0).floor();
+                cx >= (min[0] / 512.0).floor()
+                    && cx <= (max[0] / 512.0).floor()
+                    && cy >= (min[1] / 512.0).floor()
+                    && cy <= (max[1] / 512.0).floor()
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(got, expected);
+    }
+
+    // Completely out-of-bounds query returns nothing.
+    let mut oob = Vec::new();
+    grid.query_rect(true, [5000.0, 5000.0], [6000.0, 6000.0], |i| oob.push(i));
+    assert!(oob.is_empty());
+}

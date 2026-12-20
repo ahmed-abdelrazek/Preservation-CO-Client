@@ -1,4 +1,4 @@
-use super::depth_passes;
+use super::{depth_passes, textures::TextureId};
 #[test]
 fn quality_animation_uses_elapsed_100ms_ticks_and_wraps_at_eight_frames() {
     for (seconds, frame) in [
@@ -123,13 +123,13 @@ fn count_b_glyphs_crop_transparent_margins_for_tight_kerning_and_scale() {
 }
 #[test]
 fn multi_tile_noticeboard_sorts_behind_ghostmaster_and_in_front_of_rear_actor() {
-    let obj = |tag: &str, tile: [f32; 2], base: [f32; 2]| super::WorldObject {
+    let obj = |tag: usize, tile: [f32; 2], base: [f32; 2]| super::WorldObject {
         tile,
         base,
         scene_part: false,
         draws: vec![super::Draw {
-            texture: tag.into(),
-            vertices: Vec::new(),
+            texture: TextureId(tag),
+            vertices: 0..0,
             depth_test: false,
             depth_write: false,
             depth_group: 0,
@@ -139,15 +139,12 @@ fn multi_tile_noticeboard_sorts_behind_ghostmaster_and_in_front_of_rear_actor() 
         children: Vec::new(),
     };
     let ordered = super::order_world_objects(vec![
-        obj("noticeboard", [435.0, 446.0], [2.0, 5.0]),
-        obj("ghostmaster", [436.0, 443.0], [1.0, 1.0]),
-        obj("rear-actor", [434.0, 443.0], [1.0, 1.0]),
+        obj(0, [435.0, 446.0], [2.0, 5.0]),
+        obj(1, [436.0, 443.0], [1.0, 1.0]),
+        obj(2, [434.0, 443.0], [1.0, 1.0]),
     ]);
-    let tags: Vec<&str> = ordered
-        .iter()
-        .map(|o| o.draws[0].texture.as_str())
-        .collect();
-    assert_eq!(tags, ["rear-actor", "noticeboard", "ghostmaster"]);
+    let tags: Vec<TextureId> = ordered.iter().map(|o| o.draws[0].texture).collect();
+    assert_eq!(tags, [TextureId(2), TextureId(0), TextureId(1)]);
 }
 #[test]
 fn ui_depth_passes_keep_portrait_after_hud_background() {

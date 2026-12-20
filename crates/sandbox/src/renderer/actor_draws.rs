@@ -106,7 +106,7 @@ impl Renderer {
         self.pick_actor(scene, point, None, 0)
     }
     pub fn hero_at(&self, point: [f32; 2]) -> bool {
-        let Some(view) = self.presented_view else {
+        let Some(view) = self.picking.view else {
             return false;
         };
         let [x, y] = view.point(point);
@@ -131,7 +131,7 @@ impl Renderer {
     ) -> Option<u32> {
         let view = self.pick_view(scene.map)?;
         pick_displayed(
-            &self.presented_actors,
+            &self.picking.actors,
             &scene.npcs.actors,
             view.point(point),
             skill,
@@ -151,13 +151,14 @@ impl Renderer {
         let viewport = self.logical();
         let camera = self.camera(scene.map, scene.player.position);
         let stale: Vec<_> = self
-            .actor_labels
+            .labels
+            .actor
             .keys()
             .filter(|id| !scene.npcs.actors.records.contains_key(id))
             .copied()
             .collect();
         for id in stale {
-            self.actor_labels.remove(&id);
+            self.labels.actor.remove(&id);
             self.textures.remove(&format!("@actor-label/{id}"));
         }
         let now = std::time::Instant::now();
@@ -184,22 +185,20 @@ impl Renderer {
             let part_opacity_scale = if ghost { 0.55 } else { 1.0 };
             if !self.full_shadow
                 && !ghost
-                && let Some(shadow) = self.textures.get("@shadow")
+                && let Some((shadow_id, shadow)) = self.textures.get_by_name("@shadow")
             {
                 let size = shadow.size.map(|n| n * 1.4 * model.display_scale);
-                let mut vertices = quad(
+                let vertices = self.push_quad_with(
                     [
                         point[0] - camera[0] - size[0] * 0.5,
                         point[1] - camera[1] - size[1] * 0.5,
                     ],
                     size,
                     viewport,
+                    |vertex| vertex.opacity = opacity,
                 );
-                for vertex in &mut vertices {
-                    vertex.opacity = opacity;
-                }
                 actor_draws.push(Draw {
-                    texture: "@shadow".into(),
+                    texture: shadow_id,
                     vertices,
                     depth_test: false,
                     depth_write: false,
@@ -220,46 +219,47 @@ impl Renderer {
                 if part.opacity(time) <= 0. {
                     continue;
                 }
-                self.texture(assets, &part.texture);
-                let pickable = part.effect.is_none() && self.textures.contains_key(&part.texture);
+                let tex_id = self.texture(assets, &part.texture);
+                let pickable = part.effect.is_none() && tex_id.is_some();
                 let vertices = model.vertices(part, time, pose.action, pose.facing, pose.progress);
                 for (p, _) in &vertices {
                     top = top.min(p[1]);
                 }
-                actor_meshes.push(Draw {
-                    texture: part.texture.clone(),
-                    vertices: part
+                if let Some(texture) = tex_id {
+                    let part_opacity = part.opacity(time) * opacity * part_opacity_scale;
+                    let start = self.scratch.arena.len();
+                    for &i in part
                         .mesh
                         .opaque_indices
                         .iter()
                         .chain(&part.mesh.alpha_indices)
-                        .map(|i| {
-                            let (p, uv) = vertices[*i as usize];
-                            let xy = [ground[0] + p[0], ground[1] + p[1]];
-                            if pickable {
-                                bounds[0] = bounds[0].min(xy[0]);
-                                bounds[1] = bounds[1].min(xy[1]);
-                                bounds[2] = bounds[2].max(xy[0]);
-                                bounds[3] = bounds[3].max(xy[1]);
-                            }
-                            Vertex {
-                                brightness: 1.0,
-                                position: clip(
-                                    xy,
-                                    (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                                    viewport,
-                                ),
-                                uv,
-                                opacity: part.opacity(time) * opacity * part_opacity_scale,
-                            }
-                        })
-                        .collect(),
-                    depth_test: true,
-                    depth_write: !ghost && part.effect.is_none(),
-                    depth_group: u64::from(actor.spawn.identity),
-                    scissor: None,
-                    blend: part.effect.as_ref().map_or(Blend::Alpha, |e| e.blend),
-                });
+                    {
+                        let (p, uv) = vertices[i as usize];
+                        let xy = [ground[0] + p[0], ground[1] + p[1]];
+                        if pickable {
+                            bounds[0] = bounds[0].min(xy[0]);
+                            bounds[1] = bounds[1].min(xy[1]);
+                            bounds[2] = bounds[2].max(xy[0]);
+                            bounds[3] = bounds[3].max(xy[1]);
+                        }
+                        self.scratch.arena.push(Vertex {
+                            brightness: 1.0,
+                            position: clip(xy, (0.5 + p[2] * 0.0005).clamp(0.001, 0.999), viewport),
+                            uv,
+                            opacity: part_opacity,
+                        });
+                    }
+                    let end = self.scratch.arena.len();
+                    actor_meshes.push(Draw {
+                        texture,
+                        vertices: start..end,
+                        depth_test: true,
+                        depth_write: !ghost && part.effect.is_none(),
+                        depth_group: u64::from(actor.spawn.identity),
+                        scissor: None,
+                        blend: part.effect.as_ref().map_or(Blend::Alpha, |e| e.blend),
+                    });
+                }
             }
             if bounds.iter().all(|v| v.is_finite()) {
                 picks.push(ActorPick {
@@ -270,7 +270,9 @@ impl Renderer {
                 });
             }
             for effect in &model.particles {
-                self.texture(assets, &effect.texture);
+                let Some(texture) = self.texture(assets, &effect.texture) else {
+                    continue;
+                };
                 let vertices = model
                     .particle_vertices(effect, time, pose.action, pose.facing, pose.progress)
                     .into_iter()
@@ -283,10 +285,10 @@ impl Renderer {
                         ),
                         uv,
                         opacity: particle_opacity * opacity,
-                    })
-                    .collect();
+                    });
+                let vertices = self.push_vertices(vertices);
                 actor_meshes.push(Draw {
-                    texture: effect.texture.clone(),
+                    texture,
                     vertices,
                     depth_test: true,
                     depth_write: false,
@@ -367,7 +369,8 @@ impl Renderer {
                 name_color[0], name_color[1], name_color[2]
             );
             if self
-                .actor_labels
+                .labels
+                .actor
                 .get(&actor.spawn.identity)
                 .is_none_or(|old| *old != label_key)
             {
@@ -380,27 +383,25 @@ impl Renderer {
                     base
                 };
                 self.upload(&label, image);
-                self.actor_labels.insert(actor.spawn.identity, label_key);
+                self.labels.actor.insert(actor.spawn.identity, label_key);
             }
-            overlays.push(Draw {
-                texture: label,
-                vertices: quad(
+            if let Some(label_id) = self.textures.id(&label) {
+                let vertices = self.push_quad_with(
                     [ground[0] - 128., ground[1] + top - 36. - lift],
                     [256., 34. + lift],
                     viewport,
-                )
-                .into_iter()
-                .map(|mut vertex| {
-                    vertex.opacity *= opacity;
-                    vertex
-                })
-                .collect(),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            });
+                    |vertex| vertex.opacity *= opacity,
+                );
+                overlays.push(Draw {
+                    texture: label_id,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
         }
         Ok(picks)
     }

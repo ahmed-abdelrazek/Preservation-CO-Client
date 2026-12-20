@@ -1,14 +1,17 @@
-use super::{Draw, WorldObject, order_world_objects, quad};
+use super::{
+    BatchKey, Draw, DrawBatch, PipelineKey, WorldObject, order_world_objects, plan_batches, quad,
+    textures::{TextureId, TextureStore},
+};
 use crate::weapon_effects::Blend;
 
-fn dummy_object(texture: &str, tile: [f32; 2], base: [f32; 2], scene_part: bool) -> WorldObject {
+fn dummy_object(texture: usize, tile: [f32; 2], base: [f32; 2], scene_part: bool) -> WorldObject {
     WorldObject {
         tile,
         base,
         scene_part,
         draws: vec![Draw {
-            texture: texture.to_owned(),
-            vertices: Vec::new(),
+            texture: TextureId(texture),
+            vertices: 0..0,
             depth_test: false,
             depth_write: false,
             depth_group: 0,
@@ -43,32 +46,29 @@ fn shared_samples_expire_on_the_next_draw_and_overflow_is_rendered() {
 #[test]
 fn scene_part_bridge_renders_before_actors_in_its_footprint() {
     let ordered = order_world_objects(vec![
-        dummy_object("bridge", [170.0, 549.0], [7.0, 9.0], true),
-        dummy_object("hero", [167.0, 545.0], [1.0, 1.0], false),
-        dummy_object("npc", [168.0, 546.0], [1.0, 1.0], false),
+        dummy_object(0, [170.0, 549.0], [7.0, 9.0], true),
+        dummy_object(1, [167.0, 545.0], [1.0, 1.0], false),
+        dummy_object(2, [168.0, 546.0], [1.0, 1.0], false),
     ]);
     assert_eq!(ordered.len(), 1);
-    assert_eq!(ordered[0].draws[0].texture, "bridge");
+    assert_eq!(ordered[0].draws[0].texture, TextureId(0));
     let children: Vec<_> = ordered[0]
         .children
         .iter()
-        .map(|c| c.draws[0].texture.as_str())
+        .map(|c| c.draws[0].texture)
         .collect();
-    assert_eq!(children, ["hero", "npc"]);
+    assert_eq!(children, [TextureId(1), TextureId(2)]);
 }
 
 #[test]
 fn non_scene_cover_object_still_occludes_actor_behind_it() {
     let ordered = order_world_objects(vec![
-        dummy_object("noticeboard", [435.0, 446.0], [2.0, 5.0], false),
-        dummy_object("rear", [434.0, 441.0], [1.0, 1.0], false),
-        dummy_object("ghostmaster", [436.0, 443.0], [1.0, 1.0], false),
+        dummy_object(0, [435.0, 446.0], [2.0, 5.0], false),
+        dummy_object(1, [434.0, 441.0], [1.0, 1.0], false),
+        dummy_object(2, [436.0, 443.0], [1.0, 1.0], false),
     ]);
-    let names: Vec<_> = ordered
-        .iter()
-        .map(|o| o.draws[0].texture.as_str())
-        .collect();
-    assert_eq!(names, ["rear", "noticeboard", "ghostmaster"]);
+    let names: Vec<_> = ordered.iter().map(|o| o.draws[0].texture).collect();
+    assert_eq!(names, [TextureId(1), TextureId(0), TextureId(2)]);
 }
 
 #[test]
@@ -97,4 +97,226 @@ fn sprite_quad_keeps_its_winding_and_uvs() {
             [0.0, 1.0],
         ]
     );
+}
+
+#[test]
+fn texture_store_interns_recycles_and_trims_slots() {
+    let mut store = TextureStore::new();
+    let a = store.insert("map/a.dds", 10u32);
+    let b = store.insert("map/b.dds", 20u32);
+    let hud = store.insert("@hud", 99u32);
+    assert_eq!(store.len(), 3);
+    assert_eq!(store.id("map/a.dds"), Some(a));
+    assert_eq!(store.get(b), Some(&20));
+    assert_eq!(store.name(hud), Some("@hud"));
+
+    // Updating an existing key reuses its TextureId.
+    assert_eq!(store.insert("map/a.dds", 11u32), a);
+    assert_eq!(store.get(a), Some(&11));
+
+    // Removing and retaining frees slots and recycles them on the next insert.
+    assert_eq!(store.remove("map/b.dds"), Some(20));
+    assert_eq!(store.id("map/b.dds"), None);
+    let c = store.insert("map/c.dds", 30u32);
+    assert_eq!(c, b);
+
+    store.retain(|name, _| name.starts_with('@'));
+    assert_eq!(store.len(), 1);
+    assert!(store.contains("@hud"));
+    assert!(!store.contains("map/a.dds"));
+    assert!(!store.contains("map/c.dds"));
+}
+
+#[test]
+fn plan_batches_merges_adjacent_compatible_draws_without_reordering() {
+    let mk = |texture, depth_test, depth_write, blend, scissor| Draw {
+        texture: TextureId(texture),
+        vertices: 0..0,
+        depth_test,
+        depth_write,
+        depth_group: 0,
+        scissor,
+        blend,
+    };
+    let draws = vec![
+        mk(1, false, false, Blend::Alpha, None),
+        mk(1, false, false, Blend::Alpha, None),
+        mk(2, false, false, Blend::Alpha, None),
+        mk(2, false, false, Blend::Additive, None),
+        mk(2, false, false, Blend::Additive, Some([10, 10, 50, 50])),
+        mk(1, false, false, Blend::Alpha, None),
+    ];
+    let ranges = vec![0..6, 6..12, 12..18, 18..24, 24..30, 30..36];
+    let full = [0, 0, 1024, 768];
+    let batches = plan_batches(&draws, &ranges, full);
+    assert_eq!(
+        batches,
+        vec![
+            DrawBatch {
+                key: BatchKey {
+                    pipeline: PipelineKey::Sprites,
+                    texture: TextureId(1),
+                    scissor: full,
+                },
+                vertices: 0..12,
+            },
+            DrawBatch {
+                key: BatchKey {
+                    pipeline: PipelineKey::Sprites,
+                    texture: TextureId(2),
+                    scissor: full,
+                },
+                vertices: 12..18,
+            },
+            DrawBatch {
+                key: BatchKey {
+                    pipeline: PipelineKey::SpritesAdditive,
+                    texture: TextureId(2),
+                    scissor: full,
+                },
+                vertices: 18..24,
+            },
+            DrawBatch {
+                key: BatchKey {
+                    pipeline: PipelineKey::SpritesAdditive,
+                    texture: TextureId(2),
+                    scissor: [10, 10, 50, 50],
+                },
+                vertices: 24..30,
+            },
+            DrawBatch {
+                key: BatchKey {
+                    pipeline: PipelineKey::Sprites,
+                    texture: TextureId(1),
+                    scissor: full,
+                },
+                vertices: 30..36,
+            },
+        ]
+    );
+}
+
+#[test]
+fn depth_passes_prevent_batching_across_actor_depth_groups() {
+    let mk_actor = |depth_group| Draw {
+        texture: TextureId(7),
+        vertices: 0..0,
+        depth_test: true,
+        depth_write: true,
+        depth_group,
+        scissor: None,
+        blend: Blend::Alpha,
+    };
+    let draws = [mk_actor(101), mk_actor(202)];
+    let ranges = [0..12, 12..24];
+    let passes = super::depth_passes(draws.iter().map(|d| d.depth_test.then_some(d.depth_group)));
+    assert_eq!(passes, vec![0..1, 1..2]);
+    let full = [0, 0, 1024, 768];
+    let per_pass: Vec<Vec<DrawBatch>> = passes
+        .into_iter()
+        .map(|group| plan_batches(&draws[group.clone()], &ranges[group], full))
+        .collect();
+    assert_eq!(per_pass.len(), 2);
+    assert_eq!(per_pass[0][0].vertices, 0..12);
+    assert_eq!(per_pass[1][0].vertices, 12..24);
+}
+
+#[test]
+fn should_periodic_trim_enforces_age_interval_and_byte_budget() {
+    let over = 200 * 1024 * 1024;
+    let under = 64 * 1024 * 1024;
+    assert!(!super::resources::should_periodic_trim(1800, over));
+    assert!(!super::resources::should_periodic_trim(1801, over));
+    assert!(!super::resources::should_periodic_trim(2100, under));
+    assert!(super::resources::should_periodic_trim(2100, over));
+}
+
+#[test]
+fn sort_ground_tiles_groups_tiles_without_reordering_parallax_or_carpets() {
+    let mk = |texture| Draw {
+        texture: TextureId(texture),
+        vertices: 0..0,
+        depth_test: false,
+        depth_write: false,
+        depth_group: 0,
+        scissor: None,
+        blend: Blend::Alpha,
+    };
+    let mut ground_draws = [
+        mk(9), // parallax prefix
+        mk(3),
+        mk(1),
+        mk(3),
+        mk(2),
+        mk(1),
+        mk(8), // floor-NPC carpet suffix
+    ];
+    let tile_end = ground_draws.len() - 1;
+    super::sort_ground_tiles(&mut ground_draws[1..tile_end]);
+    let order: Vec<usize> = ground_draws.iter().map(|d| d.texture.0).collect();
+    assert_eq!(order, [9, 1, 1, 2, 3, 3, 8]);
+}
+
+#[test]
+fn push_quad_into_appends_contiguously_in_shared_arena() {
+    let mut arena = Vec::new();
+    let first = super::push_quad_into(&mut arena, [0.0, 0.0], [10.0, 10.0], [200.0, 100.0]);
+    let second = super::push_quad_into(&mut arena, [20.0, 20.0], [10.0, 10.0], [200.0, 100.0]);
+    assert_eq!(first, 0..6);
+    assert_eq!(second, 6..12);
+    assert_eq!(arena.len(), 12);
+}
+
+#[test]
+fn plan_depth_passes_packs_crowded_actors_into_one_pass_and_splits_above_limit() {
+    let mut crowded = vec![None, None];
+    for id in 1..=72u64 {
+        crowded.push(Some(id));
+        crowded.push(Some(id));
+        crowded.push(None);
+    }
+    let plans = super::plan_depth_passes(crowded.into_iter(), super::MAX_DEPTH_SLICES_PER_PASS);
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].slice_count, 72);
+    assert_eq!(plans[0].slices.len(), 72);
+    assert_eq!(plans[0].slices[0].1, 0);
+    assert_eq!(plans[0].slices[71].1, 71);
+
+    // Repeating the same depth_group across an interleaved None keeps the same ordinal.
+    let repeated = [Some(10), None, Some(10), Some(20)];
+    let rep_plans = super::plan_depth_passes(repeated.into_iter(), 128);
+    assert_eq!(rep_plans.len(), 1);
+    assert_eq!(rep_plans[0].slice_count, 2);
+    assert_eq!(rep_plans[0].slices, vec![(0..1, 0), (2..3, 0), (3..4, 1)]);
+
+    // 130 distinct groups splits into 128 + 2 passes.
+    let overflow: Vec<_> = (1..=130u64).map(Some).collect();
+    let split = super::plan_depth_passes(overflow.into_iter(), 128);
+    assert_eq!(split.len(), 2);
+    assert_eq!(split[0].draws, 0..128);
+    assert_eq!(split[0].slice_count, 128);
+    assert_eq!(split[1].draws, 128..130);
+    assert_eq!(split[1].slice_count, 2);
+}
+
+#[test]
+fn remap_slice_z_preserves_intra_group_order_and_strict_painter_separation() {
+    let count = super::MAX_DEPTH_SLICES_PER_PASS;
+    for g in 0..count {
+        let front = super::remap_slice_z(0.0, g, count);
+        let back = super::remap_slice_z(1.0, g, count);
+        assert!(front > 0.0 && back < 1.0 && front < back);
+        if g + 1 < count {
+            // Later painter group (g + 1) must lie strictly in front of earlier group (g).
+            let next_back = super::remap_slice_z(1.0, g + 1, count);
+            assert!(next_back < front, "group {} overlapped group {}", g + 1, g);
+        }
+    }
+    // Shadow triangles at up to 16384 steps remain strictly ordered in the backmost slice.
+    let mut prev = -1.0_f32;
+    for i in 0..16_384 {
+        let z = super::remap_slice_z(i as f32 / 16_384.0, 0, count);
+        assert!(z > prev, "shadow z collapsed at {i}: {z} <= {prev}");
+        prev = z;
+    }
 }

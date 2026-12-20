@@ -54,19 +54,13 @@ impl App {
             // queued World event can be observed by the UI. Retain the
             // old frame until that destination is installed.
             if snapshot.location.map != self.map.id {
-                self.held = false;
-                self.queued_jump = None;
-                self.online_goal = None;
-                self.pending_pickup = None;
+                self.clear_movement_intents();
                 self.poll_network();
                 return;
             }
             if snapshot.epoch != self.movement_epoch {
                 self.movement_epoch = snapshot.epoch;
-                self.online_goal = None;
-                self.pending_pickup = None;
-                self.held = false;
-                self.queued_jump = None;
+                self.clear_movement_intents();
             }
             if let Err(error) = self.player.present_network(&self.map, snapshot, now) {
                 self.online_load_failed(error);
@@ -120,7 +114,7 @@ impl App {
             server,
             cell,
             telemetry.ping_ms,
-            self.world_fps,
+            self.frame_stats.world_fps,
             telemetry.calendar(now),
         );
         let viewport = self.viewport();
@@ -222,11 +216,12 @@ impl App {
             });
             match result {
                 Ok(true) => {
-                    self.frame_stats_count += 1;
+                    self.frame_stats.count += 1;
+                    let stats = renderer.last_stats();
                     if self
                         .warmup_check
                         .as_mut()
-                        .is_some_and(|check| check.frame(elapsed, draw_started.elapsed()))
+                        .is_some_and(|check| check.frame(elapsed, draw_started.elapsed(), stats))
                     {
                         self.finish_warmup_check(event_loop, None);
                         return;
@@ -241,11 +236,11 @@ impl App {
             }
         }
         if let Some(window) = &self.window {
-            let elapsed = self.frame_stats_since.elapsed();
+            let elapsed = self.frame_stats.since.elapsed();
             if elapsed.as_secs_f64() >= 0.5 {
                 let seconds = elapsed.as_secs_f64();
-                let frames = f64::from(self.frame_stats_count);
-                self.world_fps = Some((frames / seconds).round() as u32);
+                let frames = f64::from(self.frame_stats.count);
+                self.frame_stats.world_fps = Some((frames / seconds).round() as u32);
                 let frame_time = if frames > 0.0 {
                     format!("{:.2} ms", seconds * 1000.0 / frames)
                 } else {
@@ -261,8 +256,7 @@ impl App {
                             self.fps_limit
                                 .map_or_else(|| "display".to_owned(), |fps| fps.to_string()),
                         ));
-                self.frame_stats_since = Instant::now();
-                self.frame_stats_count = 0;
+                self.frame_stats.reset(Instant::now());
             }
         }
     }

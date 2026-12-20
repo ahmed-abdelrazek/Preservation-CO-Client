@@ -114,19 +114,24 @@ impl Renderer {
         );
     }
     pub(super) fn draw_speech(
-        &self,
+        &mut self,
         name: &str,
         anchor: [f32; 2],
         viewport: [f32; 2],
         draws: &mut Vec<Draw>,
     ) {
-        if let Some((key, at, ..)) = self.speech.get(name) {
-            if key.starts_with("@hawk/") && at.elapsed().as_secs() % HAWK_PERIOD_SECONDS >= 6 {
-                return;
-            }
+        let Some((key, at)) = self.speech.get(name).map(|(k, at, ..)| (k.clone(), *at)) else {
+            return;
+        };
+        if key.starts_with("@hawk/") && at.elapsed().as_secs() % HAWK_PERIOD_SECONDS >= 6 {
+            return;
+        }
+        if let Some(texture) = self.textures.id(&key) {
+            let vertices =
+                self.push_quad([anchor[0] - 167., anchor[1] - 84.], [156., 86.], viewport);
             draws.push(Draw {
-                texture: key.clone(),
-                vertices: quad([anchor[0] - 167., anchor[1] - 84.], [156., 86.], viewport),
+                texture,
+                vertices,
                 depth_test: false,
                 depth_write: false,
                 depth_group: 0,

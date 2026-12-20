@@ -36,14 +36,9 @@ impl Renderer {
         } else {
             ((f32::from(shade) / 255. + 0.055) / 1.055).powf(2.4)
         };
-        let map_quad = |position, size| {
-            let mut vertices = quad(position, size, viewport);
-            for v in &mut vertices {
-                v.brightness = brightness;
-            }
-            vertices
-        };
-        let mut ground_draws = Vec::new();
+        self.scratch.arena.clear();
+        let mut ground_draws = std::mem::take(&mut self.scratch.draws);
+        ground_draws.clear();
         let mut world_objects = Vec::new();
         let mut world_overlays = Vec::new();
         let mut upcoming = Vec::new();
@@ -62,17 +57,21 @@ impl Renderer {
                 if self.stream.is_some() && sprite.frames.len() > 1 {
                     upcoming.push(sprite.frame(time, 1));
                 }
-                self.texture(assets, path);
-                let Some(texture) = self.textures.get(path) else {
+                let Some(texture_id) = self.texture(assets, path) else {
+                    continue;
+                };
+                let Some(texture) = self.textures.get(texture_id) else {
                     continue;
                 };
                 let size = texture.size;
                 if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
                     continue;
                 }
+                let vertices =
+                    self.push_quad_with(p, size, viewport, |v| v.brightness = brightness);
                 ground_draws.push(Draw {
-                    texture: path.to_owned(),
-                    vertices: map_quad(p, size),
+                    texture: texture_id,
+                    vertices,
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -81,49 +80,88 @@ impl Renderer {
                 });
             }
         }
-        for sprite in &map.sprites {
-            let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
-            let margin = if sprite.depth == f32::NEG_INFINITY {
-                256.0
-            } else {
-                4096.0
-            };
-            if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -margin || p[1] < -margin {
-                continue;
-            }
-            let path = sprite.frame(time, 0);
-            self.texture(assets, path);
-            let Some(texture) = self.textures.get(path) else {
-                continue;
-            };
-            let size = texture.size;
-            if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
-                continue;
-            }
-            if self.stream.is_some() && sprite.frames.len() > 1 {
-                upcoming.push(sprite.frame(time, 1));
-            }
-            let draw = Draw {
-                texture: path.to_owned(),
-                vertices: map_quad(p, size),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            };
-            if sprite.depth == f32::NEG_INFINITY {
-                ground_draws.push(draw);
-            } else {
+        let tile_start = ground_draws.len();
+        map.sprite_grid.query_rect(
+            true,
+            [camera[0] - 256.0, camera[1] - 256.0],
+            [camera[0] + viewport[0], camera[1] + viewport[1]],
+            |idx| {
+                let sprite = &map.sprites[idx];
+                let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
+                if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -256.0 || p[1] < -256.0 {
+                    return;
+                }
+                let path = sprite.frame(time, 0);
+                let Some(texture_id) = self.texture(assets, path) else {
+                    return;
+                };
+                let Some(texture) = self.textures.get(texture_id) else {
+                    return;
+                };
+                let size = texture.size;
+                if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
+                    return;
+                }
+                if self.stream.is_some() && sprite.frames.len() > 1 {
+                    upcoming.push(sprite.frame(time, 1));
+                }
+                let vertices =
+                    self.push_quad_with(p, size, viewport, |v| v.brightness = brightness);
+                ground_draws.push(Draw {
+                    texture: texture_id,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            },
+        );
+        map.sprite_grid.query_rect(
+            false,
+            [camera[0] - 4096.0, camera[1] - 4096.0],
+            [camera[0] + viewport[0], camera[1] + viewport[1]],
+            |idx| {
+                let sprite = &map.sprites[idx];
+                let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
+                if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -4096.0 || p[1] < -4096.0 {
+                    return;
+                }
+                let path = sprite.frame(time, 0);
+                let Some(texture_id) = self.texture(assets, path) else {
+                    return;
+                };
+                let Some(texture) = self.textures.get(texture_id) else {
+                    return;
+                };
+                let size = texture.size;
+                if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
+                    return;
+                }
+                if self.stream.is_some() && sprite.frames.len() > 1 {
+                    upcoming.push(sprite.frame(time, 1));
+                }
+                let vertices =
+                    self.push_quad_with(p, size, viewport, |v| v.brightness = brightness);
                 world_objects.push(WorldObject {
                     tile: sprite.tile,
                     base: sprite.base,
                     scene_part: sprite.scene_part,
-                    draws: vec![draw],
+                    draws: vec![Draw {
+                        texture: texture_id,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                    }],
                     children: Vec::new(),
                 });
-            }
-        }
+            },
+        );
+        sort_ground_tiles(&mut ground_draws[tile_start..]);
         let mut map_samples = FrameSamples::new();
         for index in 0..self.map_effects.len() {
             let effect = &self.map_effects[index];
@@ -145,13 +183,9 @@ impl Renderer {
             );
             let mut effect_draws = Vec::with_capacity(batches.len());
             for batch in batches {
-                self.texture(assets, &batch.texture);
-                effect_draws.push(Draw {
-                    texture: batch.texture.clone(),
-                    vertices: batch
-                        .vertices
-                        .iter()
-                        .map(|&(p, uv, opacity)| Vertex {
+                if let Some(texture) = self.texture(assets, &batch.texture) {
+                    let vertices =
+                        self.push_vertices(batch.vertices.iter().map(|&(p, uv, opacity)| Vertex {
                             brightness: 1.0,
                             position: clip(
                                 [origin[0] + p[0] * scale[0], origin[1] + p[1] * scale[1]],
@@ -160,14 +194,17 @@ impl Renderer {
                             ),
                             uv,
                             opacity,
-                        })
-                        .collect(),
-                    depth_test: true,
-                    depth_write: false,
-                    depth_group: (1_u64 << 32) + index as u64,
-                    scissor: None,
-                    blend: batch.blend,
-                });
+                        }));
+                    effect_draws.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: true,
+                        depth_write: false,
+                        depth_group: (1_u64 << 32) + index as u64,
+                        scissor: None,
+                        blend: batch.blend,
+                    });
+                }
             }
             if !effect_draws.is_empty() {
                 world_objects.push(WorldObject {
@@ -185,7 +222,7 @@ impl Renderer {
         let terrain_done = started.elapsed();
         let origin = [ground[0], ground[1] - player.height];
         const SHADOW: &str = "data/pic/Shadow/simpleShadow.dds";
-        if !self.textures.contains_key("@shadow") {
+        if !self.textures.contains("@shadow") {
             let shadow = assets.image(SHADOW)?;
             let mut min = [shadow.width(), shadow.height()];
             let mut max = [0, 0];
@@ -216,16 +253,17 @@ impl Renderer {
             || matches!(scene.character.body_id, 98 | 99);
         if !self.full_shadow
             && !local_ghost
-            && let Some(shadow) = self.textures.get("@shadow")
+            && let Some((shadow_id, shadow)) = self.textures.get_by_name("@shadow")
         {
             let size = [shadow.size[0] * 1.4, shadow.size[1] * 1.4];
+            let vertices = self.push_quad(
+                [ground[0] - size[0] * 0.5, ground[1] - size[1] * 0.5],
+                size,
+                viewport,
+            );
             hero_draws.push(Draw {
-                texture: "@shadow".into(),
-                vertices: quad(
-                    [ground[0] - size[0] * 0.5, ground[1] - size[1] * 0.5],
-                    size,
-                    viewport,
-                ),
+                texture: shadow_id,
+                vertices,
                 depth_test: false,
                 depth_write: false,
                 depth_group: 0,
@@ -266,7 +304,7 @@ impl Renderer {
             if part.opacity(part_time) <= 0.0 {
                 continue;
             }
-            self.texture(assets, &part.texture);
+            let texture = self.texture(assets, &part.texture);
             let vertices =
                 character.vertices(part, part_time, action, attack_facing, action_progress);
             if part.effect.is_none() {
@@ -277,32 +315,36 @@ impl Renderer {
                     }
                 }
             }
-            let triangles = part
-                .mesh
-                .opaque_indices
-                .iter()
-                .chain(&part.mesh.alpha_indices)
-                .map(|i| {
-                    let (p, uv) = vertices[*i as usize];
-                    Vertex {
-                        brightness: 1.0,
-                        position: clip(
-                            [origin[0] + p[0], origin[1] + p[1]],
-                            (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                            viewport,
-                        ),
-                        uv,
-                        opacity: part.opacity(part_time)
-                            * if local_ghost && part.effect.is_none() {
-                                0.55
-                            } else {
-                                1.0
-                            },
-                    }
-                })
-                .collect();
+            let Some(texture) = texture else {
+                continue;
+            };
+            let part_opacity = part.opacity(part_time)
+                * if local_ghost && part.effect.is_none() {
+                    0.55
+                } else {
+                    1.0
+                };
+            let triangles = self.push_vertices(
+                part.mesh
+                    .opaque_indices
+                    .iter()
+                    .chain(&part.mesh.alpha_indices)
+                    .map(|i| {
+                        let (p, uv) = vertices[*i as usize];
+                        Vertex {
+                            brightness: 1.0,
+                            position: clip(
+                                [origin[0] + p[0], origin[1] + p[1]],
+                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                                viewport,
+                            ),
+                            uv,
+                            opacity: part_opacity,
+                        }
+                    }),
+            );
             hero_meshes.push(Draw {
-                texture: part.texture.clone(),
+                texture,
                 vertices: triangles,
                 depth_test: true,
                 depth_write: !local_ghost && part.effect.is_none(),
@@ -328,22 +370,23 @@ impl Renderer {
             if vertices.is_empty() {
                 continue;
             }
-            self.texture(assets, &effect.texture);
+            let Some(texture) = self.texture(assets, &effect.texture) else {
+                continue;
+            };
+            let vertices =
+                self.push_vertices(vertices.into_iter().map(|(p, uv, opacity)| Vertex {
+                    brightness: 1.0,
+                    position: clip(
+                        [origin[0] + p[0], origin[1] + p[1]],
+                        (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                        viewport,
+                    ),
+                    uv,
+                    opacity,
+                }));
             hero_meshes.push(Draw {
-                texture: effect.texture.clone(),
-                vertices: vertices
-                    .into_iter()
-                    .map(|(p, uv, opacity)| Vertex {
-                        brightness: 1.0,
-                        position: clip(
-                            [origin[0] + p[0], origin[1] + p[1]],
-                            (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                            viewport,
-                        ),
-                        uv,
-                        opacity,
-                    })
-                    .collect(),
+                texture,
+                vertices,
                 depth_test: true,
                 depth_write: false,
                 depth_group: 0,
@@ -375,7 +418,7 @@ impl Renderer {
             });
         let hero_label = if hero_hover { "@label-hover" } else { "@label" };
         let lift = 16.;
-        if !self.textures.contains_key(hero_label) {
+        if !self.textures.contains(hero_label) {
             self.upload(
                 hero_label,
                 crate::labels::hero_label(character, self.scale, hero_hover)?,
@@ -391,22 +434,25 @@ impl Renderer {
                 &mut world_overlays,
             )?;
         }
-        world_overlays.push(Draw {
-            texture: hero_label.into(),
-            vertices: quad(
+        if let Some(hero_label_id) = self.textures.id(hero_label) {
+            let vertices = self.push_quad(
                 [
                     (origin[0] - 128.0).round(),
                     (origin[1] - 139. - lift).round(),
                 ],
                 [256.0, 27. + lift],
                 viewport,
-            ),
-            depth_test: false,
-            depth_write: false,
-            depth_group: 0,
-            scissor: None,
-            blend: Blend::Alpha,
-        });
+            );
+            world_overlays.push(Draw {
+                texture: hero_label_id,
+                vertices,
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+        }
         self.draw_speech(
             "",
             [origin[0], origin[1] - 122.],
@@ -431,12 +477,14 @@ impl Renderer {
         if !self.show_names {
             let npc = self.hover_npc.map(|id| format!("@npc-label/{id}"));
             let actor = self.hover_actor.map(|id| format!("@actor-label/{id}"));
+            let textures = &self.textures;
             world_overlays.retain(|draw| {
-                (hero_hover || draw.texture != "@label")
-                    && (!draw.texture.starts_with("@npc-label/")
-                        || Some(&draw.texture) == npc.as_ref())
-                    && (!draw.texture.starts_with("@actor-label/")
-                        || Some(&draw.texture) == actor.as_ref())
+                let Some(name) = textures.name(draw.texture) else {
+                    return false;
+                };
+                (hero_hover || name != "@label")
+                    && (!name.starts_with("@npc-label/") || npc.as_deref() == Some(name))
+                    && (!name.starts_with("@actor-label/") || actor.as_deref() == Some(name))
             });
         }
         let actors_done = started.elapsed();
@@ -449,19 +497,17 @@ impl Renderer {
         }
         draws.extend(world_overlays);
         let anchor = clip(ground, 0., viewport);
-        for draw in &mut draws {
-            for vertex in &mut draw.vertices {
-                for (axis, origin) in anchor.iter().enumerate().take(2) {
-                    vertex.position[axis] =
-                        origin + (vertex.position[axis] - origin) * self.zoom.factor();
-                }
+        let zoom_factor = self.zoom.factor();
+        for vertex in &mut self.scratch.arena {
+            for (axis, origin) in anchor.iter().enumerate().take(2) {
+                vertex.position[axis] = origin + (vertex.position[axis] - origin) * zoom_factor;
             }
         }
         self.draw_interface(assets, scene, time, overlay, ground, &mut draws)?;
         if let Some(stream) = self.stream.as_mut() {
             let mut remaining = 8;
             for path in upcoming {
-                if !self.textures.contains_key(path)
+                if !self.textures.contains(path)
                     && !self.missing.contains(path)
                     && stream.prefetch(path)
                 {
@@ -471,51 +517,67 @@ impl Renderer {
                     }
                 }
             }
-            for sprite in &map.sprites {
-                let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
-                if p[0] < -1024.0
-                    || p[1] < -1024.0
-                    || p[0] > viewport[0] + 512.0
-                    || p[1] > viewport[1] + 512.0
-                {
-                    continue;
-                }
-                let path = sprite.frame(time, 0);
-                if self.textures.contains_key(path)
-                    || self.missing.contains(path)
-                    || !stream.prefetch(path)
-                {
-                    continue;
-                }
-                remaining -= 1;
-                if remaining == 0 {
-                    break;
-                }
+            let min_prefetch = [camera[0] - 1024.0, camera[1] - 1024.0];
+            let max_prefetch = [
+                camera[0] + viewport[0] + 512.0,
+                camera[1] + viewport[1] + 512.0,
+            ];
+            for ground in [true, false] {
+                map.sprite_grid
+                    .query_rect(ground, min_prefetch, max_prefetch, |idx| {
+                        if remaining == 0 {
+                            return;
+                        }
+                        let sprite = &map.sprites[idx];
+                        let p = [sprite.origin[0] - camera[0], sprite.origin[1] - camera[1]];
+                        if p[0] < -1024.0
+                            || p[1] < -1024.0
+                            || p[0] > viewport[0] + 512.0
+                            || p[1] > viewport[1] + 512.0
+                        {
+                            return;
+                        }
+                        let path = sprite.frame(time, 0);
+                        if self.textures.contains(path)
+                            || self.missing.contains(path)
+                            || !stream.prefetch(path)
+                        {
+                            return;
+                        }
+                        remaining -= 1;
+                    });
             }
         }
         let content_done = started.elapsed();
         let result = self.present(draws);
         if matches!(result, Ok(true)) && !self.warming {
-            self.presented_actors = actor_picks;
-            self.presented_ground = ground_picks;
-            self.presented_npcs = npc_picks;
-            self.presented_terrain = terrain_picks;
-            self.presented_view = Some(crate::scene_zoom::PresentedView {
+            self.picking.actors = actor_picks;
+            self.picking.ground = ground_picks;
+            self.picking.npcs = npc_picks;
+            self.picking.terrain = terrain_picks;
+            self.picking.view = Some(crate::scene_zoom::PresentedView {
                 map: map.id,
                 camera,
                 anchor: ground,
                 zoom: self.zoom,
                 hero_bounds: hero_meshes_bounds,
             });
+            self.maybe_trim_textures();
         }
         if started.elapsed() > std::time::Duration::from_millis(50) {
+            let stats = self.last_stats;
             eprintln!(
-                "Slow scene draw (warming={}): stream={stream_done:?}, terrain={:?}, actors={:?}, HUD/prefetch={:?}, submit/present={:?}",
+                "Slow scene draw (warming={}): stream={stream_done:?}, terrain={:?}, actors={:?}, HUD/prefetch={:?}, submit/present={:?}, passes={}, batches={}, draws={}, verts={}, vram={:.1}MiB",
                 self.warming,
                 terrain_done - stream_done,
                 actors_done - terrain_done,
                 content_done - actors_done,
-                started.elapsed() - content_done
+                started.elapsed() - content_done,
+                stats.passes,
+                stats.batches,
+                stats.draws,
+                stats.vertices,
+                stats.resident_texture_bytes as f64 / (1024.0 * 1024.0),
             );
         }
         result

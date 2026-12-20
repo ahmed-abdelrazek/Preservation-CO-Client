@@ -31,32 +31,33 @@ impl Renderer {
                 true,
                 0.,
             ) {
-                self.texture(assets, &batch.texture);
-                draws.push(Draw {
-                    texture: batch.texture,
-                    vertices: batch
-                        .vertices
-                        .into_iter()
-                        .map(|(p, uv, opacity)| Vertex {
-                            brightness: 1.0,
-                            position: clip(
-                                [
-                                    middle[0] + (p[0] - center[0]) * scale,
-                                    middle[1] + (p[1] - center[1]) * scale,
-                                ],
-                                0.5,
-                                viewport,
-                            ),
-                            uv,
-                            opacity,
-                        })
-                        .collect(),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: Some(scissor),
-                    blend: batch.blend,
-                });
+                if let Some(texture) = self.texture(assets, &batch.texture) {
+                    let vertices =
+                        self.push_vertices(batch.vertices.into_iter().map(|(p, uv, opacity)| {
+                            Vertex {
+                                brightness: 1.0,
+                                position: clip(
+                                    [
+                                        middle[0] + (p[0] - center[0]) * scale,
+                                        middle[1] + (p[1] - center[1]) * scale,
+                                    ],
+                                    0.5,
+                                    viewport,
+                                ),
+                                uv,
+                                opacity,
+                            }
+                        }));
+                    draws.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: Some(scissor),
+                        blend: batch.blend,
+                    });
+                }
             }
         }
         self.hud_status = cells;
@@ -95,29 +96,30 @@ impl Renderer {
                 visual.looping,
                 visual.rotation,
             ) {
-                self.texture(assets, &batch.texture);
-                draws.push(Draw {
-                    texture: batch.texture,
-                    vertices: batch
-                        .vertices
-                        .into_iter()
-                        .map(|(p, uv, opacity)| Vertex {
-                            brightness: 1.0,
-                            position: clip(
-                                [ground[0] + p[0], ground[1] + p[1]],
-                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                                viewport,
-                            ),
-                            uv,
-                            opacity,
-                        })
-                        .collect(),
-                    depth_test: false,
-                    depth_write: false,
-                    depth_group: 0,
-                    scissor: None,
-                    blend: batch.blend,
-                });
+                if let Some(texture) = self.texture(assets, &batch.texture) {
+                    let vertices =
+                        self.push_vertices(batch.vertices.into_iter().map(|(p, uv, opacity)| {
+                            Vertex {
+                                brightness: 1.0,
+                                position: clip(
+                                    [ground[0] + p[0], ground[1] + p[1]],
+                                    (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                                    viewport,
+                                ),
+                                uv,
+                                opacity,
+                            }
+                        }));
+                    draws.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: batch.blend,
+                    });
+                }
             }
         }
     }
@@ -180,13 +182,9 @@ impl Renderer {
             looping,
             0.0,
         ) {
-            self.texture(assets, &batch.texture);
-            draws.push(Draw {
-                texture: batch.texture,
-                vertices: batch
-                    .vertices
-                    .into_iter()
-                    .map(|(p, uv, opacity)| Vertex {
+            if let Some(texture) = self.texture(assets, &batch.texture) {
+                let vertices =
+                    self.push_vertices(batch.vertices.into_iter().map(|(p, uv, opacity)| Vertex {
                         brightness: 1.0,
                         position: clip(
                             [origin[0] + p[0] * scale, origin[1] + p[1] * scale],
@@ -195,14 +193,17 @@ impl Renderer {
                         ),
                         uv,
                         opacity,
-                    })
-                    .collect(),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: batch.blend,
-            });
+                    }));
+                draws.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: batch.blend,
+                });
+            }
         }
     }
     /// Native `Conquer.exe 0x4a9066` / `0x4de50f`: 20-second `CountB` countdown at
@@ -249,13 +250,10 @@ impl Renderer {
             (viewport[0] - 80.0 - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
         let y = (viewport[1] - 200.0 - total_h * 0.5)
             .clamp(8.0, (viewport[1] - total_h - 8.0).max(8.0));
-        for (key, size) in items {
-            let mut vertices = quad([x, y], size, viewport);
-            for v in &mut vertices {
-                v.opacity = opacity;
-            }
+        for (texture, size, _) in items {
+            let vertices = self.push_quad_with([x, y], size, viewport, |v| v.opacity = opacity);
             draws.push(Draw {
-                texture: key,
+                texture,
                 vertices,
                 depth_test: false,
                 depth_write: false,
@@ -303,13 +301,9 @@ impl Renderer {
             }
         };
         for batch in crate::paperdoll::sample(character, fit, time) {
-            self.texture(assets, &batch.texture);
-            draws.push(Draw {
-                texture: batch.texture,
-                vertices: batch
-                    .vertices
-                    .into_iter()
-                    .map(|(p, uv, opacity)| Vertex {
+            if let Some(texture) = self.texture(assets, &batch.texture) {
+                let vertices =
+                    self.push_vertices(batch.vertices.into_iter().map(|(p, uv, opacity)| Vertex {
                         brightness: 1.0,
                         position: clip(
                             [
@@ -321,15 +315,18 @@ impl Renderer {
                         ),
                         uv,
                         opacity,
-                    })
-                    .collect(),
-                depth_test: true,
-                depth_write: batch.depth_write,
-                // Outside the complete u32 identity space used by world actors.
-                depth_group: (1_u64 << 32) + u64::from(remote.is_some()),
-                scissor: Some(scissor),
-                blend: batch.blend,
-            });
+                    }));
+                draws.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: true,
+                    depth_write: batch.depth_write,
+                    // Outside the complete u32 identity space used by world actors.
+                    depth_group: (1_u64 << 32) + u64::from(remote.is_some()),
+                    scissor: Some(scissor),
+                    blend: batch.blend,
+                });
+            }
         }
         Ok(())
     }
@@ -391,9 +388,13 @@ impl Renderer {
                 ),
                 _ => return,
             };
-        if !self.textures.contains_key(key) {
-            self.upload(key, image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba)));
-        }
+        let Some(texture) = self
+            .textures
+            .id(key)
+            .or_else(|| self.upload(key, image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba))))
+        else {
+            return;
+        };
         let viewport = self.logical();
         let count = (weather.intensity as usize / 6).clamp(12, 180);
         let dir_rad = (weather.direction as f32).to_radians();
@@ -408,9 +409,10 @@ impl Renderer {
             let y = (h2 * viewport[1] + time * (speed * (0.8 + h3 * 0.4)))
                 .rem_euclid(viewport[1] + 64.0)
                 - 32.0;
+            let vertices = self.push_quad([x, y], size, viewport);
             draws.push(Draw {
-                texture: key.into(),
-                vertices: quad([x, y], size, viewport),
+                texture,
+                vertices,
                 depth_test: false,
                 depth_write: false,
                 depth_group: 0,

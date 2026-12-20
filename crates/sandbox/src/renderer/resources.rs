@@ -1,25 +1,41 @@
 use super::*;
+const PERIODIC_TRIM_INTERVAL: u64 = 300;
+const PERIODIC_TRIM_AGE: u64 = 1800;
+const PERIODIC_TRIM_MIN_BYTES: u64 = 192 * 1024 * 1024;
+
+pub(super) fn should_periodic_trim(frame: u64, resident_bytes: u64) -> bool {
+    frame > PERIODIC_TRIM_AGE
+        && frame.is_multiple_of(PERIODIC_TRIM_INTERVAL)
+        && resident_bytes > PERIODIC_TRIM_MIN_BYTES
+}
 impl Renderer {
-    pub(super) fn texture(&mut self, assets: &mut Assets, path: &str) {
-        if self.textures.contains_key(path) || self.missing.contains(path) {
-            return;
+    pub(super) fn texture(
+        &mut self,
+        assets: &mut Assets,
+        path: &str,
+    ) -> Option<textures::TextureId> {
+        if let Some(id) = self.textures.id(path) {
+            return Some(id);
+        }
+        if self.missing.contains(path) {
+            return None;
         }
         if let Some(stream) = &mut self.stream {
             stream.request(path);
-            return;
+            return None;
         }
         let image = match assets.image(path) {
             Ok(image) => image,
             Err(error) => {
                 eprintln!("Skipped texture {path}: {error}");
                 self.missing.insert(path.to_owned());
-                return;
+                return None;
             }
         };
-        self.upload(path, image);
+        self.upload(path, image)
     }
     pub fn prepare_texture(&mut self, path: &str, image: Option<image::RgbaImage>) {
-        if self.textures.contains_key(path) {
+        if self.textures.contains(path) {
             return;
         }
         if let Some(image) = image {
@@ -35,17 +51,13 @@ impl Renderer {
         self.textures
             .keys()
             .filter(|p| !p.starts_with('@'))
-            .cloned()
+            .map(str::to_owned)
             .collect()
     }
     pub fn set_map_effects(&mut self, effects: Vec<crate::world_effects::Instance>) {
         self.camera_pan = [0.; 2];
         self.camera_shake = [0.; 2];
-        self.presented_view = None;
-        self.presented_ground.clear();
-        self.presented_actors.clear();
-        self.presented_npcs.clear();
-        self.presented_terrain.clear();
+        self.picking.clear();
         self.map_effects = effects;
     }
     pub fn set_hud(
@@ -81,7 +93,7 @@ impl Renderer {
                 )
             })
             .collect();
-        if xp_bar.is_some() && !self.textures.contains_key("@xp-bar") {
+        if xp_bar.is_some() && !self.textures.contains("@xp-bar") {
             let palette = image::RgbaImage::from_fn(511, 1, |x, _| {
                 image::Rgba(crate::xp_timer::palette(x as usize))
             });
@@ -98,7 +110,7 @@ impl Renderer {
                 index,
             )
         });
-        if !block_art.is_empty() && !self.textures.contains_key("@xp-block/0") {
+        if !block_art.is_empty() && !self.textures.contains("@xp-block/0") {
             for (frame, art) in block_art.iter().enumerate() {
                 self.upload(&format!("@xp-block/{frame}"), art);
             }
@@ -121,7 +133,7 @@ impl Renderer {
                     .collect(),
             ))
         });
-        if !self.textures.contains_key("@item-use/0") {
+        if !self.textures.contains("@item-use/0") {
             for (frame, image) in use_frames.iter().enumerate() {
                 self.upload(&format!("@item-use/{frame}"), image);
             }
@@ -209,7 +221,7 @@ impl Renderer {
         }
         self.hud_drag = match drag {
             Some((key, art, origin)) => {
-                if !self.textures.contains_key(&key) {
+                if !self.textures.contains(&key) {
                     self.upload(&key, art);
                 }
                 Some((key, to_screen(origin, [art.width(), art.height()])))
@@ -273,18 +285,22 @@ impl Renderer {
         self.stream = Some(crate::texture_stream::Stream::start(assets)?);
         Ok(())
     }
-    pub(super) fn upload(&mut self, path: &str, image: impl std::borrow::Borrow<image::RgbaImage>) {
+    pub(super) fn upload(
+        &mut self,
+        path: &str,
+        image: impl std::borrow::Borrow<image::RgbaImage>,
+    ) -> Option<textures::TextureId> {
         let image: &image::RgbaImage = image.borrow();
         if image.width() > self.device.limits().max_texture_dimension_2d
             || image.height() > self.device.limits().max_texture_dimension_2d
         {
             self.missing.insert(path.to_owned());
-            return;
+            return None;
         }
         // Same-size refresh (animated front page, HUD revisions): write into
         // the resident texture instead of creating a new texture, view and
         // bind group every time.
-        if let Some(existing) = self.textures.get(path)
+        if let Some((id, existing)) = self.textures.get_by_name(path)
             && existing.size == [image.width() as f32, image.height() as f32]
         {
             self.queue.write_texture(
@@ -307,7 +323,7 @@ impl Renderer {
                 },
             );
             existing.used.set(self.frame);
-            return;
+            return Some(id);
         }
         let texture = self.device.create_texture_with_data(
             &self.queue,
@@ -349,20 +365,22 @@ impl Renderer {
                 },
             ],
         });
-        self.textures.insert(
-            path.to_owned(),
+        let byte_size = u64::from(image.width()) * u64::from(image.height()) * 4;
+        Some(self.textures.insert(
+            path,
             Texture {
                 texture,
                 bind,
                 size: [image.width() as f32, image.height() as f32],
+                bytes: byte_size,
                 used: std::cell::Cell::new(self.frame),
             },
-        );
+        ))
     }
     /// Marks resident textures as in use now, so a later trim keeps them.
     pub fn touch_textures(&self, paths: &HashSet<String>) {
         for path in paths {
-            if let Some(texture) = self.textures.get(path) {
+            if let Some((_, texture)) = self.textures.get_by_name(path) {
                 texture.used.set(self.frame);
             }
         }
@@ -379,6 +397,19 @@ impl Renderer {
         self.textures
             .retain(|path, texture| path.starts_with('@') || texture.used.get() >= floor);
         before - self.textures.len()
+    }
+    pub fn resident_texture_bytes(&self) -> u64 {
+        self.textures
+            .iter()
+            .filter(|(path, _)| !path.starts_with('@'))
+            .map(|(_, texture)| texture.bytes)
+            .sum()
+    }
+    pub fn maybe_trim_textures(&mut self) -> usize {
+        if self.warming || !should_periodic_trim(self.frame, self.resident_texture_bytes()) {
+            return 0;
+        }
+        self.trim_textures(self.frame - PERIODIC_TRIM_AGE)
     }
     pub(super) fn camera(&self, map: &Map, position: [f32; 2]) -> [f32; 2] {
         let p = map.project(position);
@@ -401,7 +432,7 @@ impl Renderer {
         self.zoom.factor()
     }
     pub(super) fn pick_view(&self, map: &Map) -> Option<crate::scene_zoom::PresentedView> {
-        self.presented_view.filter(|v| v.map == map.id)
+        self.picking.view.filter(|v| v.map == map.id)
     }
     pub fn cursor_tile(&self, map: &Map, cursor: [f32; 2]) -> Option<[i32; 2]> {
         let point = self.pick_view(map)?.map_point(cursor);

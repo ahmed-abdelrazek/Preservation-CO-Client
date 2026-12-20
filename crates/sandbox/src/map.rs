@@ -26,11 +26,108 @@ impl Sprite {
         &self.frames[(current + ahead) % self.frames.len()]
     }
 }
+const SPRITE_GRID_CELL: f32 = 512.0;
+
+/// Coarse screen-space spatial index over `Map::sprites` to avoid scanning
+/// thousands of off-screen tiles and objects every frame.
+pub struct SpriteGrid {
+    origin: [i32; 2],
+    dims: [usize; 2],
+    ground_buckets: Vec<Vec<usize>>,
+    object_buckets: Vec<Vec<usize>>,
+}
+
+impl SpriteGrid {
+    pub fn build(sprites: &[Sprite]) -> Self {
+        let mut min_cell = [i32::MAX; 2];
+        let mut max_cell = [i32::MIN; 2];
+        let mut any = false;
+        for sprite in sprites {
+            let cx = (sprite.origin[0] / SPRITE_GRID_CELL).floor() as i32;
+            let cy = (sprite.origin[1] / SPRITE_GRID_CELL).floor() as i32;
+            min_cell[0] = min_cell[0].min(cx);
+            min_cell[1] = min_cell[1].min(cy);
+            max_cell[0] = max_cell[0].max(cx);
+            max_cell[1] = max_cell[1].max(cy);
+            any = true;
+        }
+        if !any {
+            return Self {
+                origin: [0, 0],
+                dims: [0, 0],
+                ground_buckets: Vec::new(),
+                object_buckets: Vec::new(),
+            };
+        }
+        let cols = (max_cell[0] - min_cell[0] + 1).max(1) as usize;
+        let rows = (max_cell[1] - min_cell[1] + 1).max(1) as usize;
+        let total = cols * rows;
+        let mut ground_buckets = vec![Vec::new(); total];
+        let mut object_buckets = vec![Vec::new(); total];
+        for (index, sprite) in sprites.iter().enumerate() {
+            let cx = ((sprite.origin[0] / SPRITE_GRID_CELL).floor() as i32 - min_cell[0]) as usize;
+            let cy = ((sprite.origin[1] / SPRITE_GRID_CELL).floor() as i32 - min_cell[1]) as usize;
+            let bucket = cy * cols + cx;
+            if sprite.depth == f32::NEG_INFINITY {
+                ground_buckets[bucket].push(index);
+            } else {
+                object_buckets[bucket].push(index);
+            }
+        }
+        Self {
+            origin: min_cell,
+            dims: [cols, rows],
+            ground_buckets,
+            object_buckets,
+        }
+    }
+
+    pub fn query_rect(
+        &self,
+        ground: bool,
+        min: [f32; 2],
+        max: [f32; 2],
+        mut visit: impl FnMut(usize),
+    ) {
+        if self.dims[0] == 0 || self.dims[1] == 0 {
+            return;
+        }
+        let min_cx = (min[0] / SPRITE_GRID_CELL).floor() as i32;
+        let min_cy = (min[1] / SPRITE_GRID_CELL).floor() as i32;
+        let max_cx = (max[0] / SPRITE_GRID_CELL).floor() as i32;
+        let max_cy = (max[1] / SPRITE_GRID_CELL).floor() as i32;
+        let end_x = self.origin[0] + self.dims[0] as i32;
+        let end_y = self.origin[1] + self.dims[1] as i32;
+        if max_cx < self.origin[0] || max_cy < self.origin[1] || min_cx >= end_x || min_cy >= end_y
+        {
+            return;
+        }
+        let start_x = (min_cx - self.origin[0]).max(0) as usize;
+        let start_y = (min_cy - self.origin[1]).max(0) as usize;
+        let stop_x = (max_cx - self.origin[0]).min(self.dims[0] as i32 - 1) as usize;
+        let stop_y = (max_cy - self.origin[1]).min(self.dims[1] as i32 - 1) as usize;
+        let buckets = if ground {
+            &self.ground_buckets
+        } else {
+            &self.object_buckets
+        };
+        for cy in start_y..=stop_y {
+            let row = cy * self.dims[0];
+            for cx in start_x..=stop_x {
+                for &index in &buckets[row + cx] {
+                    visit(index);
+                }
+            }
+        }
+    }
+}
+
 pub struct Map {
     pub gates: sandbox_net::pathing::Gates,
     pub id: u32,
     pub data: DMap,
     pub sprites: Vec<Sprite>,
+    pub sprite_grid: SpriteGrid,
     pub parallax_layers: Vec<ParallaxLayer>,
     pub extent: [f32; 2],
 }
@@ -83,13 +180,21 @@ impl Map {
         let mut parallax_layers = Vec::new();
         for layer in &data.additional_puzzle_layers {
             for path in &layer.puzzle_paths {
-                let extra = PuzzleLayout::parse(&assets.read(path.as_str())?)?;
-                let layer_sprites = puzzle_sprites(assets, &extra, tile, &mut animations)?;
-                parallax_layers.push(ParallaxLayer {
-                    move_rate_x: layer.move_rate_x,
-                    move_rate_y: layer.move_rate_y,
-                    sprites: layer_sprites,
-                });
+                let loaded = (|| -> Result<Vec<Sprite>> {
+                    let extra = PuzzleLayout::parse(&assets.read(path.as_str())?)?;
+                    puzzle_sprites(assets, &extra, tile, &mut animations)
+                })();
+                match loaded {
+                    Ok(layer_sprites) => parallax_layers.push(ParallaxLayer {
+                        move_rate_x: layer.move_rate_x,
+                        move_rate_y: layer.move_rate_y,
+                        sprites: layer_sprites,
+                    }),
+                    // Conquer.exe 0x004a2042 logs missing parallax puzzles and continues.
+                    Err(error) => {
+                        eprintln!("Skipped map {id} parallax layer {}: {error}", path.as_str());
+                    }
+                }
             }
         }
         let project = |x: f32, y: f32| {
@@ -147,11 +252,13 @@ impl Map {
         }
 
         sprites.sort_by(|a, b| a.depth.total_cmp(&b.depth));
+        let sprite_grid = SpriteGrid::build(&sprites);
         Ok(Self {
             gates: Default::default(),
             id,
             data,
             sprites,
+            sprite_grid,
             parallax_layers,
             extent,
         })

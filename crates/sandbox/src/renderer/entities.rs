@@ -125,7 +125,7 @@ impl Renderer {
             return Some(id);
         }
         let view = self.pick_view(scene.map)?;
-        pick_npc(&self.presented_npcs, scene.npcs, view.point(point))
+        pick_npc(&self.picking.npcs, scene.npcs, view.point(point))
     }
     pub fn reset_character(&mut self) {
         self.textures.remove("@label");
@@ -162,12 +162,12 @@ impl Renderer {
                 self.textures.remove(path);
             }
         }
-        retain_ground(&mut self.presented_ground, &items);
+        retain_ground(&mut self.picking.ground, &items);
         self.ground_items = items;
     }
     pub fn ground_at(&self, scene: Scene<'_>, point: [f32; 2]) -> Option<Target> {
         pick_ground(
-            &self.presented_ground,
+            &self.picking.ground,
             self.pick_view(scene.map)?.point(point),
         )
     }
@@ -198,22 +198,26 @@ impl Renderer {
             {
                 continue;
             }
-            self.texture(assets, path);
-            if let Some(texture) = self.textures.get(path) {
+            if let Some((texture_id, texture)) = self
+                .texture(assets, path)
+                .and_then(|id| self.textures.get(id).map(|t| (id, t)))
+            {
                 // Conquer.exe 0x493a94 centers both bitmap axes.
-                let origin = [p[0] - texture.size[0] * 0.5, p[1] - texture.size[1] * 0.5];
+                let item_size = texture.size;
+                let origin = [p[0] - item_size[0] * 0.5, p[1] - item_size[1] * 0.5];
                 picks.push(GroundPick {
                     target: item.target(),
                     origin,
-                    size: texture.size,
+                    size: item_size,
                 });
+                let vertices = self.push_quad(origin, item_size, viewport);
                 objects.push(WorldObject {
                     tile,
                     base: [1.0, 1.0],
                     scene_part: false,
                     draws: vec![Draw {
-                        texture: path.clone(),
-                        vertices: quad(origin, texture.size, viewport),
+                        texture: texture_id,
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -227,17 +231,19 @@ impl Renderer {
                 && let Some(name) = self.ground_names.get(&item.identity).cloned()
             {
                 let texture = format!("@ground-name/{}", item.identity);
-                if (self.ground_labels.get(&item.identity) != Some(&name)
-                    || !self.textures.contains_key(&texture))
+                if (self.labels.ground.get(&item.identity) != Some(&name)
+                    || !self.textures.contains(&texture))
                     && let Ok(label) = crate::labels::ground_name_scaled(&name, self.scale)
                 {
                     self.upload(&texture, label);
-                    self.ground_labels.insert(item.identity, name);
+                    self.labels.ground.insert(item.identity, name);
                 }
-                if self.textures.contains_key(&texture) {
+                if let Some(texture) = self.textures.id(&texture) {
+                    let vertices =
+                        self.push_quad([p[0] - 128.0, p[1] - 35.0], [256.0, 18.0], viewport);
                     overlays.push(Draw {
                         texture,
-                        vertices: quad([p[0] - 128.0, p[1] - 35.0], [256.0, 18.0], viewport),
+                        vertices,
                         depth_test: false,
                         depth_write: false,
                         depth_group: 0,
@@ -250,13 +256,14 @@ impl Renderer {
         // Forget labels of items that are gone.
         let live: HashSet<u32> = items.iter().map(|(i, _)| i.identity).collect();
         let stale: Vec<u32> = self
-            .ground_labels
+            .labels
+            .ground
             .keys()
             .filter(|id| !live.contains(id))
             .copied()
             .collect();
         for id in stale {
-            self.ground_labels.remove(&id);
+            self.labels.ground.remove(&id);
             self.textures.remove(&format!("@ground-name/{id}"));
         }
         self.ground_items = items;
@@ -275,13 +282,14 @@ impl Renderer {
         let camera = self.camera(scene.map, scene.player.position);
         let viewport = self.logical();
         let stale: Vec<_> = self
-            .npc_labels
+            .labels
+            .npc
             .keys()
             .filter(|id| !scene.npcs.records.contains_key(id))
             .copied()
             .collect();
         for id in stale {
-            self.npc_labels.remove(&id);
+            self.labels.npc.remove(&id);
             self.textures.remove(&format!("@npc-label/{id}"));
         }
         let mut poses = FrameSamples::new();
@@ -347,16 +355,17 @@ impl Renderer {
             };
             let mut npc_draws = Vec::new();
             if npc.kind != 14
-                && let Some(shadow) = self.textures.get("@shadow")
+                && let Some((shadow_id, shadow)) = self.textures.get_by_name("@shadow")
             {
                 let size = [shadow.size[0] * 1.4, shadow.size[1] * 1.4];
+                let vertices = self.push_quad(
+                    [ground[0] - size[0] * 0.5, ground[1] - size[1] * 0.5],
+                    size,
+                    viewport,
+                );
                 npc_draws.push(Draw {
-                    texture: "@shadow".into(),
-                    vertices: quad(
-                        [ground[0] - size[0] * 0.5, ground[1] - size[1] * 0.5],
-                        size,
-                        viewport,
-                    ),
+                    texture: shadow_id,
+                    vertices,
                     depth_test: false,
                     depth_write: false,
                     depth_group: 0,
@@ -375,42 +384,39 @@ impl Renderer {
             let depth_write = model.asb == 5 && model.adb == 6;
             let facing = if model.fix_dir { 0 } else { npc.lookface % 10 };
             for (part_index, part) in model.parts.iter().enumerate() {
-                self.texture(assets, &part.texture);
-                if !self.textures.contains_key(&part.texture) {
+                let Some(texture) = self.texture(assets, &part.texture) else {
                     continue;
-                }
+                };
                 let vertices = poses.sample(
                     (npc.lookface / 10, facing, part_index),
                     || model.vertices(part, time, facing),
                     |v| v.len(),
                 );
+                let start = self.scratch.arena.len();
+                for &index in part
+                    .mesh
+                    .opaque_indices
+                    .iter()
+                    .chain(&part.mesh.alpha_indices)
+                {
+                    let (p, uv) = vertices[index as usize];
+                    let xy = [ground[0] + p[0], ground[1] + p[1]];
+                    top = top.min(p[1]);
+                    bounds[0] = bounds[0].min(xy[0]);
+                    bounds[1] = bounds[1].min(xy[1]);
+                    bounds[2] = bounds[2].max(xy[0]);
+                    bounds[3] = bounds[3].max(xy[1]);
+                    self.scratch.arena.push(Vertex {
+                        brightness: 1.0,
+                        position: clip(xy, (0.5 + p[2] * 0.0005).clamp(0.001, 0.999), viewport),
+                        uv,
+                        opacity: 1.0,
+                    });
+                }
+                let end = self.scratch.arena.len();
                 npc_draws.push(Draw {
-                    texture: part.texture.clone(),
-                    vertices: part
-                        .mesh
-                        .opaque_indices
-                        .iter()
-                        .chain(&part.mesh.alpha_indices)
-                        .map(|index| {
-                            let (p, uv) = vertices[*index as usize];
-                            let xy = [ground[0] + p[0], ground[1] + p[1]];
-                            top = top.min(p[1]);
-                            bounds[0] = bounds[0].min(xy[0]);
-                            bounds[1] = bounds[1].min(xy[1]);
-                            bounds[2] = bounds[2].max(xy[0]);
-                            bounds[3] = bounds[3].max(xy[1]);
-                            Vertex {
-                                brightness: 1.0,
-                                position: clip(
-                                    xy,
-                                    (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                                    viewport,
-                                ),
-                                uv,
-                                opacity: 1.0,
-                            }
-                        })
-                        .collect(),
+                    texture,
+                    vertices: start..end,
                     depth_test: true,
                     depth_write,
                     depth_group: npc.identity.into(),
@@ -440,23 +446,26 @@ impl Renderer {
                     },
                     batch_vertices,
                 ) {
-                    self.texture(assets, &batch.texture);
+                    let Some(texture) = self.texture(assets, &batch.texture) else {
+                        continue;
+                    };
+                    let start = self.scratch.arena.len();
+                    self.scratch
+                        .arena
+                        .extend(batch.vertices.iter().map(|&(p, uv, opacity)| Vertex {
+                            brightness: 1.0,
+                            position: clip(
+                                [ground[0] + p[0], ground[1] + p[1]],
+                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                                viewport,
+                            ),
+                            uv,
+                            opacity,
+                        }));
+                    let end = self.scratch.arena.len();
                     npc_draws.push(Draw {
-                        texture: batch.texture.clone(),
-                        vertices: batch
-                            .vertices
-                            .iter()
-                            .map(|&(p, uv, opacity)| Vertex {
-                                brightness: 1.0,
-                                position: clip(
-                                    [ground[0] + p[0], ground[1] + p[1]],
-                                    (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                                    viewport,
-                                ),
-                                uv,
-                                opacity,
-                            })
-                            .collect(),
+                        texture,
+                        vertices: start..end,
                         depth_test: true,
                         depth_write: false,
                         depth_group: npc.identity.into(),
@@ -513,7 +522,8 @@ impl Renderer {
         };
         let label = format!("@npc-label/{}", npc.identity);
         if self
-            .npc_labels
+            .labels
+            .npc
             .get(&npc.identity)
             .is_none_or(|previous| previous != cache_key)
         {
@@ -523,19 +533,22 @@ impl Renderer {
                 crate::labels::npc_name_scaled(name, self.scale)?
             };
             self.upload(&label, image);
-            self.npc_labels.insert(npc.identity, cache_key.to_owned());
+            self.labels.npc.insert(npc.identity, cache_key.to_owned());
         }
-        if top.is_finite() {
+        if top.is_finite()
+            && let Some(texture) = self.textures.id(&label)
+        {
+            let vertices = self.push_quad(
+                [
+                    ground[0] - 128.0,
+                    ground[1] + if npc.kind == 14 { -88.0 } else { top - height },
+                ],
+                [256.0, height],
+                viewport,
+            );
             overlays.push(Draw {
-                texture: label,
-                vertices: quad(
-                    [
-                        ground[0] - 128.0,
-                        ground[1] + if npc.kind == 14 { -88.0 } else { top - height },
-                    ],
-                    [256.0, height],
-                    viewport,
-                ),
+                texture,
+                vertices,
                 depth_test: false,
                 depth_write: false,
                 depth_group: 0,

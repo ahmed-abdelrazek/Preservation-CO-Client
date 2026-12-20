@@ -32,6 +32,7 @@ fn destination_snapshot_before_map_install_keeps_the_old_pose_but_bad_same_map_c
         id: 1002,
         extent: [128., 128.],
         sprites: Vec::new(),
+        sprite_grid: crate::map::SpriteGrid::build(&[]),
         parallax_layers: Vec::new(),
         data: DMap {
             header: [0; 2],

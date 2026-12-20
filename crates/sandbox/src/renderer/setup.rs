@@ -222,11 +222,7 @@ impl Renderer {
             full_shadow: false,
             npc_overlay: false,
             hero_level: 1,
-            presented_view: None,
-            presented_actors: Vec::new(),
-            presented_ground: Vec::new(),
-            presented_npcs: Vec::new(),
-            presented_terrain: Vec::new(),
+            picking: PickingState::default(),
             world_cursor: None,
             minimap_visible: true,
             minimap_region: None,
@@ -262,7 +258,7 @@ impl Renderer {
             depth,
             vertex_buffer,
             vertex_capacity,
-            textures: HashMap::new(),
+            textures: textures::TextureStore::new(),
             linear_sampler,
             nearest_sampler,
             frame: 0,
@@ -273,18 +269,17 @@ impl Renderer {
             world_dialog_revision: None,
             server_name: "Local preview".into(),
             banner_scale: 1.0,
-            npc_labels: HashMap::new(),
-            actor_labels: HashMap::new(),
-            combat_labels: HashSet::new(),
+            labels: LabelCache::default(),
             overlay_effects_catalog: None,
             overlay_effects: HashMap::new(),
             minimap_region_cached: None,
+            scratch: FrameScratch::default(),
+            last_stats: RenderStats::default(),
             ground_items: Vec::new(),
             ground_hover: None,
             hover_npc: None,
             hover_actor: None,
             ground_names: HashMap::new(),
-            ground_labels: HashMap::new(),
             zoom: crate::scene_zoom::SceneZoom::default(),
             zoom_anchor: [
                 size.width as f32 / scale * 0.5,
@@ -294,7 +289,7 @@ impl Renderer {
         })
     }
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.presented_view = None;
+        self.picking.clear_view();
         if width == 0 || height == 0 {
             return;
         }
@@ -314,7 +309,7 @@ impl Renderer {
     pub fn set_scale(&mut self, scale: f64) {
         let scale = crate::display_scale::clamp_scale(scale) as f32;
         if scale != self.scale {
-            self.presented_view = None;
+            self.picking.clear_view();
             self.minimap_region_cached = None;
             self.textures.remove("@minimap-region");
             // World labels are rasterized per scale; rebuild them on the next draw.
@@ -325,10 +320,7 @@ impl Renderer {
                     || name.starts_with("@npc-label/")
                     || name.starts_with("@damage/"))
             });
-            self.actor_labels.clear();
-            self.ground_labels.clear();
-            self.npc_labels.clear();
-            self.combat_labels.clear();
+            self.labels.clear();
         }
         self.scale = scale;
     }
@@ -337,7 +329,7 @@ impl Renderer {
     }
     pub fn set_world_info(&mut self, line: &str) -> Result<()> {
         if self.server_name != line
-            || !self.textures.contains_key("@build")
+            || !self.textures.contains("@build")
             || self.banner_scale != self.scale
         {
             self.upload(

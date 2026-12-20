@@ -94,16 +94,18 @@ impl Renderer {
         let half = crate::labels::player_name_width(name)? * 0.5;
         if look >= 10000 {
             let path = format!("data/PlayerFace/{}.dds", (look / 10000) % 1000);
-            self.texture(assets, &path);
-            out.push(Draw {
-                texture: path,
-                vertices: quad([x - half - 34., y - 18.], [32., 32.], viewport),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: Blend::Alpha,
-            });
+            if let Some(texture) = self.texture(assets, &path) {
+                let vertices = self.push_quad([x - half - 34., y - 18.], [32., 32.], viewport);
+                out.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
         }
         let Some(&(key, started)) = actors.noble_effects.get(&id) else {
             return Ok(());
@@ -121,30 +123,30 @@ impl Renderer {
             fit,
             [x + half + 20., y],
         ) {
-            self.texture(assets, &batch.texture);
-            out.push(Draw {
-                texture: batch.texture,
-                vertices: batch
-                    .vertices
-                    .into_iter()
-                    .map(|(p, uv, opacity)| Vertex {
+            if let Some(texture) = self.texture(assets, &batch.texture) {
+                let vertices =
+                    self.push_vertices(batch.vertices.into_iter().map(|(p, uv, opacity)| Vertex {
                         brightness: 1.0,
                         position: clip([p[0], p[1]], 0.5, viewport),
                         uv,
                         opacity,
-                    })
-                    .collect(),
-                depth_test: false,
-                depth_write: false,
-                depth_group: 0,
-                scissor: None,
-                blend: batch.blend,
-            });
+                    }));
+                out.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: batch.blend,
+                });
+            }
         }
         Ok(())
     }
 }
 
+#[cfg(any(test, feature = "dev-checks"))]
 pub(crate) fn export_titles(assets: &mut Assets, dir: &std::path::Path) -> Result<()> {
     let catalog = crate::weapon_effects::Catalog::load(assets)?;
     let textures = sandbox_data::ini::IdPathCatalog::parse(&assets.read("ini/3dtexture.ini")?);

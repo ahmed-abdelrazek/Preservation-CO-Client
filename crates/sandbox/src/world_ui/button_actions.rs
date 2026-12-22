@@ -34,7 +34,7 @@ impl View {
         }
         if matches!(
             pressed,
-            Some(Action::Music | Action::Sound | Action::ChatSlider)
+            Some(Action::Music | Action::Sound | Action::ChatSlider | Action::FpsLimit)
         ) {
             return Command::None;
         }
@@ -385,6 +385,13 @@ impl View {
             Some(Action::Details) => self.details = true,
             Some(Action::Name) => self.preferences.show_names = !self.preferences.show_names,
             Some(Action::Counter) => self.preferences.counter = !self.preferences.counter,
+            Some(Action::Vsync) => self.preferences.frames.vsync = !self.preferences.frames.vsync,
+            Some(Action::Unlimited) => {
+                self.preferences.frames.unlimited = !self.preferences.frames.unlimited
+            }
+            Some(Action::MusicSwitch) => {
+                self.preferences.music_enabled = !self.preferences.music_enabled
+            }
             Some(Action::Exit) => return Command::Exit,
             Some(Action::Window800) => return Command::Resize([800, 600]),
             Some(Action::Window1024) => return Command::Resize([1024, 768]),
@@ -392,8 +399,13 @@ impl View {
             Some(Action::FullShadow) => self.preferences.full_shadow = true,
             Some(Action::SimpleShadow) => self.preferences.full_shadow = false,
             Some(Action::Help) => return self.panel_help(),
-            Some(Action::BattlePower) => self.battle_power = !self.battle_power,
-            Some(Action::CloseBattlePower) => self.battle_power = false,
+            Some(Action::BattlePower | Action::CloseBattlePower) => {
+                self.battle_power = pressed == Some(Action::BattlePower) && !self.battle_power;
+                self.power_page = None;
+            }
+            Some(Action::PowerDetails(page)) => self.power_page = Some(page),
+            Some(Action::ClosePowerDetails) => self.power_page = None,
+            Some(Action::PowerDetailsHelp) => return self.show_help(49),
             Some(Action::BattleHelp) => return self.show_help(48),
             Some(Action::Revive) => return Command::Revive { here: false },
             Some(Action::ReviveHere) => return Command::Revive { here: true },

@@ -39,6 +39,7 @@ impl Renderer {
             scissor: None,
             blend: Blend::Alpha,
         });
+        self.screenshot.requested = false;
         self.present(draws)
     }
     pub(super) fn present(&mut self, mut draws: Vec<Draw>) -> Result<bool> {
@@ -149,17 +150,23 @@ impl Renderer {
                 .clone()
         };
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        // Replay the same prepared draws only for F12. Swapchain textures
+        // need not support COPY_SRC on every backend.
+        let capture = self.begin_screenshot();
+        let views = std::iter::once(&view).chain(capture.iter().map(|c| &c.view));
         let mut batches = std::mem::take(&mut self.scratch.batches);
         let mut total_batches = 0usize;
         // Partition depth-tested actors into disjoint Z slices so up to 128
         // painter-ordered actors share a single RenderPass without cross-actor
         // depth interference.
-        for (index, plan) in pass_plans.iter().enumerate() {
+        for (view, (index, plan)) in
+            views.flat_map(|v| std::iter::repeat(v).zip(pass_plans.iter().enumerate()))
+        {
             let group = plan.draws.clone();
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
@@ -227,7 +234,13 @@ impl Renderer {
                 pass.draw(batch.vertices.clone(), 0..1);
             }
         }
+        if let Some(capture) = &capture {
+            capture.copy(&mut encoder);
+        }
         self.queue.submit([encoder.finish()]);
+        if let Some(capture) = capture {
+            self.save_screenshot(capture);
+        }
         if let Some(frame) = frame {
             self.queue.present(frame);
         }

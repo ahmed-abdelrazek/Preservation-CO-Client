@@ -42,10 +42,13 @@ impl View {
                     if self.battle_power
                         && !self.market_modal()
                         && self.drop_confirmation.is_none()
-                        && inside(p, [262.0, 95.0, 257.0, 408.0])
+                        && self.over_power_panel(p)
                         && !matches!(
                             a,
                             Action::CloseBattlePower
+                                | Action::PowerDetails(_)
+                                | Action::ClosePowerDetails
+                                | Action::PowerDetailsHelp
                                 | Action::BattleHelp
                                 | Action::Communication(_)
                         )
@@ -72,8 +75,8 @@ impl View {
             }
             self.revision = self.revision.wrapping_add(1);
         }
-        if let Some(action @ (Action::Music | Action::Sound)) = self.pressed {
-            self.volume_at(
+        if let Some(action @ (Action::Music | Action::Sound | Action::FpsLimit)) = self.pressed {
+            self.slider_at(
                 action,
                 p[0] - (logical_width(viewport).saturating_sub(1024)) as f32 * 0.5,
             );
@@ -81,13 +84,21 @@ impl View {
             self.chat_slider_at(p[1]);
         }
     }
-    pub(super) fn volume_at(&mut self, action: Action, x: f32) {
+    fn slider_at(&mut self, action: Action, x: f32) {
+        if action == Action::FpsLimit {
+            let previous = self.preferences.frames;
+            self.preferences.frames.select(x);
+            if previous != self.preferences.frames {
+                self.revision = self.revision.wrapping_add(1);
+            }
+            return;
+        }
         let origin = if action == Action::Music {
             407.0
         } else {
             563.0
         };
-        let value = ((x - origin) / 92.0).clamp(0.0, 1.0);
+        let value = ((x - origin) / VOLUME_TRAVEL).clamp(0.0, 1.0);
         let slot = if action == Action::Music {
             &mut self.preferences.music
         } else {
@@ -195,8 +206,8 @@ impl View {
             active: false,
             latched: false,
         });
-        if let Some(action @ (Action::Music | Action::Sound)) = self.pressed {
-            self.volume_at(action, Self::point(cursor, viewport)[0]);
+        if let Some(action @ (Action::Music | Action::Sound | Action::FpsLimit)) = self.pressed {
+            self.slider_at(action, Self::point(cursor, viewport)[0]);
         } else if self.pressed == Some(Action::ChatSlider) {
             self.chat_slider_at(Self::point(cursor, viewport)[1]);
         }
@@ -252,6 +263,7 @@ impl View {
                 self.hover,
                 Some(
                     Action::Music
+                        | Action::FpsLimit
                         | Action::Sound
                         | Action::ChatSlider
                         | Action::RecipientFocus

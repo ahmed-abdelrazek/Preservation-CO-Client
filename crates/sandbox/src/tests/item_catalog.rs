@@ -1,4 +1,74 @@
 use super::*;
+
+#[test]
+fn combat_wear_updates_the_equipped_blade_tooltip_without_reloading_its_model() {
+    use sandbox_net::{items::Action, packet::ItemInfo, packet::UserInfo, state::State};
+
+    let catalog = Catalog {
+        professions: HashMap::new(),
+        floor_paths: HashMap::new(),
+        additions: HashMap::new(),
+        items: HashMap::new(),
+        shops: HashMap::new(),
+        paths: HashMap::new(),
+        icons: HashMap::new(),
+    };
+    let mut state = State::default();
+    state
+        .initialize(UserInfo {
+            identity: 4983956,
+            name: "Warrior".into(),
+            mate: String::new(),
+            lookface: 11003,
+            level: 110,
+            profession: 25,
+            hair: 810,
+            health: 700,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+    let mut row = [0; 44];
+    row[..4].copy_from_slice(&[44, 0, 240, 3]);
+    row[4..8].copy_from_slice(&770960_u32.to_le_bytes());
+    row[8..12].copy_from_slice(&410219_u32.to_le_bytes());
+    row[12..14].copy_from_slice(&7000_u16.to_le_bytes());
+    row[14..16].copy_from_slice(&7099_u16.to_le_bytes());
+    row[16] = 1;
+    row[18] = 4;
+    state.item(ItemInfo::decode(&row).unwrap()).unwrap();
+    let before = state.snapshot().unwrap();
+    let shows = |item, text: &str| {
+        catalog
+            .tooltip(item, None)
+            .iter()
+            .any(|line| line.text == text)
+    };
+    assert!(shows(&before.items[0], "Dura.: 70/70"));
+
+    // Run52 received 1009/17 with the main-hand slot, not the instance ID.
+    let wear = Action {
+        identity: 4,
+        parameter: 6999,
+        kind: 17,
+        timestamp: 0,
+    };
+    state.item_action(wear).unwrap();
+    let after = state.snapshot_since(Some(before.revision)).unwrap();
+    assert_eq!(after.appearance_revision, before.appearance_revision);
+    assert_eq!(after.items[0].identity, 770960);
+    assert!(shows(&after.items[0], "Dura.: 69/70"));
+    state.item_action(wear).unwrap();
+    assert!(
+        state
+            .item_action(Action {
+                parameter: 65536,
+                ..wear
+            })
+            .is_err()
+    );
+    assert!(state.snapshot_since(Some(after.revision)).is_none());
+}
+
 #[test]
 fn ordinary_drops_are_immediate_but_upgraded_unknown_and_special_profiles_confirm() {
     let meta = Item {

@@ -85,6 +85,17 @@ impl Character {
         let left = number("LeftWeapon")?;
         let weapon_action =
             sandbox_data::weapon_action::resolve_weapon_action(Some(right), Some(left));
+        // TransForm.ini lists 367 but 3DMotion.ini omits its entire family.
+        // Use the clips authored for its exact Mesh0, as 267 does. Keep
+        // appearance, scale, and all server-visible state on the real body.
+        let motion_body =
+            if body == 367 && model_id == 207_000_000 && motions.get(367_000_100).is_none() {
+                207
+            } else {
+                body
+            };
+        // The supplied catalog lists body 2's airborne bow death but its
+        // file is absent. Use the existing body 1 fallback only if missing.
         let mut motion = |action: Action| -> Result<C3Document> {
             let path = std::iter::once(action)
                 .chain(action.paired_action())
@@ -92,21 +103,28 @@ impl Character {
                 .flat_map(|action| {
                     let action = action.catalog_id();
                     let keys = [
-                        body * 1_000_000 + weapon_action * 1000 + action,
+                        motion_body * 1_000_000 + weapon_action * 1000 + action,
                         1_000_000 + weapon_action * 1000 + action,
-                        body * 1_000_000 + action,
+                        motion_body * 1_000_000 + action,
                         1_000_000 + action,
                     ];
                     keys.into_iter()
-                        .filter(move |key| body <= 4 || key / 1_000_000 == body)
+                        .filter(move |key| body <= 4 || key / 1_000_000 == motion_body)
                 })
                 .find_map(|key| motions.get(key))
                 .or_else(|| {
                     (body > 4)
-                        .then(|| motions.get(body * 1_000_000 + 100))
+                        .then(|| motions.get(motion_body * 1_000_000 + 100))
                         .flatten()
                 })
                 .ok_or("Body action missing")?;
+            let path = if path.as_str().eq_ignore_ascii_case("c3/0002/500/550.c3")
+                && !assets.installed(path)?
+            {
+                motions.get(1_500_550).ok_or("Bow death fallback missing")?
+            } else {
+                path
+            };
             Ok(C3Document::parse(&assets.read(path.as_str())?)?)
         };
         let actions = Action::ALL
@@ -264,7 +282,7 @@ impl Character {
                 10..=15 => Some("warrior"),
                 20..=25 => Some("fighter"),
                 40..=45 => Some("archer"),
-                100..=145 => Some("taoist"),
+                100..=145 | 152..=155 => Some("taoist"),
                 _ => None,
             };
             if let Some(name) = name {
@@ -296,6 +314,7 @@ impl Character {
             cool,
             cool_full,
             server_owned: online.is_some(),
+            has_head_part: head_key != 0,
             parts,
             particles,
             weapons,
@@ -320,7 +339,9 @@ impl Character {
             },
             health: number("Health")?,
             maximum_health: number("MaximumHealth")?,
+            monster_power: None,
             plain_death: false,
+            flight: Default::default(),
         })
     }
 }

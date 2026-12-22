@@ -33,7 +33,9 @@ impl View {
             return true;
         }
         if self.battle_power {
-            self.battle_power = false;
+            if self.power_page.take().is_none() {
+                self.battle_power = false;
+            }
             self.revision = self.revision.wrapping_add(1);
             return true;
         }

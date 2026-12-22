@@ -123,6 +123,8 @@ impl SpriteGrid {
 }
 
 pub struct Map {
+    // DMap heights before fixed scene objects add their collision layers.
+    pub(crate) base_elevations: Vec<i16>,
     pub gates: sandbox_net::pathing::Gates,
     pub id: u32,
     pub data: DMap,
@@ -220,6 +222,7 @@ impl Map {
             });
         }
         let scene_objects = data.scene_objects.clone();
+        let mut base_elevations = Vec::new();
         for object in scene_objects {
             if scenes.len() >= 4096 && !scenes.contains_key(object.scene_path.as_str()) {
                 return Err("Too many distinct map scenes".into());
@@ -248,12 +251,21 @@ impl Map {
                     scene_part: true,
                 });
             }
+            if base_elevations.is_empty()
+                && scene
+                    .parts
+                    .iter()
+                    .any(|part| part.cells.iter().any(|cell| cell.altitude != 0))
+            {
+                base_elevations = data.cells.iter().map(|c| c.elevation).collect();
+            }
             apply_fixed_scene_layers(&mut data, object.x, object.y, scene);
         }
 
         sprites.sort_by(|a, b| a.depth.total_cmp(&b.depth));
         let sprite_grid = SpriteGrid::build(&sprites);
         Ok(Self {
+            base_elevations,
             gates: Default::default(),
             id,
             data,

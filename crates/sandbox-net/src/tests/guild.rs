@@ -30,8 +30,19 @@ fn guild_1106_requests_1107_query_and_caches_1015_syndicate_name() {
     b[21..27].copy_from_slice(b"Leader");
     let first = Guild::decode(&b).unwrap();
     assert_eq!(state.guild(first), Some(42));
-    let rev_before = state.snapshot().map_or(0, |s| s.revision);
-    let _ = rev_before;
+    // Neither an intervening spawn nor another 1106 should repeat the query.
+    assert!(!state.request_guild_name(42));
+    assert_eq!(state.guild(Guild::decode(&b).unwrap()), None);
+    let mut peer_first = crate::state::State::default();
+    assert!(peer_first.request_guild_name(42));
+    assert_eq!(peer_first.guild(Guild::decode(&b).unwrap()), None);
+    let mut full = crate::state::State::default();
+    for id in 100..356 {
+        assert!(full.request_guild_name(id));
+    }
+    assert!(!full.request_guild_name(42));
+    assert_eq!(full.guild(Guild::decode(&b).unwrap()), Some(42));
+    assert_eq!(full.guild(Guild::decode(&b).unwrap()), None);
 
     let mut pkt_1015 = vec![0_u8; 10];
     pkt_1015[2..4].copy_from_slice(&1015_u16.to_le_bytes());

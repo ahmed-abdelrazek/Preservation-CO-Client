@@ -27,6 +27,9 @@ impl Worker {
             super::lock(&self.state, "Character state")?.sent_chat(chat)?;
         }
         if let Some(event) = presentation {
+            if matches!(event, crate::combat::Event::AttackStarted(_)) {
+                super::lock(&self.movement, "Movement")?.attack_sent();
+            }
             if matches!(event, crate::combat::Event::CastStarted { .. })
                 && let Ok(mut movement) = self.movement.lock()
             {

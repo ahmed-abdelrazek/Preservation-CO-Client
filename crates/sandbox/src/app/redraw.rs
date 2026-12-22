@@ -1,4 +1,19 @@
 use super::*;
+
+fn next_frame(deadline: Instant, now: Instant, limit: Option<u32>) -> Instant {
+    let Some(fps) = limit else {
+        return now;
+    };
+    // Keep timer jitter out of subsequent frames. Drop the backlog after a stall.
+    let period = Duration::from_secs_f64(1.0 / f64::from(fps));
+    let next = deadline + period;
+    if now >= next + period {
+        now + period
+    } else {
+        next
+    }
+}
+
 impl App {
     pub(super) fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
@@ -10,9 +25,8 @@ impl App {
             self.previous_pose = self.player.pose();
         }
         self.last = now;
-        self.next_redraw = self.fps_limit.map_or(now, |fps| {
-            now + Duration::from_secs_f64(1.0 / f64::from(fps))
-        });
+        let frames_config = self.world_ui.preferences.frames;
+        self.next_redraw = next_frame(self.next_redraw, now, frames_config.limit());
         if self.front.page != frontend::Page::World {
             self.last = now;
             self.clock.reset();
@@ -84,7 +98,8 @@ impl App {
             } else if self.held && !self.player.moving() {
                 self.move_cursor();
             }
-            self.player.tick(simulation_clock::STEP.as_secs_f32());
+            self.player
+                .tick(&self.map, simulation_clock::STEP.as_secs_f32());
             if let Some(audio) = &mut self.audio {
                 audio.update(&self.player);
             }
@@ -101,6 +116,11 @@ impl App {
             .map(|s| s.telemetry())
             .unwrap_or_default();
         self.world_ui.set_clock(telemetry);
+        if let Some(renderer) = &mut self.renderer
+            && let Some(message) = renderer.screenshot_notice()
+        {
+            self.world_ui.push_local_notice(message);
+        }
         let cell = if self.front.online {
             self.session
                 .as_ref()
@@ -236,8 +256,16 @@ impl App {
             }
         }
         if let Some(window) = &self.window {
-            let elapsed = self.frame_stats.since.elapsed();
+            let sampled_at = Instant::now();
+            let elapsed = sampled_at.duration_since(self.frame_stats.since);
             if elapsed.as_secs_f64() >= 0.5 {
+                if self.world_ui.panel == Some(world_ui::Panel::Settings) {
+                    self.world_ui.set_refresh_rate(
+                        window
+                            .current_monitor()
+                            .and_then(|m| m.refresh_rate_millihertz()),
+                    );
+                }
                 let seconds = elapsed.as_secs_f64();
                 let frames = f64::from(self.frame_stats.count);
                 self.frame_stats.world_fps = Some((frames / seconds).round() as u32);
@@ -253,11 +281,31 @@ impl App {
                             self.character.profession_name(),
                             self.renderer.as_ref().map_or(100.0, |renderer| renderer.zoom_factor() * 100.0),
                             frames / seconds,
-                            self.fps_limit
-                                .map_or_else(|| "display".to_owned(), |fps| fps.to_string()),
+                            frames_config.limit().map_or_else(
+                                || if frames_config.vsync { "display" } else { "unlimited" }.to_owned(),
+                                |fps| fps.to_string()),
                         ));
-                self.frame_stats.reset(Instant::now());
+                self.frame_stats.reset(sampled_at);
             }
         }
+    }
+}
+
+#[test]
+fn timer_jitter_does_not_accumulate_or_create_a_stall_backlog() {
+    let start = Instant::now();
+    for fps in [30, 60, 70, 90, 120, 144, 165, 240] {
+        let mut deadline = start;
+        for _ in 0..fps {
+            let wake = deadline + Duration::from_millis(2);
+            deadline = next_frame(deadline, wake, Some(fps));
+        }
+        assert!((deadline - start).abs_diff(Duration::from_secs(1)) < Duration::from_micros(1));
+        let resumed = deadline + Duration::from_secs(2);
+        assert_eq!(next_frame(deadline, resumed, None), resumed);
+        assert_eq!(
+            next_frame(deadline, resumed, Some(fps)),
+            next_frame(resumed, resumed, Some(fps))
+        );
     }
 }

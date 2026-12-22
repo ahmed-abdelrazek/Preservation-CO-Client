@@ -20,13 +20,21 @@ pub(crate) struct Markers {
     pub nearby: [Option<[u16; 2]>; 4],
     pub searched: Option<([u16; 2], usize)>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    Cropped,
+    Fitted,
+    Expanded,
+}
+
 pub struct Minimap {
     pub(crate) team: Markers,
     pub images: Vec<(&'static str, image::RgbaImage)>,
     size: [f32; 2],
     single: bool,
-    fitted: bool,
-    expanded: bool,
+    view: View,
+    // Only the zoom handler changes Button00/Button01, even after collapsing.
+    zoom_plus: bool,
     pressed: Option<usize>,
 }
 
@@ -108,22 +116,21 @@ impl Minimap {
         Ok(Some(Self::new(images, size, count == 1)))
     }
 
-    /// A minimap starts showing the whole map in the small box; the plus button
-    /// zooms in on the player and the expand button enlarges it.
+    /// Each new map starts with the whole image fitted into the small box.
     fn new(images: Vec<(&'static str, image::RgbaImage)>, size: [f32; 2], single: bool) -> Self {
         Self {
             images,
             size,
             single,
-            fitted: true,
-            expanded: false,
+            view: View::Fitted,
+            zoom_plus: false,
             pressed: None,
             team: Markers::default(),
         }
     }
 
     fn bounds(&self, viewport: [f32; 2]) -> [f32; 4] {
-        let size = if self.expanded || self.single {
+        let size = if self.view == View::Expanded || self.single {
             self.size
         } else {
             [170.0, 128.0]
@@ -147,26 +154,39 @@ impl Minimap {
         self.pressed = None;
     }
 
-    pub fn pointer(&mut self, position: [f32; 2], down: bool, viewport: [f32; 2]) -> bool {
-        let hit = [viewport[0] - 40.0, viewport[0] - 20.0]
+    // Only the two buttons own clicks. The image and markers overlay the ground.
+    pub fn button_at(position: [f32; 2], viewport: [f32; 2]) -> Option<usize> {
+        [viewport[0] - 40.0, viewport[0] - 20.0]
             .into_iter()
             .position(|x| {
                 position[0] >= x
                     && position[0] < x + 16.0
                     && position[1] >= 4.0
                     && position[1] < 20.0
-            });
+            })
+    }
+
+    pub fn pointer(&mut self, position: [f32; 2], down: bool, viewport: [f32; 2]) -> bool {
+        let hit = Self::button_at(position, viewport);
         if down {
             self.pressed = hit;
-            // The map image also covers the world, even between controls.
-            return hit.is_some() || self.contains(position, viewport);
+            return hit.is_some();
         }
         let pressed = self.pressed.take();
         if pressed.is_some() && pressed == hit {
             if hit == Some(0) {
-                self.fitted = !self.fitted;
+                self.zoom_plus = self.view == View::Fitted;
+                self.view = if self.zoom_plus {
+                    View::Cropped
+                } else {
+                    View::Fitted
+                };
             } else {
-                self.expanded = !self.expanded;
+                self.view = if self.view == View::Expanded {
+                    View::Cropped
+                } else {
+                    View::Expanded
+                };
             }
         }
         pressed.is_some()
@@ -181,7 +201,7 @@ impl Minimap {
     ) -> Vec<Quad> {
         let rect = self.bounds(viewport);
         let size = [rect[2], rect[3]];
-        let fitted = self.fitted || self.expanded;
+        let fitted = self.view != View::Cropped;
         let source = if fitted || self.single {
             [0.0, 0.0, self.size[0], self.size[1]]
         } else {
@@ -231,10 +251,10 @@ impl Minimap {
             mark(p.map(f32::from), "@team-mate");
         }
         for (index, key) in [
-            if self.fitted {
-                ["@minimap-minus", "@minimap-minus-down"]
-            } else {
+            if self.zoom_plus {
                 ["@minimap-plus", "@minimap-plus-down"]
+            } else {
+                ["@minimap-minus", "@minimap-minus-down"]
             },
             ["@minimap-expand", "@minimap-expand-down"],
         ]

@@ -41,7 +41,7 @@ impl Scene {
         if (health == 0 || self.local_flags & 0x20 != 0)
             && let Some(at) = self.life.fallen
         {
-            let fall = self.death_actions(self.local_identity);
+            let fall = self.player_fall(self.local_identity, model);
             let elapsed = now.saturating_duration_since(at).as_secs_f32();
             return Some(fall_sample(fall, elapsed, duration));
         }

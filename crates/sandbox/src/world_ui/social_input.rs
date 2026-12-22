@@ -15,10 +15,12 @@ impl View {
         let Some(&(channel, _)) = super::composer::CHANNELS.get(index) else {
             return false;
         };
-        if !matches!(
-            self.social_ui.active_input,
-            None | Some(SocialTextField::Chat | SocialTextField::Recipient)
-        ) {
+        if self.editing()
+            && !matches!(
+                self.social_ui.active_input,
+                Some(SocialTextField::Chat | SocialTextField::Recipient)
+            )
+        {
             return false;
         }
         self.social_ui.channels_open = true;

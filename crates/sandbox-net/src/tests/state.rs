@@ -178,9 +178,7 @@ fn xp_timeout_sends_one_native_clear_and_preserves_received_flags() {
     assert!(state.snapshot().unwrap().xp_active_started.is_none());
     assert!(state.snapshot().unwrap().xp_active_since.is_none());
 }
-#[test]
-fn hero_kills_refill_the_active_xp_bar_by_the_native_amount_and_clamp_at_full() {
-    use std::time::Duration;
+fn xp_hero() -> State {
     let mut state = State::default();
     state
         .initialize(packet::UserInfo {
@@ -195,7 +193,100 @@ fn hero_kills_refill_the_active_xp_bar_by_the_native_amount_and_clamp_at_full() 
             raw: vec![0; 75],
         })
         .unwrap();
+    state
+}
+
+#[test]
+fn ranked_superman_keeps_the_block_clock_and_transfers_a_kill_once_on_server_clear() {
+    use std::time::Duration;
+    let mut state = xp_hero();
+    // The top-three bonus arrives at login, before charge and activation.
+    state.receive(&update(42, &[(22, 3)])).unwrap();
+    assert!(state.xp_active_since.is_none());
+    state
+        .receive(&update(42, &[(28, 100), (26, 0x10)]))
+        .unwrap();
+    state.receive(&update(42, &[(26, 0x40000)])).unwrap();
+    let start = state.xp_active_since.unwrap();
+    assert_eq!(state.xp_active_started, Some(start));
+    let kill = crate::combat::Interaction {
+        swing: Default::default(),
+        server_swing: false,
+        actor: 42,
+        target: 415_145,
+        kind: 14,
+        value: 0x0001_0001,
+        timestamp: 0,
+        position: [0, 0],
+        extra: 0,
+        raw: Vec::new(),
+    };
+    state.combat_at(&kill, start + Duration::from_secs(4));
+    assert_eq!(state.xp_active_since, Some(start));
+    assert_eq!(
+        state.xp_active_started,
+        Some(start + Duration::from_millis(800))
+    );
+    assert_eq!((state.xp_ko_count, state.normal_ko_count), (1, 0));
+    state.receive(&update(42, &[(26, 0)])).unwrap();
+    let bonus = state.xp_ko_bonus;
+    assert!(matches!(bonus, Some((0, 1, _))));
+    state.receive(&update(42, &[(26, 0)])).unwrap();
+    assert_eq!(state.xp_ko_bonus, bonus);
+    assert_eq!((state.xp_ko_count, state.normal_ko_count), (0, 1));
+    assert!(state.xp_active_since.is_none() && state.xp_active_started.is_none());
+    assert_eq!(state.attributes.get(&22), Some(&3));
+}
+
+#[test]
+fn six_superman_kills_transfer_once_and_a_second_cycle_starts_empty() {
+    use std::time::Duration;
+    let mut state = xp_hero();
+    state.normal_ko_count = 8;
+    state.receive(&update(42, &[(26, 0x40000)])).unwrap();
+    let start = state.xp_active_since.unwrap();
+    for count in 1..=6 {
+        let kill = crate::combat::Interaction {
+            swing: Default::default(),
+            server_swing: false,
+            actor: 42,
+            target: 415_145 + count,
+            kind: 14,
+            value: (count << 16) | 1,
+            timestamp: 0,
+            position: [0, 0],
+            extra: 0,
+            raw: Vec::new(),
+        };
+        state.combat_at(&kill, start + Duration::from_secs(u64::from(count)));
+        assert_eq!(state.xp_ko_count, count);
+        assert_eq!(state.xp_active_since, Some(start));
+    }
+    assert_eq!(
+        state.xp_active_started,
+        Some(start + Duration::from_millis(4800))
+    );
+    state.receive(&update(42, &[(26, 0)])).unwrap();
+    assert!(matches!(state.xp_ko_bonus, Some((8, 6, _))));
+    state.receive(&update(42, &[(26, 0x10)])).unwrap();
+    state.receive(&update(42, &[(26, 0x40000)])).unwrap();
+    assert_eq!((state.xp_ko_count, state.normal_ko_count), (0, 14));
+    assert!(state.xp_ko_bonus.is_none());
+    // An immediate server clear interrupts the second activation.
+    for _ in 0..2 {
+        state.receive(&update(42, &[(26, 0)])).unwrap();
+        assert!(state.xp_active_started.is_none() && state.xp_ko_bonus.is_none());
+        assert_eq!((state.xp_ko_count, state.normal_ko_count), (0, 14));
+    }
+}
+
+#[test]
+fn hero_kills_refill_the_active_xp_bar_by_the_native_amount_and_clamp_at_full() {
+    use std::time::Duration;
+    let mut state = xp_hero();
     let kill = |actor: u32, target: u32, kind: u16| crate::combat::Interaction {
+        swing: Default::default(),
+        server_swing: false,
         timestamp: 0,
         actor,
         target,
@@ -325,6 +416,104 @@ fn ground_lifecycle_and_server_messages_are_bounded_and_coalesced() {
     assert!(s.message("x".repeat(2049)).is_err());
     assert_eq!(s.revision, revision);
 }
+#[test]
+fn mentor_power_uses_ordered_attributes_and_replaces_only_an_active_share() {
+    let mut state = State::default();
+    let hero = packet::UserInfo {
+        identity: 42,
+        name: "Pupil".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 100,
+        profession: 10,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    };
+    state.initialize(hero.clone()).unwrap();
+    let score = |s: &State| crate::battle_power::calculate(&s.snapshot().unwrap()).total();
+    let mut pair = update(42, &[(37, 9), (37, 282)]);
+    pair.extend([0; 12]);
+    pair[..2].copy_from_slice(&48u16.to_le_bytes());
+    let mut change = [0u8; 72];
+    change[0] = 72;
+    change[2..4].copy_from_slice(&2066u16.to_le_bytes());
+    change[4] = 6;
+    change[8] = 77;
+    change[12] = 42;
+    change[20] = 12;
+    change[24..28].copy_from_slice(&291u32.to_le_bytes());
+    state.mentor_share(&change).unwrap();
+    assert_eq!(score(&state), 100);
+    state.receive(&update(43, &[(37, 9), (37, 282)])).unwrap();
+    state.receive(&update(42, &[(0, 100), (37, 282)])).unwrap();
+    assert_eq!(score(&state), 100);
+    state.receive(&pair).unwrap();
+    assert_eq!(state.attributes[&37], 9);
+    assert_eq!(state.social.mentor_power, Some((282, 9)));
+    assert!(
+        state
+            .system_notices
+            .iter()
+            .any(|row| row.text.contains("share 9 points"))
+    );
+    assert_eq!(score(&state), 109);
+    let revision = state.revision;
+    state.receive(&pair).unwrap();
+    assert_eq!(state.revision, revision);
+    assert!(
+        state
+            .receive(&update(42, &[(37, 21), (37, u64::from(u32::MAX))]))
+            .is_err()
+    );
+    assert_eq!(score(&state), 109);
+    state.mentor_share(&change).unwrap();
+    state.mentor_share(&change).unwrap();
+    assert_eq!(score(&state), 112);
+    state.receive(&update(42, &[(37, 0), (37, 291)])).unwrap();
+    state.mentor_share(&change).unwrap();
+    assert_eq!(score(&state), 100);
+    assert_eq!(state.social.shared_power(), 0);
+    assert!(!state.status_icons.contains_key(&44));
+    state.receive(&pair).unwrap();
+    let mut leave = [0u8; 24];
+    leave[0] = 24;
+    leave[2..4].copy_from_slice(&2065u16.to_le_bytes());
+    leave[4] = 16;
+    leave[8] = 77;
+    leave[12] = 42;
+    state.guide_packet(&leave).unwrap();
+    assert_eq!(score(&state), 100);
+    state.initialize(hero.clone()).unwrap();
+    state.receive(&pair).unwrap();
+    state.initialize(hero).unwrap();
+    assert_eq!(score(&state), 100);
+
+    // Login can deliver the grant before the mentor's identity is known.
+    state.receive(&pair).unwrap();
+    let mut roster = [0u8; 76];
+    roster[..16].copy_from_slice(&change[..16]);
+    roster[0] = 76;
+    roster[4] = 1;
+    roster[48] = 1;
+    roster[68..74].copy_from_slice(b"\x01\x04Peer");
+    state.guide_packet(&roster).unwrap();
+    assert_eq!(state.social.guide.share_source, Some(77));
+    assert_eq!(score(&state), 109);
+    change[8] = 0;
+    state.guide_packet(&change).unwrap();
+    assert_eq!(score(&state), 112);
+    roster[8] = 78;
+    state.guide_packet(&roster).unwrap();
+    assert_eq!(score(&state), 100);
+    assert!(!state.attributes.contains_key(&37));
+    assert!(!state.status_icons.contains_key(&44));
+    assert_eq!(state.social.mentor_power, None);
+    change[8] = 77;
+    state.guide_packet(&change).unwrap();
+    assert_eq!(state.social.shared_power(), 0);
+}
+
 fn update(id: u32, entries: &[(u32, u64)]) -> Vec<u8> {
     let mut b = vec![0; 12];
     b[2..4].copy_from_slice(&1017_u16.to_le_bytes());
@@ -349,6 +538,175 @@ fn item(id: u32, kind: u32, slot: u8) -> packet::ItemInfo {
     raw[12..14].copy_from_slice(&1000_u16.to_le_bytes());
     packet::ItemInfo::decode(&raw).unwrap()
 }
+fn arrow_state() -> State {
+    let mut state = State::default();
+    state
+        .initialize(packet::UserInfo {
+            identity: 4983956,
+            name: "Archer".into(),
+            mate: String::new(),
+            lookface: 11003,
+            level: 110,
+            profession: 41,
+            hair: 810,
+            health: 700,
+            raw: vec![0; 75],
+        })
+        .unwrap();
+    state
+}
+
+fn arrows(id: u32, amount: u16, slot: u8) -> packet::ItemInfo {
+    let mut pack = item(id, 1050001, slot);
+    pack.raw[12..14].copy_from_slice(&amount.to_le_bytes());
+    pack.raw[14..16].copy_from_slice(&100_u16.to_le_bytes());
+    pack
+}
+
+#[test]
+fn arrow_add_fills_the_new_pack_from_the_smallest_matching_partial_pack_once() {
+    let mut state = arrow_state();
+    state.item(arrows(10, 44, 0)).unwrap();
+    state.item(arrows(11, 3, 0)).unwrap();
+    state.item(arrows(12, 1, 5)).unwrap();
+    let mut other = arrows(13, 1, 0);
+    other.kind = 1050002;
+    other.raw[8..12].copy_from_slice(&other.kind.to_le_bytes());
+    state.item(other).unwrap();
+    let pack = arrows(14, 45, 0);
+    let bytes = state
+        .receive_owned_item(pack.clone(), 8192)
+        .unwrap()
+        .unwrap();
+    let action = crate::items::Action::decode(&bytes).unwrap();
+    assert_eq!(
+        (action.kind, action.identity, action.parameter),
+        (8, 14, 11)
+    );
+    assert_eq!(action.timestamp, 8192 ^ 4983956);
+    assert_eq!(state.items[&14].raw, pack.raw);
+    assert_eq!(state.items[&11].raw[12], 3);
+    assert!(state.receive_owned_item(pack, 8193).unwrap().is_none());
+    for (kind, identity, parameter) in [(3, 11, 255), (25, 14, 48)] {
+        let reply = crate::items::Action {
+            kind,
+            identity,
+            parameter,
+            timestamp: 0,
+        };
+        assert!(
+            state
+                .receive_equipment_action(reply, 8194)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(!state.items.contains_key(&11));
+    assert_eq!(state.items[&14].raw[12], 48);
+}
+
+#[test]
+fn unequipped_arrows_wait_for_both_server_overflow_updates() {
+    let mut state = arrow_state();
+    state.item(arrows(770967, 98, 5)).unwrap();
+    state.item(arrows(770969, 44, 0)).unwrap();
+    let ack = crate::items::Action {
+        kind: 6,
+        identity: 0,
+        parameter: 5,
+        timestamp: 0,
+    };
+    let request = state.receive_equipment_action(ack, 1).unwrap().unwrap();
+    let action = crate::items::Action::decode(&request).unwrap();
+    assert_eq!(
+        (action.kind, action.identity, action.parameter),
+        (8, 770967, 770969)
+    );
+    assert!(state.receive_equipment_action(ack, 2).unwrap().is_none());
+    assert_eq!(state.items[&770967].raw[12], 98);
+    for (identity, parameter) in [(770969, 42), (770967, 100)] {
+        let reply = crate::items::Action {
+            kind: 25,
+            identity,
+            parameter,
+            timestamp: 0,
+        };
+        assert!(state.receive_equipment_action(reply, 3).unwrap().is_none());
+    }
+    assert_eq!(state.items[&770969].raw[12], 42);
+    assert_eq!(state.items[&770967].raw[12], 100);
+}
+
+#[test]
+fn invalid_full_or_protected_arrows_never_trigger_a_merge() {
+    for (amount, slot, mode, plunder, lock) in [
+        (0, 0, 1, 0, 0),
+        (100, 0, 1, 0, 0),
+        (101, 0, 1, 0, 0),
+        (4, 5, 1, 0, 0),
+        (4, 0, 3, 0, 0),
+        (4, 0, 1, 1, 0),
+        (4, 0, 1, 0, 1),
+    ] {
+        let mut state = arrow_state();
+        state.item(arrows(1, 15, 0)).unwrap();
+        let mut pack = arrows(2, amount, slot);
+        pack.mode = mode;
+        pack.raw[16] = mode;
+        pack.raw[36] = plunder;
+        pack.raw[38] = lock;
+        assert!(state.receive_owned_item(pack, 0).unwrap().is_none());
+    }
+}
+
+#[test]
+fn worn_blade_stays_damaged_until_the_server_replaces_its_bag_row() {
+    let mut state = State::default();
+    let id = 770960;
+    let mut raw = item(id, 410219, 4).raw;
+    raw[12..14].copy_from_slice(&7096_u16.to_le_bytes());
+    raw[14..16].copy_from_slice(&7099_u16.to_le_bytes());
+    state.item(packet::ItemInfo::decode(&raw).unwrap()).unwrap();
+    assert!(crate::items::repair(&state.items[&id]).is_err());
+    state
+        .item_action(crate::items::Action {
+            identity: id,
+            parameter: 4,
+            kind: 6,
+            timestamp: 0,
+        })
+        .unwrap();
+    let before = state.revision;
+    let request = crate::items::repair(&state.items[&id]).unwrap();
+    let action = crate::items::Action::decode(&request).unwrap();
+    assert_eq!(
+        (action.kind, action.identity, action.parameter),
+        (14, id, 0)
+    );
+    // A late slot update must not affect a blade already in the bag.
+    state
+        .item_action(crate::items::Action {
+            identity: 4,
+            parameter: 7095,
+            kind: 17,
+            timestamp: 0,
+        })
+        .unwrap();
+    assert_eq!(state.revision, before);
+    assert_eq!(packet::word(&state.items[&id].raw, 12).unwrap(), 7096);
+
+    raw[16] = 3;
+    raw[18] = 0;
+    raw[12..14].copy_from_slice(&7099_u16.to_le_bytes());
+    for _ in 0..2 {
+        state.item(packet::ItemInfo::decode(&raw).unwrap()).unwrap();
+    }
+    assert_eq!(state.revision, before + 1);
+    assert_eq!(state.items.len(), 1);
+    assert_eq!(state.items[&id].raw, raw);
+    assert!(crate::items::repair(&state.items[&id]).is_err());
+}
+
 #[test]
 fn item_acknowledgements_use_native_slots_and_durability_contexts() {
     let mut s = State::default();

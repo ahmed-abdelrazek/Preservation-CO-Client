@@ -2,17 +2,87 @@ use super::*;
 use sandbox_net::actors::{Actor, Motion};
 use std::time::Instant;
 
+// 0x4a39f2 starts action 100 at frame zero. Keep this clock separate
+// from looping weapon FX and from the server's ten-second combat window.
+#[derive(Clone, Copy)]
+pub(super) struct IdleClock {
+    id: u32,
+    body: u32,
+    start: Instant,
+}
+
+impl IdleClock {
+    pub(super) fn sample(
+        previous: Option<Self>,
+        id: u32,
+        model: &Character,
+        action: crate::action::Action,
+        progress: &mut Option<f32>,
+        now: Instant,
+    ) -> Option<Self> {
+        let body = model.body_id;
+        if action != crate::action::Action::Idle || !(1..=4).contains(&body) {
+            return None;
+        }
+        let clock = previous
+            .filter(|p| p.id == id && p.body == body)
+            .unwrap_or(Self {
+                id,
+                body,
+                start: now,
+            });
+        let elapsed = now.saturating_duration_since(clock.start).as_secs_f64();
+        let period = model.duration(action).as_secs_f64().max(0.001);
+        *progress = Some((elapsed / period).fract() as f32);
+        Some(clock)
+    }
+}
+
 /// Geometry comes from the presented pose. Eligibility is checked again
 /// against current server state before returning an identity.
 pub(super) struct ActorPick {
     id: u32,
+    visible_since: Instant,
+    idle: Option<IdleClock>,
     bounds: [f32; 4],
     depth: f32,
     fallen: bool,
 }
 
+fn previous_pick<'a>(picks: &'a [ActorPick], actor: &Actor) -> Option<&'a ActorPick> {
+    // Picks are appended in the scene's BTreeMap order. An ID can be reused
+    // between frames, so only carry visibility through the same stay in view.
+    picks
+        .binary_search_by_key(&actor.spawn.identity, |pick| pick.id)
+        .ok()
+        .map(|index| &picks[index])
+        .filter(|pick| pick.visible_since == actor.visible_since)
+}
+
 fn fallen(actor: &Actor) -> bool {
     actor.motion == Motion::Dead || actor.is_ghost() || actor.spawn.flags & 0x20 != 0
+}
+
+// The frame applies scene zoom after building the label quad. Snap its
+// projected origin so a fractional pose height doesn't blur the HP bar.
+fn creature_label_origin(origin: [f32; 2], anchor: [f32; 2], zoom: f32, scale: f32) -> [f32; 2] {
+    std::array::from_fn(|i| {
+        let pixel = (anchor[i] + (origin[i] - anchor[i]) * zoom) * scale;
+        origin[i] + (pixel.round() - pixel) / (zoom * scale)
+    })
+}
+
+fn simple_shadow(actor: &Actor, now: Instant, full_shadow: bool) -> f32 {
+    if full_shadow || actor.is_ghost() {
+        return 0.;
+    }
+    shadows::simple_opacity(now.saturating_duration_since(actor.fade_started.unwrap_or(now)))
+}
+
+// Twin City transfer, 041437: the guards' ground shadows precede their
+// meshes. Keep player shadows tied to the first complete appearance.
+fn shadow_while_loading(actor: &Actor) -> bool {
+    !actor.spawn.human() && !fallen(actor)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -162,15 +232,17 @@ impl Renderer {
             self.textures.remove(&format!("@actor-label/{id}"));
         }
         let now = std::time::Instant::now();
+        let mut comparing = false;
         for actor in scene.npcs.actors.records.values() {
             let opacity = actor.opacity(now);
-            if opacity <= 0. {
+            let shadow_opacity = simple_shadow(actor, now, self.full_shadow);
+            if opacity <= 0. && shadow_opacity <= 0. {
                 continue;
             }
-            let Some(model) = scene.npcs.actors.model(actor) else {
+            let Some(model) = scene.npcs.actors.draw_model(actor) else {
                 continue;
             };
-            let pose = scene.npcs.actors.pose(actor, model, now);
+            let mut pose = scene.npcs.actors.pose(actor, model, now, scene.map);
             let point = scene.map.project(pose.position);
             let ground = [point[0] - camera[0], point[1] - camera[1] - pose.height];
             if ground[0] < -512.
@@ -180,11 +252,25 @@ impl Renderer {
             {
                 continue;
             }
+            // Known failures retain the missing-asset fallback.
+            let previous = previous_pick(&self.picking.actors, actor);
+            let previous_idle = previous.and_then(|pick| pick.idle);
+            let loading = opacity > 0.
+                && self.stream.as_mut().is_some_and(|stream| {
+                    stream.waiting_for_body(
+                        model.parts.iter().map(|part| part.texture.as_str()),
+                        model.has_head_part,
+                        |path| self.textures.contains(path) || self.missing.contains(path),
+                        || previous.is_some(),
+                    )
+                });
+            if loading && !shadow_while_loading(actor) {
+                continue;
+            }
             let mut actor_draws = Vec::new();
             let ghost = actor.is_ghost();
             let part_opacity_scale = if ghost { 0.55 } else { 1.0 };
-            if !self.full_shadow
-                && !ghost
+            if shadow_opacity > 0.
                 && let Some((shadow_id, shadow)) = self.textures.get_by_name("@shadow")
             {
                 let size = shadow.size.map(|n| n * 1.4 * model.display_scale);
@@ -195,7 +281,7 @@ impl Renderer {
                     ],
                     size,
                     viewport,
-                    |vertex| vertex.opacity = opacity,
+                    |vertex| vertex.opacity = shadow_opacity,
                 );
                 actor_draws.push(Draw {
                     texture: shadow_id,
@@ -207,6 +293,28 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
+            let object = |draws| WorldObject {
+                tile: pose.position,
+                base: [1.0, 1.0],
+                scene_part: false,
+                draws,
+                children: Vec::new(),
+            };
+            // A leading or lingering shadow must never generate a pick, mesh or label.
+            if loading || opacity <= 0. {
+                if !actor_draws.is_empty() {
+                    objects.push(object(actor_draws));
+                }
+                continue;
+            }
+            let idle = IdleClock::sample(
+                previous_idle,
+                actor.spawn.identity,
+                model,
+                pose.action,
+                &mut pose.progress,
+                now,
+            );
             let mut top = f32::INFINITY;
             let mut bounds = [
                 f32::INFINITY,
@@ -264,6 +372,8 @@ impl Renderer {
             if bounds.iter().all(|v| v.is_finite()) {
                 picks.push(ActorPick {
                     id: actor.spawn.identity,
+                    visible_since: actor.visible_since,
+                    idle,
                     bounds,
                     depth: pose.position[0] + pose.position[1],
                     fallen: fallen(actor),
@@ -309,13 +419,7 @@ impl Renderer {
             }
             actor_draws.extend(actor_meshes);
             if !actor_draws.is_empty() {
-                objects.push(WorldObject {
-                    tile: pose.position,
-                    base: [1.0, 1.0],
-                    scene_part: false,
-                    draws: actor_draws,
-                    children: Vec::new(),
-                });
+                objects.push(object(actor_draws));
             }
             if !top.is_finite()
                 || !self.show_names && self.hover_actor != Some(actor.spawn.identity)
@@ -323,6 +427,21 @@ impl Renderer {
                 continue;
             }
             let name = actor.spawn.name();
+            if self.hover_actor == Some(actor.spawn.identity)
+                && !fallen(actor)
+                && player_labels::eligible(actor.spawn.identity, name)
+                && let (Some(power), Some(monster)) = (self.hero_power, model.monster_power)
+            {
+                self.draw_comparison(
+                    assets,
+                    actor.spawn.identity,
+                    monster,
+                    power,
+                    [ground[0], ground[1] + top - 56.],
+                    overlays,
+                )?;
+                comparing = true;
+            }
             if actor.spawn.human() {
                 self.draw_speech(name, [ground[0], ground[1] + top - 32.], viewport, overlays);
             }
@@ -334,13 +453,12 @@ impl Renderer {
                 actor.max_health
             };
             let maximum = base_max.max(u32::try_from(health).unwrap_or(u32::MAX));
-            let blink_on = actor.spawn.flags & 1 != 0 && ((time * 5.0) as u32 & 1 == 1);
             let name_color = crate::labels::actor_name_color(
                 actor.spawn.identity,
                 actor.spawn.level,
                 actor.spawn.flags,
                 self.hero_level,
-                blink_on,
+                crate::labels::name_blink_on(time),
             );
             let hovered = actor.spawn.human() && self.hover_actor == Some(actor.spawn.identity);
             let guild = scene
@@ -375,7 +493,12 @@ impl Renderer {
                 .is_none_or(|old| *old != label_key)
             {
                 let base = crate::labels::actor_name_scaled(
-                    name, health, maximum, name_color, self.scale,
+                    name,
+                    health,
+                    maximum,
+                    name_color,
+                    self.scale,
+                    actor.spawn.identity < 1_000_000,
                 )?;
                 let image = if let Some(g) = guild {
                     crate::labels::with_guild(base, g, &rank, hovered.then_some(name), self.scale)?
@@ -386,12 +509,19 @@ impl Renderer {
                 self.labels.actor.insert(actor.spawn.identity, label_key);
             }
             if let Some(label_id) = self.textures.id(&label) {
-                let vertices = self.push_quad_with(
-                    [ground[0] - 128., ground[1] + top - 36. - lift],
-                    [256., 34. + lift],
-                    viewport,
-                    |vertex| vertex.opacity *= opacity,
-                );
+                let mut origin = [ground[0] - 128., ground[1] + top - 36. - lift];
+                if actor.spawn.identity < 1_000_000 {
+                    origin = creature_label_origin(
+                        origin,
+                        self.zoom_anchor,
+                        self.zoom.factor(),
+                        self.scale,
+                    );
+                }
+                let vertices =
+                    self.push_quad_with(origin, [256., 34. + lift], viewport, |vertex| {
+                        vertex.opacity *= opacity
+                    });
                 overlays.push(Draw {
                     texture: label_id,
                     vertices,
@@ -402,6 +532,9 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
+        }
+        if !comparing {
+            self.labels.comparison = None;
         }
         Ok(picks)
     }

@@ -4,6 +4,9 @@ use crate::{Result, friends::MentorEntry, packet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Guide {
+    // Only a positive first 1017/37 entry activates scoring. A later 2066/6
+    // may replace it, including with zero, until the server revokes it.
+    pub confirmed_share: Option<u32>,
     // An explicit share update (including a clear) wins over roster refreshes.
     pub(crate) share_source: Option<u32>,
     // Ignore in-flight power updates after our mentor relationship ends.
@@ -120,6 +123,9 @@ fn amounts(b: &[u8], at: usize) -> [u64; 3] {
 }
 impl crate::friends::SocialLists {
     pub fn shared_power(&self) -> u32 {
+        if let Some(shared) = self.guide.confirmed_share {
+            return shared;
+        }
         if let Some((_, shared)) = self.mentor_power {
             return shared;
         }
@@ -186,6 +192,8 @@ impl State {
                         .is_none_or(|id| id == master || id == 0)
                 {
                     self.social.guide.awaiting_mentor = true;
+                    self.social.guide.confirmed_share = None;
+                    self.attributes.remove(&37);
                     self.social.guide.share_source = None;
                     self.social.mentor_power = None;
                     self.status_icons.remove(&44);
@@ -235,13 +243,20 @@ impl State {
                 } else {
                     if mentor {
                         self.social.guide.awaiting_mentor = false;
+                        // A local 1017 grant can precede the first roster. Bind
+                        // it once so a later mentor switch clears the old grant.
+                        if self.social.guide.share_source == Some(0) {
+                            self.social.guide.share_source = Some(id);
+                        }
                         if self
                             .social
                             .guide
                             .share_source
-                            .is_some_and(|source| source != 0 && source != id)
+                            .is_some_and(|source| source != id)
                         {
                             self.social.guide.share_source = None;
+                            self.social.guide.confirmed_share = None;
+                            self.attributes.remove(&37);
                             self.social.mentor_power = None;
                         }
                         if self.social.guide.share_source.is_none() {
@@ -314,6 +329,10 @@ mod tests {
         assert_eq!(s.social.mentor_power, None);
         assert!(s.status_icons.contains_key(&44));
         assert_eq!(s.social.shared_power(), 9);
+        assert_eq!(
+            crate::battle_power::calculate(&s.snapshot().unwrap()).other,
+            0
+        );
         s.guide_packet(&relation(16, 1003, 1001, true).unwrap())
             .unwrap();
         assert!(s.status_icons.contains_key(&44));

@@ -111,6 +111,7 @@ impl App {
                 }
             }
             world_ui::Command::Revive { here } => {
+                sandbox_net::trace::line(format_args!("revive click here={here}"));
                 if let Some(session) = &self.session {
                     let Some(status) = self
                         .world_ui
@@ -121,15 +122,19 @@ impl App {
                         return;
                     };
                     if !status.revive_ready_at(Instant::now()) {
+                        sandbox_net::trace::line(format_args!("revive blocked: countdown"));
                         let _ =
                             session.push_system_notice("You can't revive at the moment!".into());
                     } else if session.movement().is_some_and(|m| m.step.is_some()) {
+                        sandbox_net::trace::line(format_args!("revive blocked: moving"));
                         let _ = session.push_system_notice("You can't revive while moving!".into());
                     } else if here && !status.has_heaven_blessing() {
+                        sandbox_net::trace::line(format_args!("revive blocked: blessing"));
                         let _ = session.push_system_notice(
                             "You can't revive here unless blessed by a Praying Stone!".into(),
                         );
                     } else if let Err(error) = session.revive(here) {
+                        sandbox_net::trace::line(format_args!("revive rejected by session"));
                         self.front.notice = Some(error.to_string());
                         self.front.edited();
                     }

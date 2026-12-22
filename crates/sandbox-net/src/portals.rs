@@ -1,6 +1,12 @@
 //! Entrance checks run between committed steps, independently of redraws.
 use crate::{Result, movement::Snapshot};
 use std::time::Instant;
+
+/// An entrance triggers on its own cell and all eight neighbors.
+pub fn in_range(cell: [u16; 2], entrance: [u16; 2]) -> bool {
+    cell[0].abs_diff(entrance[0]) <= 1 && cell[1].abs_diff(entrance[1]) <= 1
+}
+
 #[derive(Default)]
 pub struct Portals {
     epoch: Option<u64>,
@@ -23,7 +29,7 @@ impl Portals {
         self.points
             .iter()
             .copied()
-            .find(|p| p[0].abs_diff(state.location.x) <= 1 && p[1].abs_diff(state.location.y) <= 1)
+            .find(|&p| in_range([state.location.x, state.location.y], p))
     }
     pub fn poll(&mut self, state: Snapshot, now: Instant) -> Option<[u16; 2]> {
         if self.map != Some(state.location.map) {

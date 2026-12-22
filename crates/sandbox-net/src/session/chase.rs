@@ -94,7 +94,7 @@ impl Worker {
                     }
                     queue.push_back(bytes.into());
                 }
-                super::lock(&self.entities, "Entity")?.set_attack_duration(chase.attack_clip);
+                super::lock(&self.entities, "Entity")?.set_attack_durations(chase.attack_clips);
                 *super::lock(&self.intent, "Intent")? = Some(match facing {
                     Some(facing) => crate::movement::Plan::Face {
                         epoch: me.epoch,
@@ -108,9 +108,9 @@ impl Worker {
                         epoch: me.epoch,
                         map: me.map,
                         reach: chase.reach,
-                        interval: chase.attack_clip,
+                        interval: chase.attack_clips[0],
                         last_sent: now,
-                        next: now + crate::combat::attack_duration(chase.attack_clip, flags),
+                        next: now + crate::combat::attack_duration(chase.attack_clips[0], flags),
                     });
                 }
             }

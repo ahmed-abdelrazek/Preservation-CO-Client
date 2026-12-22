@@ -3,6 +3,19 @@ use super::*;
 impl View {
     pub(super) fn check_channel_and_socket_input(&mut self, dir: &std::path::Path) -> Result<()> {
         let saved = std::mem::take(&mut self.social_ui);
+        let panel = self.panel.replace(Panel::Warehouse(1));
+        let focus = std::mem::replace(&mut self.bank_focus, true);
+        let amount = std::mem::replace(&mut self.bank_amount, "12".into());
+        if self.channel_shortcut(1) || self.social_ui.chat_channel != 2000 {
+            return Err("Channel shortcut interrupted warehouse input".into());
+        }
+        self.bank_text("3", false);
+        if self.bank_amount != "123" || self.social_ui.active_input.is_some() {
+            return Err("Warehouse amount lost keyboard focus".into());
+        }
+        self.bank_amount = amount;
+        self.bank_focus = focus;
+        self.panel = panel;
         self.social_ui.chat_input = "مرحبا#12Hello".into();
         for (i, channel) in [2000, 2001, 2003, 2004, 2009, 2014, 2500]
             .into_iter()

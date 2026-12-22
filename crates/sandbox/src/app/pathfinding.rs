@@ -1,4 +1,12 @@
 use super::*;
+
+fn auto_route(map: &map::Map, from: [i32; 2], goal: [i32; 2]) -> Option<Vec<[u16; 2]>> {
+    sandbox_net::pathing::route(from, goal, |p| map.walkable(p))?
+        .into_iter()
+        .map(|[x, y]| Some([u16::try_from(x).ok()?, u16::try_from(y).ok()?]))
+        .collect()
+}
+
 impl App {
     pub(super) fn approach_booth(&mut self, id: u32) {
         let Some(session) = &self.session else {
@@ -108,6 +116,9 @@ impl App {
         } else if let Err(e) = session.contact(id) {
             self.front.notice = Some(e.to_string());
             self.front.edited();
+        } else if let Some(state) = session.movement() {
+            self.npcs
+                .face_contact(id, [state.location.x, state.location.y]);
         }
     }
     pub(super) fn cancel_auto_path(&mut self) {
@@ -181,20 +192,11 @@ impl App {
             }
             return;
         }
-        let Some(route) = sandbox_net::pathing::route(from, goal, |p| self.map.walkable(p)) else {
+        let Some(mut cells) = auto_route(&self.map, from, goal) else {
             self.world_ui
                 .push_local_notice("The destination can't be reached!".into());
             return;
         };
-        let mut cells: Vec<[u16; 2]> = Vec::with_capacity(route.len());
-        for p in route {
-            let (Ok(x), Ok(y)) = (u16::try_from(p[0]), u16::try_from(p[1])) else {
-                self.world_ui
-                    .push_local_notice("The destination can't be reached!".into());
-                return;
-            };
-            cells.push([x, y]);
-        }
         if let Some(prev) = &self.auto_path
             && prev.target.pos != target.pos
         {
@@ -208,14 +210,16 @@ impl App {
                 return;
             };
             let split = cells.len().min(sandbox_net::pathing::MAXIMUM_ROUTE);
-            let chunk = cells[..split].to_vec();
             let remaining = cells.split_off(split);
+            let Some(&chunk_end) = cells.last() else {
+                return;
+            };
             let plan = sandbox_net::movement::Plan::Route {
                 epoch,
                 from: [from[0] as u16, from[1] as u16],
-                cells: chunk,
+                cells,
                 running: true,
-                durations: self.character.step_durations(),
+                durations: self.character.step_timings(),
             };
             match session.plan(plan) {
                 Ok(true) => {
@@ -224,6 +228,7 @@ impl App {
                         target,
                         goal,
                         remaining,
+                        chunk_end,
                         last_epoch: epoch,
                     });
                     self.autorun_started = Some(self.autorun_started.unwrap_or_else(Instant::now));
@@ -242,6 +247,7 @@ impl App {
                 target,
                 goal,
                 remaining: Vec::new(),
+                chunk_end: [0, 0],
                 last_epoch: 0,
             });
             self.autorun_started = Some(self.autorun_started.unwrap_or_else(Instant::now));
@@ -273,7 +279,7 @@ impl App {
             self.cancel_auto_path();
             return;
         };
-        let Some(snapshot) = session.movement() else {
+        let Some(snapshot) = session.idle_movement() else {
             return;
         };
         if snapshot.location.map != self.map.id {
@@ -292,51 +298,6 @@ impl App {
             .abs()
             .max((at[1] - raw_target[1]).abs());
 
-        if snapshot.epoch != state.last_epoch {
-            let from = snapshot.destination();
-            let Some(route) = sandbox_net::pathing::route(from.map(i32::from), state.goal, |p| {
-                self.map.walkable(p)
-            }) else {
-                self.cancel_auto_path();
-                self.world_ui.push_local_notice(
-                    "You were stuck and auto-pathfinding was interrupted.".into(),
-                );
-                return;
-            };
-            let mut cells: Vec<[u16; 2]> = route
-                .into_iter()
-                .filter_map(|p| Some([u16::try_from(p[0]).ok()?, u16::try_from(p[1]).ok()?]))
-                .collect();
-            let split = cells.len().min(sandbox_net::pathing::MAXIMUM_ROUTE);
-            let chunk = cells[..split].to_vec();
-            let remaining = cells.split_off(split);
-            if !chunk.is_empty()
-                && session
-                    .plan(sandbox_net::movement::Plan::Route {
-                        epoch: snapshot.epoch,
-                        from,
-                        cells: chunk,
-                        running: true,
-                        durations: self.character.step_durations(),
-                    })
-                    .unwrap_or(false)
-            {
-                self.auto_path = Some(AutoPathState {
-                    remaining,
-                    last_epoch: snapshot.epoch,
-                    ..state
-                });
-            } else {
-                self.cancel_auto_path();
-            }
-            return;
-        }
-
-        if snapshot.step.is_some() {
-            self.auto_path = Some(state);
-            return;
-        }
-
         if at == state.goal || dist <= i32::from(state.target.radius.max(2)) {
             self.cancel_auto_path();
             self.autorun_end = Some(Instant::now());
@@ -347,52 +308,102 @@ impl App {
         }
 
         let from = snapshot.destination();
-        let mut cells = if !state.remaining.is_empty() {
+        // A correction or a gate closing mid-route invalidates the saved tail.
+        let resume = snapshot.epoch == state.last_epoch && from == state.chunk_end;
+        let mut cells = if resume && !state.remaining.is_empty() {
             state.remaining
         } else {
-            let Some(route) = sandbox_net::pathing::route(from.map(i32::from), state.goal, |p| {
-                self.map.walkable(p)
-            }) else {
+            let Some(cells) = auto_route(&self.map, at, state.goal) else {
                 self.cancel_auto_path();
-                self.world_ui
-                    .push_local_notice("The destination can't be reached!".into());
+                self.world_ui.push_local_notice(
+                    "You were stuck and auto-pathfinding was interrupted.".into(),
+                );
                 return;
             };
-            route
-                .into_iter()
-                .filter_map(|p| Some([u16::try_from(p[0]).ok()?, u16::try_from(p[1]).ok()?]))
-                .collect()
+            cells
         };
-        if cells.is_empty() {
+        let remaining = cells.split_off(cells.len().min(sandbox_net::pathing::MAXIMUM_ROUTE));
+        let Some(&chunk_end) = cells.last() else {
             self.cancel_auto_path();
-            self.autorun_end = Some(Instant::now());
-            if state.target.npc_id != 0 {
-                self.interact_npc(state.target.npc_id);
-            }
             return;
-        }
-        let split = cells.len().min(sandbox_net::pathing::MAXIMUM_ROUTE);
-        let chunk = cells[..split].to_vec();
-        let remaining = cells.split_off(split);
-        if session
-            .plan(sandbox_net::movement::Plan::Route {
-                epoch: snapshot.epoch,
-                from,
-                cells: chunk,
-                running: true,
-                durations: self.character.step_durations(),
-            })
-            .unwrap_or(false)
-        {
-            self.auto_path = Some(AutoPathState {
-                remaining,
-                last_epoch: snapshot.epoch,
-                ..state
-            });
-        } else {
-            self.cancel_auto_path();
-            self.world_ui
-                .push_local_notice("The destination can't be reached!".into());
+        };
+        let plan = sandbox_net::movement::Plan::Route {
+            epoch: snapshot.epoch,
+            from,
+            cells,
+            running: true,
+            durations: self.character.step_timings(),
+        };
+        match session.plan(plan) {
+            Ok(true) => {
+                self.auto_path = Some(AutoPathState {
+                    remaining,
+                    chunk_end,
+                    last_epoch: snapshot.epoch,
+                    ..state
+                });
+            }
+            Ok(false)
+                if session
+                    .movement()
+                    .is_some_and(|m| m.epoch != snapshot.epoch) =>
+            {
+                // A correction arrived while A* was searching. Retry from the
+                // fresh snapshot on the next update, never from the old tail.
+                self.auto_path = Some(AutoPathState {
+                    remaining: Vec::new(),
+                    ..state
+                });
+            }
+            result => {
+                self.cancel_auto_path();
+                let message = match result {
+                    Err(error) => format!("Movement failed: {error}"),
+                    _ => "You were stuck and auto-pathfinding was interrupted.".into(),
+                };
+                self.world_ui.push_local_notice(message);
+            }
         }
     }
+}
+
+#[test]
+fn twin_city_bird_island_return_to_warehouse_needs_three_valid_plans() {
+    use sandbox_net::{
+        movement::{Plan, StepTiming},
+        pathing::MAXIMUM_ROUTE,
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let map = map::Map::load(&mut assets, 1002).unwrap();
+    let catalog = sandbox_data::map_destination::Catalog::parse(
+        &assets.read("ini/MapDestination.dat").unwrap(),
+    )
+    .unwrap();
+    let destination = catalog
+        .categories_for_map(1002)
+        .into_iter()
+        .flat_map(|category| std::iter::once(category).chain(catalog.children(category.id)))
+        .find(|entry| entry.npc_id == 8)
+        .unwrap();
+    let goal = destination.position.unwrap();
+    assert_eq!(goal, [409, 353]);
+    let mut from = [232, 190];
+    let cells = auto_route(&map, from.map(i32::from), goal.map(i32::from)).unwrap();
+    assert_eq!(cells.chunks(MAXIMUM_ROUTE).len(), 3);
+    for chunk in cells.chunks(MAXIMUM_ROUTE) {
+        Plan::Route {
+            epoch: 0,
+            from,
+            cells: chunk.to_vec(),
+            running: true,
+            durations: [StepTiming::from_frames(10, 20); 4],
+        }
+        .validate()
+        .unwrap();
+        from = *chunk.last().unwrap();
+    }
+    assert_eq!(from, goal);
 }

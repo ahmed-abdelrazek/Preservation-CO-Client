@@ -2,6 +2,21 @@ use super::*;
 use sandbox_net::actors::Spawn;
 use std::time::Duration;
 
+#[test]
+fn creature_labels_align_after_scene_zoom_and_display_scaling() {
+    let anchor = [683.25, 384.5];
+    let origin = [-24.3, 244.65];
+    for zoom in [1.0, 1.3, 2.5] {
+        for scale in [1.0, 1.25, 2.0] {
+            let snapped = creature_label_origin(origin, anchor, zoom, scale);
+            for i in 0..2 {
+                let project = |v: f32| (anchor[i] + (v - anchor[i]) * zoom) * scale;
+                assert!((project(snapped[i]) - project(origin[i]).round()).abs() < 0.001);
+            }
+        }
+    }
+}
+
 fn actor(id: u32, now: Instant) -> Actor {
     let mut raw = [0; 92];
     raw[..4].copy_from_slice(&[92, 0, 246, 3]);
@@ -12,10 +27,67 @@ fn actor(id: u32, now: Instant) -> Actor {
 fn target(id: u32, depth: f32, fallen: bool) -> ActorPick {
     ActorPick {
         id,
+        visible_since: Instant::now(),
+        idle: None,
         depth,
         fallen,
         bounds: [100., 200., 132., 260.],
     }
+}
+
+#[test]
+fn idle_starts_with_the_presented_player_and_resets_after_combat() {
+    use crate::action::Action;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let now = Instant::now();
+    let id = 1_000_002;
+    let mut player = actor(id, now);
+    player.spawn.lookface = 11003;
+    let model = Character::load_actor(&mut assets, &player.spawn).unwrap();
+    // flight54: 21 combat frames and 42 regular frames at 33 ms each.
+    assert_eq!(model.duration(Action::CombatIdle).as_millis(), 693);
+    assert_eq!(model.duration(Action::Idle).as_millis(), 1386);
+    let sample = |previous, who, action, ms| {
+        let mut progress = Some(0.75);
+        let clock = IdleClock::sample(
+            previous,
+            who,
+            &model,
+            action,
+            &mut progress,
+            now + Duration::from_millis(ms),
+        );
+        (clock, progress.unwrap())
+    };
+    let (first, p) = sample(None, id, Action::Idle, 123);
+    assert_eq!(p, 0.);
+    let (_, p) = sample(first, id, Action::Idle, 123 + 1386 + 693);
+    assert!((p - 0.5).abs() < 0.001);
+    assert_eq!(sample(first, id + 1, Action::Idle, 800).1, 0.);
+    for action in [
+        Action::CombatIdle,
+        Action::Jump,
+        Action::Dead,
+        Action::FlyIdle,
+    ] {
+        let (next, p) = sample(first, id, action, 900);
+        assert!(next.is_none());
+        assert_eq!(p, 0.75);
+        assert_eq!(sample(next, id, Action::Idle, 1800).1, 0.);
+    }
+}
+
+#[test]
+fn presented_actor_does_not_grant_visibility_to_a_reused_id() {
+    let picks = [target(15, 2., false), target(19, 1., false)];
+    let now = picks[1].visible_since;
+    assert!(previous_pick(&picks, &actor(19, now)).is_some());
+    assert!(previous_pick(&picks, &actor(18, now)).is_none());
+    assert!(previous_pick(&picks, &actor(19, now + Duration::from_secs(1))).is_none());
 }
 
 #[test]
@@ -69,6 +141,46 @@ fn spell_overlap_respects_target_path_depth_and_pk_exceptions() {
 }
 
 #[test]
+fn only_live_creatures_can_cast_a_shadow_before_their_first_mesh() {
+    let now = Instant::now();
+    let mut guard = actor(400001, now);
+    guard.spawn.lookface = 900;
+    assert!(shadow_while_loading(&guard));
+    assert_eq!(simple_shadow(&guard, now, true), 0.);
+    guard.status_flags(0x20, now);
+    assert!(!shadow_while_loading(&guard));
+    for id in [100001, 4_983_956] {
+        let mut player = actor(id, now);
+        for look in [11003, 980_011_003, 2_670_011_003] {
+            player.spawn.lookface = look;
+            assert!(!shadow_while_loading(&player));
+        }
+    }
+}
+
+#[test]
+fn simple_shadow_uses_the_status_clock_and_resets_on_revive() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let mut a = actor(400001, start);
+    a.status_flags(0x20, start);
+    assert_eq!(simple_shadow(&a, at(6000), false), 178. / 255.);
+    a.status_flags(0x820, at(6000));
+    a.status_flags(0x820, at(7000));
+    assert_eq!(simple_shadow(&a, at(7000), false), 143. / 255.);
+    assert_eq!(a.opacity(at(9750)), 0.);
+    assert_eq!(simple_shadow(&a, at(9750), false), 47. / 255.);
+    assert_eq!(simple_shadow(&a, at(9750), true), 0.);
+    assert_eq!(simple_shadow(&a, at(11079), false), 1. / 255.);
+    assert_eq!(simple_shadow(&a, at(11080), false), 0.);
+    assert_eq!(simple_shadow(&a, at(60000), false), 0.);
+    a.status_flags(0, at(60001));
+    assert_eq!(simple_shadow(&a, at(60001), false), 178. / 255.);
+    a.spawn.lookface = 980_001_003;
+    assert_eq!(simple_shadow(&a, at(60001), false), 0.);
+}
+
+#[test]
 fn picks_use_displayed_positions_and_depth_but_recheck_presence_and_fade() {
     let now = Instant::now();
     let mut scene = crate::actors::Scene::default();
@@ -91,6 +203,7 @@ fn picks_use_displayed_positions_and_depth_but_recheck_presence_and_fade() {
     );
     scene.records.get_mut(&front).unwrap().fade_started = Some(now);
     let later = now + Duration::from_millis(3750);
+    assert!(simple_shadow(&scene.records[&front], later, false) > 0.);
     assert_eq!(
         pick_displayed(&picks, &scene, point, Some(1000), 0, later),
         Some(back)

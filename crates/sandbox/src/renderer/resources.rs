@@ -3,6 +3,16 @@ const PERIODIC_TRIM_INTERVAL: u64 = 300;
 const PERIODIC_TRIM_AGE: u64 = 1800;
 const PERIODIC_TRIM_MIN_BYTES: u64 = 192 * 1024 * 1024;
 
+pub(super) fn use_nearest_sampler(path: &str) -> bool {
+    // Creature nameplates include a four-pixel HP track. Linear filtering
+    // blends its edges into the ground when scene zoom magnifies the quad.
+    matches!(path, "@label" | "@label-hover" | "@build")
+        || path
+            .strip_prefix("@actor-label/")
+            .and_then(|id| id.parse::<u32>().ok())
+            .is_some_and(|id| id < 1_000_000)
+}
+
 pub(super) fn should_periodic_trim(frame: u64, resident_bytes: u64) -> bool {
     frame > PERIODIC_TRIM_AGE
         && frame.is_multiple_of(PERIODIC_TRIM_INTERVAL)
@@ -67,6 +77,7 @@ impl Renderer {
         portrait: Option<[f32; 4]>,
     ) {
         let crate::world_ui::GpuLayers {
+            notices,
             xp_bar,
             xp_blocks: (block_art, blocks),
             image,
@@ -79,6 +90,19 @@ impl Renderer {
             status_effects,
             item_use: (use_frames, activation),
         } = layers;
+        self.hud_notices = notices.map(|strip| {
+            if self
+                .hud_notices
+                .as_ref()
+                .is_none_or(|(old, _)| !Arc::ptr_eq(old, strip))
+            {
+                self.upload("@hud-notices", strip.as_ref());
+            }
+            (
+                Arc::clone(strip),
+                rect[3] * strip.height() as f32 / image.height() as f32,
+            )
+        });
         self.hud_status = status_effects
             .into_iter()
             .map(|(name, r)| {
@@ -346,7 +370,7 @@ impl Renderer {
             image.as_raw(),
         );
         let view = texture.create_view(&Default::default());
-        let sampler = if matches!(path, "@label" | "@label-hover" | "@build") {
+        let sampler = if use_nearest_sampler(path) {
             &self.nearest_sampler
         } else {
             &self.linear_sampler
@@ -447,6 +471,11 @@ impl Renderer {
     }
     pub fn minimap_captured(&self) -> bool {
         self.minimap_visible && self.minimap.as_ref().is_some_and(|m| m.captured())
+    }
+    pub fn minimap_button_at(&self, position: [f32; 2]) -> bool {
+        self.minimap_visible
+            && self.minimap.is_some()
+            && crate::minimap::Minimap::button_at(position, self.logical()).is_some()
     }
     pub fn cancel_minimap_press(&mut self) {
         if let Some(map) = &mut self.minimap {

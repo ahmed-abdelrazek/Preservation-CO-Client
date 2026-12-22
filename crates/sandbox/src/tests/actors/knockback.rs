@@ -1,5 +1,161 @@
 use super::*;
 #[test]
+fn pheasant_knockback_matches_recorded_landings() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    // Use the same composed scenery layers as online collision checks.
+    let map = crate::map::Map::load(&mut assets, 1038).unwrap().data;
+    let open = |[x, y]: [i32; 2]| map.cell(x as u32, y as u32).is_some_and(|c| c.access != 1);
+    let blocked = plan_flight(3, 1, 6, [45, 64], &open).unwrap();
+    assert_eq!(blocked.to, [43, 64]);
+    assert_eq!(blocked.air, Action::FlightAir(Flight::Short));
+    let delays =
+        sandbox_data::action_delay::Table::parse(&assets.read("ini/ActionDelay.ini").unwrap())
+            .unwrap();
+    let hero = 1_000_001;
+    let victim = 415_152;
+    let mut scene = Scene {
+        local_identity: hero,
+        hero_attacker: Attacker {
+            lookface: 11003,
+            ..Default::default()
+        },
+        action_delay: Some(delays.into()),
+        ..Default::default()
+    };
+    let spawn = sandbox_net::actors::Spawn {
+        identity: victim,
+        lookface: 104,
+        flags: 0x20,
+        guild: 0,
+        rank: 0,
+        equipment: [0; 5],
+        colors: [0; 3],
+        position: [74, 70],
+        hair: 0,
+        facing: 6,
+        action: 100,
+        health: 0,
+        level: 1,
+        names: vec!["Pheasant".into()],
+        raw: Vec::new(),
+    };
+    let model = Character::load_actor(&mut assets, &spawn).unwrap();
+    assert_eq!(model.maximum_health, 33);
+    let now = Instant::now();
+    let mut actor = Actor::new(spawn, now);
+    let name = key(&actor);
+    scene.appearance_keys.insert(victim, name.clone());
+    scene.models.insert(name, model);
+
+    // Sequence 3 checks the native six-cell rule. Sequence 9 isolates
+    // the effect of denying the final cell, a hypothesis for flight54.
+    // Captures 5 and 7 have the same severity. Facing selects the
+    // diagonal, and the wall cuts the forward flight short at (43,62).
+    assert!(!open([42, 61]));
+    assert!(open([80, 82]));
+    for (sequence, attacker, origin, facing, damage, flight, landing) in [
+        (1, [75., 70.], [74, 70], 6, 80, Flight::Back, [68., 70.]),
+        (3, [73., 75.], [74, 76], 3, 80, Flight::Back, [80., 82.]),
+        (5, [75., 70.], [74, 70], 7, 19_800, Flight::Back, [66., 62.]),
+        (
+            7,
+            [46., 64.],
+            [45, 64],
+            3,
+            19_800,
+            Flight::Forward,
+            [43., 62.],
+        ),
+        (9, [73., 75.], [74, 76], 3, 80, Flight::Back, [79., 81.]),
+    ] {
+        actor.position = origin;
+        actor.facing = facing;
+        scene.records.insert(victim, actor.clone());
+        scene
+            .events
+            .push(event_at(sequence, interaction(hero, victim, 2, damage)));
+        scene
+            .events
+            .push(event_at(sequence + 1, interaction(hero, victim, 14, 0)));
+        scene.intake_deaths(attacker, 0, &|tile| {
+            open(tile) && !(sequence == 9 && tile == [80, 82])
+        });
+        let fall = scene.death_actions(victim);
+        assert_eq!(fall.delay, 0.3);
+        let actor = &scene.records[&victim];
+        let model = scene.model(actor).unwrap();
+        let sample = |ms| {
+            pose(
+                actor,
+                model,
+                now + std::time::Duration::from_millis(ms),
+                fall,
+            )
+        };
+        assert_eq!(sample(299).position, origin.map(f32::from));
+        // The flight clip lasts 41 frames at 33 ms after DieDelay.
+        // Signed pixel displacements at 2, 15, 40, 61 and 90 percent.
+        // Negative offsets use the native double truncation, not round().
+        let offsets = match sequence {
+            1 => [[-3, -1], [-28, -13], [-76, -37], [-116, -58], [-172, -85]],
+            3 => [[0, 4], [0, 29], [0, 77], [0, 117], [0, 173]],
+            5 => [[0, -4], [0, -37], [0, -101], [0, -155], [0, -229]],
+            7 => [[0, 0], [0, -9], [0, -25], [0, -38], [0, -57]],
+            9 => [[0, 3], [0, 24], [0, 64], [0, 98], [0, 144]],
+            _ => unreachable!(),
+        };
+        for (ms, expected) in [570, 612, 774, 977, 1248].into_iter().zip(offsets) {
+            let [x, y] = sample(ms).position;
+            let dx = x - f32::from(origin[0]);
+            let dy = y - f32::from(origin[1]);
+            assert_eq!(
+                [(dx - dy) * 32., (dx + dy) * 16.],
+                expected.map(|p| p as f32),
+                "sequence {sequence} at {ms}ms"
+            );
+        }
+        assert_eq!(sample(1652).action, Action::FlightAir(flight));
+        if sequence == 3 {
+            // Compare the left wing relative to the shadow, independently of
+            // the disputed landing tile. See the flight54 measurements.
+            for (frame, left, height) in [
+                (27, -41., 4.5),
+                (28, -41., 18.6),
+                (32, -56., 0.9),
+                (33, -55., 14.5),
+                (35, -52., 19.6),
+                (41, -53., 19.9),
+            ] {
+                let pose = sample(300 + frame * 33);
+                let vertices =
+                    model.vertices(&model.parts[0], 0., pose.action, pose.facing, pose.progress);
+                let x = vertices
+                    .iter()
+                    .map(|(p, _)| p[0])
+                    .fold(f32::INFINITY, f32::min);
+                let wing = vertices.iter().filter(|(p, _)| p[0] < x + 6.);
+                let count = wing.clone().count();
+                assert!(count > 0);
+                let y = wing.map(|(p, _)| p[1]).sum::<f32>() / count as f32;
+                // The textured edge falls inside the projected mesh.
+                assert!((x - left).abs() <= 3., "frame {frame} wing x={x}");
+                assert!((y - height).abs() <= 5., "frame {frame} wing y={y}");
+            }
+        }
+        for ms in [1654, 5000] {
+            let corpse = sample(ms);
+            assert_eq!(corpse.action, Action::FlightLanded(flight));
+            assert_eq!(corpse.position, landing);
+        }
+        assert_eq!(actor.position, origin);
+    }
+}
+
+#[test]
 fn severity_follows_the_native_thresholds_and_exclusions() {
     let t = |damage, life, roll| death_type(450_000, damage, life, false, 0, roll);
     assert_eq!(t(0, 100, 0), 1);
@@ -93,6 +249,7 @@ fn a_thrown_body_slides_over_the_flight_clip_and_then_stays() {
     scene.deaths.insert(
         7,
         Death {
+            facing: None,
             direction: 1,
             flight: Some(plan),
             delay_ms: 200,
@@ -106,6 +263,7 @@ fn a_thrown_body_slides_over_the_flight_clip_and_then_stays() {
     scene.deaths.insert(
         8,
         Death {
+            facing: None,
             direction: 3,
             flight: None,
             delay_ms: 200,
@@ -118,6 +276,8 @@ fn hit_event(sequence: u64, target: u32, value: u32) -> (u64, Instant, sandbox_n
         sequence,
         Instant::now(),
         sandbox_net::combat::Event::Interaction(sandbox_net::combat::Interaction {
+            swing: Default::default(),
+            server_swing: false,
             timestamp: 0,
             actor: 9,
             target,

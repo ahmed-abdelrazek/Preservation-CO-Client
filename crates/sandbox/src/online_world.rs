@@ -28,6 +28,39 @@ pub struct Reuse {
     pub character: Option<Character>,
     pub textures: HashSet<String>,
 }
+#[derive(PartialEq, Eq)]
+pub struct HumanLook {
+    identity: u32,
+    body: u32,
+    hair: u16,
+    profession: u8,
+    gear: Vec<(u8, u32, u16)>,
+}
+impl HumanLook {
+    pub fn can_restore_portrait(&self, cached: Option<&Self>, lookface: u32, flags: u64) -> bool {
+        cached == Some(self)
+            && flags & 0x420 == 0
+            && sandbox_net::actors::transform_id(lookface) == 0
+    }
+
+    pub fn from_world(world: &World) -> Self {
+        let c = &world.character;
+        let mut gear: Vec<_> = world
+            .items
+            .iter()
+            .filter(|i| matches!(i.slot, 1 | 3 | 4 | 5 | 9))
+            .map(|i| (i.slot, i.kind, i.color))
+            .collect();
+        gear.sort_unstable();
+        Self {
+            identity: c.identity,
+            body: c.lookface % 10000,
+            hair: c.hair,
+            profession: c.profession,
+            gear,
+        }
+    }
+}
 pub struct Appearance {
     pub character: Character,
     pub portrait_character: Option<Character>,
@@ -41,6 +74,18 @@ impl Appearance {
         let portrait_character = sandbox_net::actors::is_ghost(world.character.lookface, flags)
             .then(|| Character::load_online_human(&mut assets, world))
             .transpose()?;
+        Self::prepare(&mut assets, character, portrait_character)
+    }
+    pub fn ghost(root: &Path, body: u32) -> Result<Self> {
+        let mut assets = Assets::open(root)?;
+        let character = Character::load_ghost(&mut assets, body)?;
+        Self::prepare(&mut assets, character, None)
+    }
+    fn prepare(
+        assets: &mut Assets,
+        character: Character,
+        portrait_character: Option<Character>,
+    ) -> Result<Self> {
         let mut paths: BTreeSet<_> = character.textures().map(str::to_owned).collect();
         if let Some(portrait) = &portrait_character {
             paths.extend(portrait.textures().map(str::to_owned));
@@ -57,7 +102,7 @@ impl Appearance {
             }
             textures.push((path, image));
         }
-        let audio = crate::audio::Prepared::load(&mut assets, &character)?;
+        let audio = crate::audio::Prepared::load(assets, &character)?;
         Ok(Self {
             character,
             portrait_character,

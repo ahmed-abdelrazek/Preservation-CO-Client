@@ -23,12 +23,55 @@ impl Scene {
             }
         }
         let keys: BTreeMap<_, _> = actors.iter().map(|a| (a.spawn.identity, key(a))).collect();
+        self.loading_bodies.retain(|id, _| identities.contains(id));
+        for actor in &actors {
+            let id = actor.spawn.identity;
+            let Some(previous) = self.records.get(&id).filter(|old| {
+                id >= 1_000_000
+                    && old.visible_since == actor.visible_since
+                    && old.spawn.lookface == actor.spawn.lookface
+                    && old.spawn.hair == actor.spawn.hair
+                    && !old.is_ghost()
+                    && !actor.is_ghost()
+                    && sandbox_net::actors::transform_id(actor.spawn.lookface) == 0
+                    && actor.spawn.equipment != [0; 5]
+            }) else {
+                self.loading_bodies.remove(&id);
+                continue;
+            };
+            if previous.spawn.equipment == [0; 5]
+                && let Some(body) = self.appearance_keys.get(&id)
+                && self.models.contains_key(body)
+            {
+                self.loading_bodies.insert(id, body.clone());
+            }
+        }
         if self.appearance_keys != keys {
             self.appearances_ready = false;
             self.appearance_keys = keys;
         }
         // Never carry a previous occupant's fall or last damage into a reused ID.
         self.last_damage.retain(|id, _| identities.contains(id));
+        let now = Instant::now();
+        self.remote_lifts.retain(|id, _| identities.contains(id));
+        for actor in &actors {
+            let id = actor.spawn.identity;
+            let previous = self.remote_lifts.remove(&id).filter(|_| {
+                self.records
+                    .get(&id)
+                    .is_some_and(|old| old.visible_since == actor.visible_since)
+            });
+            // A kind 14 interaction can arrive before the dead status.
+            let flags = actor.spawn.flags
+                | if actor.motion == Motion::Dead {
+                    0x20
+                } else {
+                    0
+                };
+            if let Some(lift) = Lift::update(previous, flags, now) {
+                self.remote_lifts.insert(id, lift);
+            }
+        }
         self.records = actors.into_iter().map(|a| (a.spawn.identity, a)).collect();
         self.deaths.retain(|id, _| {
             *id == self.local_identity
@@ -39,10 +82,31 @@ impl Scene {
         });
     }
     pub fn model(&self, actor: &Actor) -> Option<&Character> {
+        if let Some(ghost) = self.ghosts.remote(actor) {
+            return Some(&ghost.character);
+        }
         self.models
             .get(self.appearance_keys.get(&actor.spawn.identity)?)
     }
+    // Rendering only. Sounds, effects and combat queries need the exact model.
+    pub(crate) fn draw_model(&self, actor: &Actor) -> Option<&Character> {
+        self.model(actor).or_else(|| {
+            let id = actor.spawn.identity;
+            let body = self.loading_bodies.get(&id)?;
+            if self.appearances_ready || self.failed.contains(self.appearance_keys.get(&id)?) {
+                return None;
+            }
+            self.models.get(body)
+        })
+    }
     pub fn sound(&self, identity: u32) -> Option<&crate::audio::Prepared> {
+        if let Some(ghost) = self
+            .records
+            .get(&identity)
+            .and_then(|a| self.ghosts.remote(a))
+        {
+            return Some(&ghost.audio);
+        }
         self.appearance_keys
             .get(&identity)
             .and_then(|k| self.sounds.get(k))
@@ -52,6 +116,34 @@ impl Scene {
                     .filter(|(time, _)| time.elapsed().as_secs() < 3)
                     .map(|(_, sound)| sound)
             })
+    }
+    fn retain_appearances(&mut self, limit: usize) {
+        let visible: HashSet<_> = self.appearance_keys.values().collect();
+        // Ghosts use shared models. Keep an already loaded human body for
+        // immediate revival, without taking slots needed by visible actors.
+        let mut returning: HashSet<_> = self
+            .records
+            .values()
+            .filter(|a| a.spawn.human() && a.is_ghost())
+            .map(|a| appearance_key(&a.spawn, a.spawn.lookface % 10_000_000, false))
+            .filter(|k| self.models.contains_key(k) && !visible.contains(k))
+            .take(limit.saturating_sub(visible.len()))
+            .collect();
+        for body in self.loading_bodies.values() {
+            if visible.len() + returning.len() >= limit {
+                break;
+            }
+            if !visible.contains(body) && self.models.contains_key(body) {
+                returning.insert(body.clone());
+            }
+        }
+        self.models
+            .retain(|k, _| visible.contains(k) || returning.contains(k));
+        self.sounds
+            .retain(|k, _| visible.contains(k) || returning.contains(k));
+        self.failed.retain(|k| visible.contains(k));
+        self.loading_bodies
+            .retain(|_, k| self.models.contains_key(k));
     }
     pub fn poll(&mut self, root: &Path) {
         self.poll_effects(root);
@@ -79,11 +171,9 @@ impl Scene {
         if self.job.is_some() || self.appearances_ready {
             return;
         }
-        let visible: HashSet<_> = self.appearance_keys.values().collect();
-        self.models.retain(|k, _| visible.contains(k));
-        self.sounds.retain(|k, _| visible.contains(k));
-        self.failed.retain(|k| visible.contains(k));
-        let capacity = 64_usize.saturating_sub(self.models.len());
+        const MODEL_LIMIT: usize = 64;
+        self.retain_appearances(MODEL_LIMIT);
+        let capacity = MODEL_LIMIT.saturating_sub(self.models.len());
         let mut seen = HashSet::new();
         let missing: Vec<_> = self
             .appearance_keys
@@ -92,7 +182,11 @@ impl Scene {
                 if self.models.contains_key(k) || self.failed.contains(k) || !seen.insert(k) {
                     return None;
                 }
-                Some((k.clone(), self.records.get(id)?.spawn.clone()))
+                let actor = self.records.get(id)?;
+                if self.ghosts.remote(actor).is_some() {
+                    return None;
+                }
+                Some((k.clone(), actor.spawn.clone()))
             })
             .take(capacity.min(4))
             .collect();
@@ -346,6 +440,140 @@ impl Scene {
         }));
     }
 }
+#[test]
+fn remote_revival_reuses_only_matching_human_models_with_spare_capacity() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("data.wdf").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let model = Character::load_preview(&mut assets, 3, 100).unwrap();
+    let mut scene = Scene::default();
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&1_000_001u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&11003u32.to_le_bytes());
+    let human = Actor::new(
+        sandbox_net::actors::Spawn::decode(&raw).unwrap(),
+        Instant::now(),
+    );
+    scene.models.insert(key(&human), model);
+    let mut ghost = human.clone();
+    for (look, flags) in [(11003, 0x420), (980011003, 0x420), (980011003, 0)] {
+        ghost.spawn.lookface = look;
+        ghost.spawn.flags = flags;
+        scene.replace(vec![ghost.clone()]);
+        scene.retain_appearances(64);
+        assert!(scene.model(&ghost).is_none());
+    }
+    scene.replace(vec![human.clone()]);
+    assert!(scene.model(&human).is_some());
+    scene.replace(vec![ghost]);
+    scene.retain_appearances(1);
+    assert!(scene.models.is_empty());
+}
+
+#[test]
+fn equipment_loading_only_reuses_an_unarmed_body_until_view_exit_or_eviction() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("data.wdf").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&1_000_001u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&11003u32.to_le_bytes());
+    let human = Actor::new(
+        sandbox_net::actors::Spawn::decode(&raw).unwrap(),
+        Instant::now(),
+    );
+    let mut scene = Scene::default();
+    scene.replace(vec![human.clone()]);
+    let model = Character::load_preview(&mut assets, 3, 100).unwrap();
+    scene.models.insert(key(&human), model);
+    let mut changed = human.clone();
+    changed.spawn.equipment[3] = 420239;
+    scene.replace(vec![changed.clone()]);
+    scene.retain_appearances(2);
+    assert!(scene.draw_model(&changed).is_some());
+    assert!(scene.model(&changed).is_none());
+    changed.spawn.equipment[3] = 410003;
+    scene.replace(vec![changed.clone()]);
+    assert!(scene.draw_model(&changed).is_some());
+    changed.visible_since += std::time::Duration::from_secs(1);
+    scene.replace(vec![changed.clone()]);
+    assert!(scene.draw_model(&changed).is_none());
+    scene.replace(vec![]);
+    let mut next = human;
+    next.visible_since = changed.visible_since;
+    scene.replace(vec![next]);
+    scene.replace(vec![changed.clone()]);
+    assert!(scene.draw_model(&changed).is_some());
+    scene.retain_appearances(1);
+    assert!(scene.models.is_empty());
+    assert!(scene.draw_model(&changed).is_none());
+}
+
+#[test]
+fn transfer_detaches_pending_gear_and_handles_missing_assets_on_return() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let mut map = crate::npc::Scene::default();
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&4_983_956u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&11003u32.to_le_bytes());
+    let mut player = Actor::new(
+        sandbox_net::actors::Spawn::decode(&raw).unwrap(),
+        Instant::now(),
+    );
+    let id = player.spawn.identity;
+    player.spawn.equipment[3] = 420009;
+    map.actors.replace(vec![player.clone()]);
+    let sword = key(&player);
+    let (release, held) = mpsc::channel();
+    let (done, finished) = mpsc::channel();
+    let timeout = Duration::from_secs(5);
+    map.actors.job = Some(std::thread::spawn(move || {
+        held.recv_timeout(timeout).unwrap();
+        let result = vec![(sword, Err("old map".into()))];
+        done.send(()).unwrap();
+        result
+    }));
+
+    map.reset_for_map_transfer();
+    assert!(map.actors.job.is_none());
+    assert!(map.actors.records.is_empty());
+    assert!(map.actors.appearance_keys.is_empty());
+    assert!(map.actors.sound(id).is_none());
+    release.send(()).unwrap();
+    finished.recv_timeout(timeout).unwrap();
+
+    map.reset_for_map_transfer();
+    player.spawn.equipment = [0, 0, 131009, 0, 0];
+    let scene = &mut map.actors;
+    scene.replace(vec![player.clone()]);
+    // A file cannot be an asset directory, even on a fully provisioned machine.
+    let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    scene.poll(&missing);
+    let start = Instant::now();
+    while !scene.job.as_ref().unwrap().is_finished() {
+        assert!(start.elapsed() < timeout);
+        std::thread::yield_now();
+    }
+    scene.poll(&missing);
+    assert_eq!(scene.failed, HashSet::from([key(&player)]));
+    assert!(scene.appearances_ready && scene.job.is_none());
+    assert_eq!(scene.records[&id].spawn.equipment, player.spawn.equipment);
+    assert!(scene.draw_model(&player).is_none());
+    assert!(scene.sound(id).is_none());
+    scene.replace(vec![]);
+    scene.poll(&missing);
+    assert!(scene.failed.is_empty());
+}
+
 #[test]
 fn appearance_refresh_depends_on_look_and_equipment_not_motion() {
     let mut scene = Scene::default();

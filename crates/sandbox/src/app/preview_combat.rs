@@ -40,7 +40,7 @@ impl App {
             if !self.player.moving() {
                 break;
             }
-            self.player.tick(0.25);
+            self.player.tick(&self.map, 0.25);
         }
         self.update_preview_attack();
         let Some((_, start, Event::AttackStarted(cue))) = self.npcs.actors.events.last() else {
@@ -124,7 +124,23 @@ impl App {
             return;
         }
         self.player.face(tile);
+        let now = Instant::now();
+        let swing = self
+            .npcs
+            .actors
+            .events
+            .iter()
+            .rev()
+            .find_map(|(_, at, event)| match event {
+                Event::AttackStarted(p) if p.actor == self.npcs.local_identity => {
+                    Some(p.swing.next(now.checked_duration_since(*at)))
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
         let cue = Event::AttackStarted(Interaction {
+            swing,
+            server_swing: false,
             actor: self.npcs.local_identity,
             target,
             position: tile.map(|v| v as u16),
@@ -134,7 +150,7 @@ impl App {
             extra: 0,
             raw: Vec::new(),
         });
-        push_cue(&mut self.npcs.actors.events, Instant::now(), cue);
+        push_cue(&mut self.npcs.actors.events, now, cue);
         if self.preview_repeat {
             self.pending_attack = Some(target);
         }

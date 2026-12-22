@@ -123,6 +123,7 @@ fn sort_ground_tiles(tiles: &mut [Draw]) {
 
 #[derive(Default)]
 struct PickingState {
+    hero_idle: Option<actor_draws::IdleClock>,
     view: Option<crate::scene_zoom::PresentedView>,
     actors: Vec<actor_draws::ActorPick>,
     ground: Vec<entities::GroundPick>,
@@ -131,6 +132,7 @@ struct PickingState {
 }
 impl PickingState {
     fn clear(&mut self) {
+        self.hero_idle = None;
         self.view = None;
         self.actors.clear();
         self.ground.clear();
@@ -143,6 +145,7 @@ impl PickingState {
 }
 #[derive(Default)]
 struct LabelCache {
+    comparison: Option<player_labels::Comparison>,
     npc: HashMap<u32, String>,
     actor: HashMap<u32, String>,
     ground: HashMap<u32, String>,
@@ -150,6 +153,7 @@ struct LabelCache {
 }
 impl LabelCache {
     fn clear(&mut self) {
+        self.comparison = None;
         self.npc.clear();
         self.actor.clear();
         self.ground.clear();
@@ -205,6 +209,7 @@ pub struct Renderer {
     ground_names: HashMap<u32, String>,
     hud: Option<(u64, [f32; 4])>,
     hud_foreground: bool,
+    hud_notices: Option<(Arc<image::RgbaImage>, f32)>,
     hud_communication: bool,
     hud_tooltip: Option<[f32; 4]>,
     hud_drag: Option<(String, [f32; 4])>,
@@ -226,6 +231,8 @@ pub struct Renderer {
     pub full_shadow: bool,
     pub npc_overlay: bool,
     pub hero_level: u8,
+    hero_name_color: [u8; 3],
+    pub hero_power: Option<u32>,
     picking: PickingState,
     world_cursor: Option<[f32; 2]>,
     pub minimap_visible: bool,
@@ -244,6 +251,7 @@ pub struct Renderer {
     stream: Option<crate::texture_stream::Stream>,
     warming: bool,
     warm_target: Option<wgpu::TextureView>,
+    screenshot: screenshot::State,
     zoom: crate::scene_zoom::SceneZoom,
     zoom_anchor: [f32; 2],
     /// Windows display scale (physical pixels per logical unit). All layout, input and
@@ -548,15 +556,18 @@ fn depth_passes(groups: impl Iterator<Item = Option<u64>>) -> Vec<std::ops::Rang
         .collect()
 }
 /// Native `Conquer.exe 0x4908a3` (`InMyBase`) footprint test for `C2DMapTerrainObjPart`.
-fn in_scene_part_base(part: &WorldObject, tile: [f32; 2]) -> bool {
-    let x = tile[0].round();
-    let y = tile[1].round();
+fn in_scene_part_base(part: &WorldObject, [x, y]: [f32; 2]) -> bool {
     x > part.tile[0] - part.base[0]
         && x <= part.tile[0]
         && y > part.tile[1] - part.base[1]
         && y <= part.tile[1]
 }
 fn order_world_objects(mut objects: Vec<WorldObject>) -> Vec<WorldObject> {
+    // The native layer compares integer cells. The vertices already contain
+    // the continuous pose, so rounding the sort key cannot snap movement.
+    for object in &mut objects {
+        object.tile = object.tile.map(f32::round);
+    }
     objects.sort_by(|a, b| (a.tile[0] + a.tile[1]).total_cmp(&(b.tile[0] + b.tile[1])));
     let mut scene_parts = Vec::new();
     let mut others = Vec::new();
@@ -574,39 +585,63 @@ fn order_world_objects(mut objects: Vec<WorldObject>) -> Vec<WorldObject> {
     for object in others {
         if let Some(host) = ordered
             .iter_mut()
-            .rfind(|part| part.scene_part && in_scene_part_base(part, object.tile))
+            .find(|part| part.scene_part && in_scene_part_base(part, object.tile))
         {
-            insert_world_object(&mut host.children, object);
+            // 0x49070d stops at the first child in front, without the
+            // interactive layer's adjustment for adjacent equal-depth runs.
+            let index = host
+                .children
+                .iter()
+                .position(|child| {
+                    footprint_behind(&object, child).unwrap_or_else(|| {
+                        object.tile[0] + object.tile[1] < child.tile[0] + child.tile[1]
+                    })
+                })
+                .unwrap_or(host.children.len());
+            host.children.insert(index, object);
         } else {
             insert_world_object(&mut ordered, object);
         }
     }
     ordered
 }
-/// Inserts `new` into isometric painter order (`Conquer.exe 0x48b224` / `0x4818f4`).
-fn insert_world_object(ordered: &mut Vec<WorldObject>, new: WorldObject) {
+fn footprint_behind(new: &WorldObject, old: &WorldObject) -> Option<bool> {
     let [nx, ny] = new.tile;
     let [nw, nh] = new.base;
-    let new_sum = nx + ny;
-    let mut after_idx: Option<usize> = None;
+    let [ox, oy] = old.tile;
+    let [ow, oh] = old.base;
+    if nx - nw + 1. <= ox && ox - ow + 1. <= nx {
+        Some(ny < oy)
+    } else if ny - nh + 1. <= oy && oy - oh + 1. <= ny {
+        Some(nx < ox)
+    } else {
+        None
+    }
+}
 
-    for idx in 0..ordered.len() {
-        let [ox, oy] = ordered[idx].tile;
-        let [ow, oh] = ordered[idx].base;
-        let old_sum = ox + oy;
-        let x_overlap = (nx - nw + 1.0) <= ox && (ox - ow + 1.0) <= nx;
-        let y_overlap = (ny - nh + 1.0) <= oy && (oy - oh + 1.0) <= ny;
-
-        let behind = if x_overlap {
-            Some(ny < oy)
-        } else if y_overlap {
-            Some(nx < ox)
-        } else {
-            None
-        };
-
-        if let Some(is_behind) = behind {
+/// Inserts `new` into isometric painter order (`Conquer.exe 0x48b224` / `0x4818f4`).
+fn insert_world_object(ordered: &mut Vec<WorldObject>, new: WorldObject) {
+    let new_sum = new.tile[0] + new.tile[1];
+    // Only the final lower bound survives. Scan its run once, even if
+    // hundreds of actors and effects occupy the same cell.
+    let after_run = |idx: usize| {
+        let old_sum = ordered[idx].tile[0] + ordered[idx].tile[1];
+        let mut after = idx;
+        while after + 1 < ordered.len() {
+            let cur_sum = ordered[after + 1].tile[0] + ordered[after + 1].tile[1];
+            if cur_sum != old_sum && new_sum <= cur_sum {
+                break;
+            }
+            after += 1;
+        }
+        after
+    };
+    let mut last_overlap = None;
+    for (idx, old) in ordered.iter().enumerate() {
+        if let Some(is_behind) = footprint_behind(&new, old) {
             if is_behind {
+                let old_sum = old.tile[0] + old.tile[1];
+                let after_idx = last_overlap.map(after_run);
                 let mut pos = idx;
                 while let Some(prev) = pos.checked_sub(1) {
                     if after_idx.is_some_and(|after| prev <= after) {
@@ -621,19 +656,11 @@ fn insert_world_object(ordered: &mut Vec<WorldObject>, new: WorldObject) {
                 ordered.insert(pos, new);
                 return;
             }
-            let mut after = idx;
-            while after + 1 < ordered.len() {
-                let cur_sum = ordered[after + 1].tile[0] + ordered[after + 1].tile[1];
-                if cur_sum != old_sum && new_sum <= cur_sum {
-                    break;
-                }
-                after += 1;
-            }
-            after_idx = Some(after);
+            last_overlap = Some(idx);
         }
     }
 
-    if let Some(after) = after_idx {
+    if let Some(after) = last_overlap.map(after_run) {
         ordered.insert(after + 1, new);
         return;
     }
@@ -780,6 +807,7 @@ mod overlays;
 pub(crate) mod player_labels;
 mod presentation;
 mod resources;
+mod screenshot;
 mod setup;
 mod shadows;
 mod speech;

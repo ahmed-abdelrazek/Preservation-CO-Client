@@ -43,6 +43,15 @@ pub enum TargetPick {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerPage {
+    Quality,
+    Sockets,
+    Gems,
+    Upgrades,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Guide(crate::world_ui::mentor::Control),
     SkillTray,
@@ -71,6 +80,9 @@ pub enum Action {
     Xp,
     Stamina,
     CloseBattlePower,
+    PowerDetails(PowerPage),
+    ClosePowerDetails,
+    PowerDetailsHelp,
     BattleHelp,
     BattlePower,
     Status,
@@ -84,6 +96,10 @@ pub enum Action {
     Name,
     Counter,
     Music,
+    MusicSwitch,
+    Vsync,
+    Unlimited,
+    FpsLimit,
     Sound,
     Window800,
     Window1024,

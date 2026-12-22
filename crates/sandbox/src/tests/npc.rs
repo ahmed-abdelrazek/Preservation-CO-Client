@@ -1,5 +1,123 @@
 use super::*;
 
+#[test]
+fn twin_city_standby_poses_repeat_at_the_recorded_cadence() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let catalog = Catalog::load(&mut assets).unwrap();
+    // Approximate repeat lags in the 30 fps recording. The client uses
+    // elapsed time, so sample the asset clock independently of redraws.
+    for (appearance, facing, frames) in [(7, 7, 31), (28, 6, 21), (174, 6, 20)] {
+        let model = catalog.model(&mut assets, appearance).unwrap();
+        let period = frames as f32 * 0.033;
+        let mut moving = false;
+        assert!(!model.parts.is_empty());
+        for part in &model.parts {
+            assert_eq!(part.motion.frame_count, frames);
+            let pose = |seconds| model.vertices(part, seconds, facing);
+            let start = pose(0.0);
+            assert!(!start.is_empty());
+            for fraction in [0.125, 0.375, 0.625, 0.875] {
+                let time = period * fraction;
+                let sample = pose(time);
+                let repeated = pose(time + period);
+                for (((p, _), (q, _)), (origin, _)) in sample.iter().zip(&repeated).zip(&start) {
+                    for axis in 0..3 {
+                        assert!(
+                            (p[axis] - q[axis]).abs() < 0.001,
+                            "NPC {appearance} at {time}"
+                        );
+                        moving |= (p[axis] - origin[axis]).abs() > 0.1;
+                    }
+                }
+            }
+        }
+        assert!(moving, "NPC {appearance} has a frozen pose");
+    }
+}
+
+#[test]
+fn server_profiles_fill_only_known_gaps_in_the_client_catalog() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut catalog = Catalog::load(&mut assets).unwrap();
+    for (id, texture) in [
+        (34, "9990212.dds"),
+        (324, "9990113.dds"),
+        (938, "9992650.dds"),
+        (939, "9992650.dds"),
+    ] {
+        let model = catalog.model(&mut assets, id).unwrap();
+        assert_eq!(model.parts.len(), 1);
+        assert!(model.parts[0].texture.ends_with(texture));
+        if id == 34 {
+            // Each foot03 effect entry can expand to multiple mesh layers.
+            for path in ["C3/Effect/foot03/1.dds", "C3/Effect/foot03/2.dds"] {
+                assert!(
+                    model
+                        .effect_parts
+                        .iter()
+                        .any(|part| part.texture.eq_ignore_ascii_case(path))
+                );
+            }
+        }
+        assert_eq!((model.asb, model.adb, model.fix_dir), (5, 6, false));
+        let vertices = model.vertices(&model.parts[0], 0.3, 6);
+        assert!(!vertices.is_empty());
+        assert!(
+            vertices
+                .iter()
+                .all(|(p, _)| p.iter().all(|v| v.is_finite()))
+        );
+    }
+    catalog.definitions = SectionCatalog::parse(b"[NpcType34]\nSimpleObjID=invalid\n");
+    assert!(catalog.model(&mut assets, 34).is_err());
+    catalog.definitions = SectionCatalog::parse(b"[NpcType324]\nSimpleObjID=invalid\n");
+    assert!(catalog.model(&mut assets, 324).is_err());
+    assert!(catalog.model(&mut assets, 6553).is_err());
+}
+
+#[test]
+fn imported_confiscator_uses_local_art_and_preserves_the_baseline_name() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    if !root.join("compatibility/5721/npc873/npc.ini").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root.join("5065")).unwrap();
+    let mut catalog = Catalog::load(&mut assets).unwrap();
+    let model = catalog.model(&mut assets, 873).unwrap();
+    assert_eq!(model.name, "ZhangChenjun");
+    assert_eq!(model.parts.len(), 1);
+    assert_eq!(
+        model.parts[0].texture,
+        "compatibility/5721/npc873/9990110.dds"
+    );
+    assert_eq!(
+        assets.read(&model.parts[0].texture).unwrap(),
+        assets.read("c3/texture/9990110.dds").unwrap()
+    );
+    assert_eq!(
+        assets
+            .read("compatibility/5721/npc873/9990110100.c3")
+            .unwrap(),
+        assets.read("c3/npc/9990110100.c3").unwrap()
+    );
+    assert!(assets.read("compatibility/5721/npc873/../npc.ini").is_err());
+    let vertices = model.vertices(&model.parts[0], 0.3, 6);
+    assert!(
+        !vertices.is_empty()
+            && vertices
+                .iter()
+                .all(|(p, _)| p.iter().all(|v| v.is_finite()))
+    );
+    catalog.definitions = SectionCatalog::parse(b"[NpcType873]\nSimpleObjID=invalid\n");
+    assert!(catalog.model(&mut assets, 873).is_err());
+}
+
 fn npc(identity: u32, appearance: u16) -> NpcInfo {
     let mut raw = vec![0; 20];
     raw[..2].copy_from_slice(&20_u16.to_le_bytes());
@@ -8,6 +126,56 @@ fn npc(identity: u32, appearance: u16) -> NpcInfo {
     let mut npc = NpcInfo::decode(&raw).unwrap();
     npc.lookface = appearance * 10;
     npc
+}
+
+#[test]
+fn ghostmaster_faces_the_contact_tile_until_replaced_or_removed() {
+    let mut ghost = npc(968, 7);
+    ghost.lookface = 76;
+    ghost.kind = 29;
+    ghost.x = 437;
+    ghost.y = 444;
+    let snapshot = |revision, npcs| Snapshot {
+        revision,
+        npcs,
+        actors: vec![],
+        events: vec![],
+    };
+    let mut scene = Scene::default();
+    scene.replace(snapshot(1, vec![ghost.clone()]));
+    scene.face_contact(968, [442, 447]);
+    assert_eq!(scene.facing(&ghost, false), 7);
+    assert_eq!(scene.facing(&ghost, true), 0);
+    assert_eq!(scene.records[&968], ghost);
+    scene.replace(snapshot(2, vec![ghost.clone(), npc(2001, 174)]));
+    assert_eq!(scene.facing(&ghost, false), 7);
+    scene.face_contact(968, [443, 443]);
+    assert_eq!(scene.facing(&ghost, false), 6);
+    scene.face_contact(968, [437, 444]);
+    assert_eq!(scene.facing(&ghost, false), 4);
+    ghost.lookface = 75;
+    scene.replace(snapshot(3, vec![ghost.clone()]));
+    assert_eq!(scene.facing(&ghost, false), 5);
+    scene.face_contact(968, [442, 447]);
+    scene.replace(snapshot(4, vec![]));
+    scene.replace(snapshot(5, vec![ghost.clone()]));
+    assert_eq!(scene.facing(&ghost, false), 5);
+    scene.face_contact(968, [442, 447]);
+    scene.reset_for_map_transfer();
+    assert!(scene.contact_facing.is_empty());
+}
+
+#[test]
+fn excluded_contacts_and_missing_targets_do_not_turn() {
+    let mut scene = Scene::default();
+    scene.face_contact(99, [1, 1]);
+    for kind in [9, 10, 14, 21, 22, 23] {
+        let mut target = npc(1, 7);
+        target.kind = kind;
+        scene.records.insert(1, target);
+        scene.face_contact(1, [1, 1]);
+    }
+    assert!(scene.contact_facing.is_empty());
 }
 
 #[test]
@@ -56,6 +224,35 @@ fn full_cache_frees_appearances_no_visible_npc_uses() {
     scene.failed.extend([9, 10]);
     scene.evict_unneeded();
     assert_eq!(scene.failed.len(), 3);
+}
+
+#[test]
+fn twin_city_merchants_and_ghostmaster_load_in_all_directions() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = Catalog::load(&mut assets).unwrap();
+    for id in [1, 2, 7, 605, 992, 993] {
+        let model = catalog.model(&mut assets, id).unwrap();
+        assert!(!model.parts.is_empty(), "NPC {id}");
+        for part in &model.parts {
+            assets.image(&part.texture).unwrap();
+            for dir in 0..8 {
+                for seconds in [0., 0.375, 1.25] {
+                    let vertices = model.vertices(part, seconds, dir);
+                    assert!(!vertices.is_empty(), "NPC {id}");
+                    assert!(
+                        vertices
+                            .iter()
+                            .all(|(p, uv)| p.iter().chain(uv).all(|v| v.is_finite())),
+                        "NPC {id}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -147,6 +147,7 @@ impl View {
             b.push((action, r, art));
         }
         if self.battle_power {
+            b.extend(self.power_buttons());
             b.push((Action::BattleHelp, [312.0, 445.0, 63.0, 20.0], "Button4"));
             b.push((
                 Action::CloseBattlePower,

@@ -1,55 +1,109 @@
 // Source: @digitalm1nd on x.com / _dek on Discord — Preservation Conquer project — https://discord.gg/CvKPXEHYRY
-use std::f32::consts::{FRAC_PI_4, PI};
-use std::time::Duration;
+use sandbox_net::movement::StepTiming;
+use std::f32::consts::PI;
 
-pub const MAX_JUMP_DISTANCE: f32 = 16.0;
 pub const MAX_JUMP_CLIMB: i32 = 120;
 pub const MAX_JUMP_RISE: i32 = 210;
 
-const WORLD_PIXELS_PER_UNIT: f32 = 32.0;
-const JUMP_ARC_SCALE: f32 = 0.6;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct JumpMotion {
-    pub duration: Duration,
-    pub peak_screen_pixels: f32,
+#[derive(Clone, Copy, Debug)]
+pub struct JumpClip {
+    pub frames: u32,
+    pub interval_ms: u32,
 }
 
-#[must_use]
-pub fn jump_motion(start: [f32; 2], target: [f32; 2], animation_duration: Duration) -> JumpMotion {
-    let distance = world_distance(start, target);
-    let maximum_world_distance = world_distance([0.0, 0.0], [MAX_JUMP_DISTANCE, 0.0]);
-    let distance_fraction = (distance / maximum_world_distance).max(0.4);
-    let duration = (animation_duration.as_secs_f32() * 2.0 * distance_fraction).max(0.5);
-    let peak_world_units = (distance * JUMP_ARC_SCALE).max(0.5);
-
-    JumpMotion {
-        duration: Duration::from_secs_f32(duration),
-        peak_screen_pixels: peak_world_units * FRAC_PI_4.sin() * WORLD_PIXELS_PER_UNIT,
+impl JumpClip {
+    // Conquer.exe 0x4a3891 scales the frame interval before the frame count.
+    pub fn timing(self, start: [f32; 2], target: [f32; 2]) -> StepTiming {
+        let interval =
+            (projected_distance(start, target) * f64::from(self.interval_ms) * (1.0 / 300.0) + 1.0)
+                as u64;
+        StepTiming::from_frames(self.frames, interval.max(33))
     }
 }
 
-#[must_use]
-pub fn jump_screen_height(peak_screen_pixels: f32, progress: f32) -> f32 {
-    peak_screen_pixels * (PI * progress.clamp(0.0, 1.0)).sin()
+#[derive(Clone, Copy, Debug)]
+pub struct JumpArc {
+    peak: f32,
+    endpoints: [f32; 2],
 }
 
-#[must_use]
-pub fn cell_distance(start: [f32; 2], target: [f32; 2]) -> f32 {
-    (target[0] - start[0]).hypot(target[1] - start[1])
+fn jump_layer(map: &crate::map::Map, [x, y]: [i32; 2]) -> Option<(i16, f32)> {
+    let top = map.data.cell(x as u32, y as u32)?.elevation;
+    let base = map
+        .base_elevations
+        .get(y as usize * map.data.width as usize + x as usize)?;
+    Some((top, f32::from(top) - f32::from(*base)))
 }
 
-#[must_use]
-pub fn clamp_jump_target(start: [f32; 2], target: [f32; 2]) -> [f32; 2] {
-    let distance = cell_distance(start, target);
-    if distance <= MAX_JUMP_DISTANCE || distance <= f32::EPSILON {
-        return target;
+impl JumpArc {
+    pub fn flat(start: [f32; 2], target: [f32; 2]) -> Self {
+        Self {
+            peak: (projected_distance(start, target) / 3.).trunc() as f32 + 20.,
+            endpoints: [0.; 2],
+        }
     }
-    let scale = MAX_JUMP_DISTANCE / distance;
-    [
-        (target[0] - start[0]).mul_add(scale, start[0]),
-        (target[1] - start[1]).mul_add(scale, start[1]),
-    ]
+
+    pub fn on_map(map: &crate::map::Map, start: [f32; 2], target: [f32; 2]) -> Self {
+        let flat = Self::flat(start, target);
+        if map.base_elevations.is_empty() {
+            return flat;
+        }
+        let from = start.map(|v| v.round() as i32);
+        let to = target.map(|v| v.round() as i32);
+        if !sandbox_net::movement::in_jump_range(from, to) {
+            return flat;
+        }
+        let (Some((_, a)), Some((_, b))) = (jump_layer(map, from), jump_layer(map, to)) else {
+            return flat;
+        };
+        // 0x482e61 samples one tile per major-axis step, rounding ties
+        // away from the origin of the ray. Collision uses a separate, wider check.
+        let delta = [to[0] - from[0], to[1] - from[1]];
+        let steps = delta[0].abs().max(delta[1].abs());
+        let mut highest = None;
+        for i in 1..=steps {
+            let p = std::array::from_fn(|j| {
+                from[j] + (2 * i * delta[j] + delta[j].signum() * steps) / (2 * steps)
+            });
+            if let Some((top, lift)) = jump_layer(map, p)
+                && highest.is_none_or(|(h, _)| top > h)
+            {
+                highest = Some((top, lift));
+            }
+        }
+        Self {
+            peak: flat.peak + highest.map_or(0., |(_, lift)| lift),
+            endpoints: [a, b],
+        }
+    }
+
+    pub fn screen_height(self, map: &crate::map::Map, position: [f32; 2], progress: f32) -> f32 {
+        let height = self.height(progress);
+        if height == 0. || map.base_elevations.is_empty() {
+            return height * std::f32::consts::SQRT_2;
+        }
+        // 0x4a4d1f uses the current cell, independently of the peak ray.
+        // 0x4a42e3 puts only the clearance above that layer into role depth.
+        let Some((_, lift)) = jump_layer(map, position.map(|p| p.round() as i32)) else {
+            return height;
+        };
+        let clearance = (height - lift).max(0.);
+        height - clearance + clearance * std::f32::consts::SQRT_2
+    }
+
+    pub(crate) fn height(self, progress: f32) -> f32 {
+        if !(0.0..1.0).contains(&progress) {
+            return 0.;
+        }
+        let base = self.endpoints[usize::from(progress >= 0.5)];
+        base + (self.peak - base) * (PI * progress).sin()
+    }
+}
+
+fn projected_distance(start: [f32; 2], target: [f32; 2]) -> f64 {
+    let dx = f64::from(target[0] - start[0]);
+    let dy = f64::from(target[1] - start[1]);
+    ((dx - dy) * 32.).hypot((dx + dy) * 16.)
 }
 
 /// Aim at the peer's tile, independent of where their sprite was clicked.
@@ -132,16 +186,6 @@ pub fn jump_facing(start: [f32; 2], target: [f32; 2]) -> Option<f32> {
     let world_x = delta_x - delta_y;
     let world_depth = (delta_x + delta_y) * 0.5;
     Some(world_x.atan2(world_depth))
-}
-
-fn world_distance(start: [f32; 2], target: [f32; 2]) -> f32 {
-    let start = cell_to_world(start);
-    let target = cell_to_world(target);
-    (target[0] - start[0]).hypot(target[1] - start[1])
-}
-
-fn cell_to_world(cell: [f32; 2]) -> [f32; 2] {
-    [cell[0] - cell[1], (cell[0] + cell[1]) * 0.5]
 }
 
 #[cfg(test)]

@@ -8,10 +8,11 @@ pub(super) struct Cue {
     pub missile: Option<((u64, Instant), std::time::Duration)>,
 }
 
-pub(super) fn swing(event: &Event, hero: u32) -> Option<u32> {
+pub(super) fn swing(event: &Event, hero: u32, actors: &Scene) -> Option<u32> {
     let attack = match event {
+        Event::Spell(p) if actors.bow_swing(p) => return Some(p.actor),
         Event::AttackStarted(p) if p.actor == hero => p,
-        Event::Interaction(p) if p.actor != hero => p,
+        Event::Interaction(p) if p.actor != hero || p.server_swing => p,
         _ => return None,
     };
     matches!(attack.kind, 2 | 25).then_some(attack.actor)
@@ -19,7 +20,10 @@ pub(super) fn swing(event: &Event, hero: u32) -> Option<u32> {
 
 #[test]
 fn swings_play_once_for_local_and_remote_attacks() {
+    let scene = Scene::default();
     let packet = |actor, kind| sandbox_net::combat::Interaction {
+        swing: Default::default(),
+        server_swing: false,
         timestamp: 0,
         actor,
         target: 3,
@@ -30,11 +34,17 @@ fn swings_play_once_for_local_and_remote_attacks() {
         raw: vec![],
     };
     for kind in [2, 25] {
-        assert_eq!(swing(&Event::AttackStarted(packet(1, kind)), 1), Some(1));
-        assert_eq!(swing(&Event::Interaction(packet(1, kind)), 1), None);
-        assert_eq!(swing(&Event::Interaction(packet(2, kind)), 1), Some(2));
+        assert_eq!(
+            swing(&Event::AttackStarted(packet(1, kind)), 1, &scene),
+            Some(1)
+        );
+        assert_eq!(swing(&Event::Interaction(packet(1, kind)), 1, &scene), None);
+        assert_eq!(
+            swing(&Event::Interaction(packet(2, kind)), 1, &scene),
+            Some(2)
+        );
     }
-    assert_eq!(swing(&Event::Interaction(packet(2, 14)), 1), None);
+    assert_eq!(swing(&Event::Interaction(packet(2, 14)), 1, &scene), None);
 }
 use crate::actors::Scene;
 use sandbox_net::combat::SpellEffect;
@@ -68,16 +78,6 @@ fn queue(
     spell: &SpellEffect,
     actors: &Scene,
 ) {
-    // RapidFire splits the first result only, just like its numbers and visuals.
-    let split = actors
-        .magic
-        .as_ref()
-        .and_then(|c| {
-            c.records
-                .get(&(u32::from(spell.skill), u32::from(spell.level)))
-        })
-        .is_some_and(|d| d.number(144) == 800);
-    let limit = if split { 1 } else { SpellEffect::MAX_TARGETS };
     for (path, delay, offset) in actors.spell_sounds(spell) {
         let mut add = |target| {
             if queue.len() >= CAPACITY {
@@ -93,7 +93,7 @@ fn queue(
             });
         };
         if offset.is_some() && !spell.targets.is_empty() {
-            for &(id, _, _) in spell.targets.iter().take(limit) {
+            for &(id, _, _) in spell.targets.iter().take(SpellEffect::MAX_TARGETS) {
                 add(Some(id));
             }
         } else {
@@ -213,16 +213,12 @@ fn one_cast_and_independent_positional_impacts() {
     q.clear();
     let key = (7, Instant::now());
     queue(&mut q, key, &p, &actors);
-    assert_eq!(
-        q.iter().map(|c| c.target).collect::<Vec<_>>(),
-        [Some(1), Some(7), Some(7)]
-    );
-    // One cast sound, then one impact per displayed split on the first victim.
-    let hits = actors.spell_numbers(key, &p);
-    assert_eq!(hits.len(), q.len() - 1);
-    for ((victim, _, delay), cue) in hits.into_iter().zip(q.iter().skip(1)) {
-        assert_eq!(cue.target, Some(victim));
-        assert_eq!(cue.due, key.1 + Duration::from_secs_f32(delay));
+    assert!(q.is_empty());
+    assert_eq!(actors.spell_numbers(key, &p).len(), 2);
+    for hero in [1, 7] {
+        assert_eq!(swing(&Event::Spell(p.clone()), hero, &actors), Some(1));
     }
-    assert_eq!(q[2].due.duration_since(q[1].due).as_millis(), 150);
+    let mut empty = p;
+    empty.targets.clear();
+    assert_eq!(swing(&Event::Spell(empty), 1, &actors), None);
 }

@@ -1,5 +1,35 @@
 use super::*;
 impl Character {
+    // A different explicit transform must still go through TransForm.ini.
+    pub fn ghost_body(lookface: u32, flags: u64) -> Option<u32> {
+        match sandbox_net::actors::transform_id(lookface) {
+            body @ (98 | 99) => Some(body),
+            0 if flags & 0x400 != 0 => Some(if matches!(lookface % 1000, 1 | 2) {
+                99
+            } else {
+                98
+            }),
+            _ => None,
+        }
+    }
+    pub fn load_ghost(assets: &mut Assets, body: u32) -> Result<Self> {
+        let (look, scale) = Self::transform_look(assets, body * 10_000_000, 0)
+            .filter(|(look, _)| *look == body)
+            .ok_or("Unexpected ghost transform")?;
+        let mut model = Self::load_with_profession(
+            assets,
+            look,
+            None,
+            Some(&Appearance {
+                name: String::new(),
+                hair: 0,
+                health: 0,
+                items: Vec::new(),
+            }),
+        )?;
+        model.display_scale = scale;
+        Ok(model)
+    }
     pub fn load(assets: &mut Assets, body: u32) -> Result<Self> {
         Self::load_with_profession(assets, body, None, None)
     }
@@ -29,8 +59,7 @@ impl Character {
             }
         }
         if flags & 0x400 != 0 {
-            let female =
-                matches!(lookface % 10_000, 2001 | 2002) || matches!(lookface % 1000, 1 | 2);
+            let female = matches!(lookface % 1000, 1 | 2);
             return Some((if female { 99 } else { 98 }, 1.0));
         }
         None
@@ -80,7 +109,7 @@ impl Character {
             10..=15 => 10,
             20..=25 => 20,
             40..=45 => 40,
-            100..=145 => 100,
+            100..=145 | 152..=155 => 100,
             _ => return Err("Unsupported server character profession".into()),
         };
         // Reject ambiguous equipment instead of selecting arbitrary item order.
@@ -147,10 +176,14 @@ impl Character {
         };
         let mut character = Self::load_with_profession(assets, body, None, Some(&appearance))?;
         if !human {
+            if let Ok(bytes) = assets.read("ini/ActionCtrl.ini") {
+                character.flight = flight::Controls::parse(&bytes, body, character.weapon_action);
+            }
             let mut bytes = assets.read("ini/Monster.dat")?;
             sandbox_data::dat::decrypt(&mut bytes, 0);
             let definitions = SectionCatalog::parse(&bytes);
             if let Some(definition) = definitions.section(spawn.name()) {
+                character.monster_power = super::MonsterPower::parse(definition);
                 character.display_scale = definition
                     .first("ZoomPercent")
                     .unwrap_or("100")

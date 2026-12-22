@@ -55,13 +55,34 @@ impl Character {
         }
     }
     pub fn step_durations(&self) -> [std::time::Duration; 4] {
+        self.step_timings().map(|t| t.duration(0))
+    }
+    pub fn step_timings(&self) -> [sandbox_net::movement::StepTiming; 4] {
         [
             Action::WalkLeft,
             Action::WalkRight,
             Action::RunLeft,
             Action::RunRight,
         ]
-        .map(|action| self.duration(action))
+        .map(|action| self.step_timing(action))
+    }
+    pub fn step_timing(&self, action: Action) -> sandbox_net::movement::StepTiming {
+        let index = action.index();
+        sandbox_net::movement::StepTiming::from_frames(
+            self.actions[index].motions[self.parts[0].track]
+                .frame_count
+                .max(1),
+            self.intervals[index] as u64,
+        )
+    }
+    pub fn jump_clip(&self) -> crate::motion_math::JumpClip {
+        let index = Action::Jump.index();
+        crate::motion_math::JumpClip {
+            frames: self.actions[index].motions[self.parts[0].track]
+                .frame_count
+                .max(1),
+            interval_ms: self.intervals[index] as u32,
+        }
     }
     pub fn duration(&self, action: Action) -> std::time::Duration {
         let action = action.index();
@@ -81,6 +102,13 @@ impl Character {
         facing: f32,
         progress: Option<f32>,
     ) -> Vec<ParticleVertex> {
+        // Cool emitters are rooted in the scene like the remote role effect.
+        // Only emitters bound to a weapon follow the character's turn.
+        let facing = if effect.track == usize::MAX {
+            0.
+        } else {
+            facing
+        };
         self.particles_in_view(
             effect,
             seconds,
@@ -172,6 +200,8 @@ impl Character {
         facing: f32,
         progress: Option<f32>,
     ) -> Vec<([f32; 3], [f32; 2])> {
+        // Keep the Cool mesh and its particles in the same world orientation.
+        let facing = if part.track == usize::MAX { 0. } else { facing };
         self.vertices_in_view(
             part,
             seconds,

@@ -47,6 +47,39 @@ impl Stream {
         // Reserve most of the queue for newly visible objects and actors.
         self.pending.len() < 16 && self.request(path)
     }
+    /// A shared body can finish before this actor's own head. Wait for
+    /// both on first appearance, but keep a visible body during a head swap.
+    pub fn waiting_for_body<'a>(
+        &mut self,
+        mut paths: impl Iterator<Item = &'a str>,
+        has_head_part: bool,
+        resolved: impl Fn(&str) -> bool,
+        was_visible: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(body) = paths.next() else {
+            return false;
+        };
+        let body_ready = resolved(body);
+        let head = if has_head_part { paths.next() } else { None };
+        let pending_head = head.filter(|head| !resolved(head));
+        if body_ready && (pending_head.is_none() || was_visible()) {
+            return false;
+        }
+        if let Some(head) = pending_head {
+            self.request(head);
+        }
+        if !body_ready {
+            self.request(body);
+        }
+        for path in paths {
+            if !resolved(path) {
+                self.request(path);
+            }
+        }
+        // A full queue or a duplicate request still means we have to wait.
+        true
+    }
+
     pub fn request(&mut self, path: &str) -> bool {
         if self.pending.contains(path) {
             return false;

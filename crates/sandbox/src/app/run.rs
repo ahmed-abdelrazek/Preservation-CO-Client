@@ -371,6 +371,7 @@ pub(crate) fn run() -> Result<()> {
     let initial_spawn = player.cell();
     let region_tracker = region_banner::Tracker::load(&mut assets).unwrap_or_default();
     let mut app = App {
+        human_look: None,
         appearance_revision: None,
         appearance_job: None,
         world_ui: match captured_ui {
@@ -419,7 +420,6 @@ pub(crate) fn run() -> Result<()> {
         clock: Default::default(),
         previous_pose,
         focused: true,
-        fps_limit: None,
         next_redraw: Instant::now(),
         frame_stats: FrameStats::new(Instant::now()),
         error: None,

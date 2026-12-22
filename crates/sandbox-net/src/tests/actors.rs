@@ -1,5 +1,20 @@
 use super::*;
 #[test]
+fn combat_stance_survives_a_refresh_but_not_a_new_life_or_spawn() {
+    let now = Instant::now();
+    let spawn = Spawn::decode(&spawn_packet(1_000_050)).unwrap();
+    let mut previous = Actor::new(spawn.clone(), now);
+    previous.last_swing = Some(now);
+    let mut current = Actor::new(spawn, now);
+    assert_eq!(current.last_swing, None);
+    current.refresh_presentation(&previous);
+    assert_eq!(current.last_swing, Some(now));
+    current.status_flags(0x20, now);
+    current.status_flags(0, now);
+    assert_eq!(current.last_swing, None);
+}
+
+#[test]
 fn removing_the_dead_status_revives_once_and_only_from_a_status_death() {
     let now = Instant::now();
     let mut a = Actor::new(Spawn::decode(&spawn_packet(1_000_050)).unwrap(), now);
@@ -19,6 +34,34 @@ fn removing_the_dead_status_revives_once_and_only_from_a_status_death() {
     b.status_flags(0, later);
     assert_eq!(b.motion, Motion::Dead);
 }
+#[test]
+fn remote_revival_filters_old_reactions_through_movement_and_refresh() {
+    use std::time::Duration;
+    let start = Instant::now();
+    let revived = start + Duration::from_secs(1);
+    let later = revived + Duration::from_secs(1);
+    let spawn = Spawn::decode(&spawn_packet(1_000_050)).unwrap();
+    let mut actor = Actor::new(spawn.clone(), start);
+    actor.status_flags(0x20, start);
+    assert!(!actor.can_react(start));
+    let mut refreshed = Actor::new(spawn.clone(), revived);
+    refreshed.refresh_presentation(&actor);
+    assert!(!refreshed.can_react(revived));
+    assert!(refreshed.can_react(later));
+
+    actor.update_form(0x400, 980_001_003, start);
+    actor.status_flags(0, start);
+    assert!(!actor.can_react(start));
+    actor.update_form(0, spawn.lookface, revived);
+    actor.motion = Motion::Idle;
+    actor.changed = later;
+    let mut refreshed = Actor::new(spawn, later);
+    refreshed.refresh_presentation(&actor);
+    assert!(!refreshed.can_react(start));
+    assert!(!refreshed.can_react(revived));
+    assert!(refreshed.can_react(revived + Duration::from_millis(1)));
+}
+
 #[test]
 fn fade_requires_native_status_and_uses_monotonic_time() {
     let now = Instant::now();
@@ -52,6 +95,29 @@ pub fn spawn_packet(identity: u32) -> Vec<u8> {
     b[91] = 5;
     b[92..97].copy_from_slice(b"Actor");
     b
+}
+#[test]
+fn inspection_refresh_tracks_equipment_and_dye_only_on_the_same_player() {
+    let mut bytes = spawn_packet(1_000_001);
+    let bare = Spawn::decode(&bytes).unwrap();
+    bytes[58] = 5;
+    assert!(!Spawn::decode(&bytes).unwrap().equipment_changed_from(&bare));
+    bytes[36..40].copy_from_slice(&410003u32.to_le_bytes());
+    let armed = Spawn::decode(&bytes).unwrap();
+    assert!(armed.equipment_changed_from(&bare));
+    assert!(bare.equipment_changed_from(&armed));
+    bytes[86] = 4;
+    assert!(
+        Spawn::decode(&bytes)
+            .unwrap()
+            .equipment_changed_from(&armed)
+    );
+    bytes[92] = b'B';
+    assert!(
+        !Spawn::decode(&bytes)
+            .unwrap()
+            .equipment_changed_from(&armed)
+    );
 }
 #[test]
 fn native_spawn_fields_names_and_truncation() {

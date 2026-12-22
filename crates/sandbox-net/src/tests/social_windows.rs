@@ -104,9 +104,9 @@ fn only_owned_pending_locks_enter_login_review() {
     raw[16] = 1;
     raw[38] = 3;
     let item = ItemInfo::decode(&raw).unwrap();
-    let query = s.receive_owned_item(item.clone()).unwrap().unwrap();
+    let query = s.receive_owned_item(item.clone(), 0).unwrap().unwrap();
     assert_eq!(&query[..9], &[16, 0, 0, 8, 87, 0, 0, 0, 2]);
-    assert!(s.receive_owned_item(item).unwrap().is_none());
+    assert!(s.receive_owned_item(item, 0).unwrap().is_none());
     let mut msg = query;
     msg[8] = 4;
     s.equip_lock_update(&msg).unwrap();

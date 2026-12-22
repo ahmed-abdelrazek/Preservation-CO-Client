@@ -41,6 +41,7 @@ pub struct Model {
 /// Shared by all appearances in a single background load.
 pub struct Catalog {
     definitions: SectionCatalog,
+    server_profiles: SectionCatalog,
     objects: SectionCatalog,
     meshes: IdPathCatalog,
     textures: IdPathCatalog,
@@ -64,6 +65,16 @@ impl Catalog {
         }
         Ok(Self {
             definitions: SectionCatalog::parse(&assets.read("ini/npc.ini")?),
+            // TQServer/GameServer/ini/npc.ini supplies these object and motion pairs.
+            // All use ordinary 5/6 blending and free direction. The server's
+            // zero-padded NpcType034 also attaches the foot03 effect.
+            // Baseline English labels are used only if the spawn has no name.
+            server_profiles: SectionCatalog::parse(
+                b"[NpcType34]\nName=CtPrcssngBsnssm\nSimpleObjID=212\nStandByMotion=999006100\nEffect=foot03\n\
+                  [NpcType324]\nName=AngelQuinlan\nSimpleObjID=6\nStandByMotion=999113100\n\
+                  [NpcType938]\nName=IMHdngBkLftPnts\nSimpleObjID=265\nStandByMotion=999265100\n\
+                  [NpcType939]\nName=HideRightBook\nSimpleObjID=265\nStandByMotion=999265100\n",
+            ),
             objects: SectionCatalog::parse(&assets.read("ini/3DSimpleObj.ini")?),
             meshes: IdPathCatalog::parse(&assets.read("ini/3dobj.ini")?),
             textures: IdPathCatalog::parse(&assets.read("ini/3dtexture.ini")?),
@@ -81,9 +92,19 @@ impl Catalog {
         Ok(self.effects.get().expect("initialized NPC effects"))
     }
     pub fn model(&self, assets: &mut Assets, appearance: u16) -> Result<Model> {
+        let key = format!("NpcType{appearance}");
+        let import = if appearance == 873 && self.definitions.section(&key).is_none() {
+            Some(SectionCatalog::parse(
+                &assets.read("compatibility/5721/npc873/npc.ini")?,
+            ))
+        } else {
+            None
+        };
         let definition = self
             .definitions
-            .section(&format!("NpcType{appearance}"))
+            .section(&key)
+            .or_else(|| self.server_profiles.section(&key))
+            .or_else(|| import.as_ref()?.section(&key))
             .ok_or("NPC appearance missing from npc.ini")?;
         let fix_dir = definition
             .first("FixDir")
@@ -106,10 +127,28 @@ impl Catalog {
             .first("SimpleObjID")
             .ok_or("Missing NPC object")?
             .parse()?;
-        let motion_id: u32 = definition
+        let standby = definition
             .first("StandByMotion")
-            .ok_or("Missing NPC standby motion")?
-            .parse()?;
+            .ok_or("Missing NPC standby motion")?;
+        // 5721 spells the shared object-16 animation key with an extra zero.
+        let motion_id: u32 = if import.is_some() {
+            if object != 16 || standby != "9991100100" {
+                return Err("Unexpected NPC 873 profile".into());
+            }
+            999110100
+        } else {
+            standby.parse()?
+        };
+        let path = |source: &str| -> Result<String> {
+            if import.is_none() {
+                return Ok(source.to_owned());
+            }
+            match source.to_ascii_lowercase().as_str() {
+                "c3/npc/9990110100.c3" => Ok("compatibility/5721/npc873/9990110100.c3".into()),
+                "c3/texture/9990110.dds" => Ok("compatibility/5721/npc873/9990110.dds".into()),
+                _ => Err("Unexpected 5065 object-16 asset mapping".into()),
+            }
+        };
         let object = self
             .objects
             .section(&format!("ObjIDType{object}"))
@@ -123,12 +162,12 @@ impl Catalog {
         }
         let (meshes, textures, motions) = (&self.meshes, &self.textures, &self.motions);
         let action = C3Document::parse(
-            &assets.read(
+            &assets.read(&path(
                 motions
                     .get(motion_id)
                     .ok_or("Missing NPC motion path")?
                     .as_str(),
-            )?,
+            )?)?,
         )?;
         let mut parts = Vec::new();
         for index in 0..count {
@@ -141,18 +180,19 @@ impl Catalog {
                 .ok_or("Missing NPC texture")?
                 .parse()?;
             let model = C3Document::parse(
-                &assets.read(
+                &assets.read(&path(
                     meshes
                         .get(model_id)
                         .ok_or("Missing NPC model path")?
                         .as_str(),
-                )?,
+                )?)?,
             )?;
-            let texture = textures
-                .get(texture_id)
-                .ok_or("Missing NPC texture path")?
-                .as_str()
-                .to_owned();
+            let texture = path(
+                textures
+                    .get(texture_id)
+                    .ok_or("Missing NPC texture path")?
+                    .as_str(),
+            )?;
             assets.image(&texture)?;
             for mesh in model.meshes {
                 let motion = action
@@ -198,7 +238,12 @@ impl Catalog {
             (Vec::new(), Vec::new())
         };
         Ok(Model {
-            name: definition.first("Name").unwrap_or("").to_owned(),
+            name: if import.is_some() {
+                "ZhangChenjun"
+            } else {
+                definition.first("Name").unwrap_or("")
+            }
+            .to_owned(),
             parts,
             fix_dir,
             asb,
@@ -265,12 +310,48 @@ pub struct Scene {
     pub models: HashMap<u16, Model>,
     pub offline_names: BTreeMap<u32, String>,
     pub furniture: furniture::Furniture,
+    // Contact turns are local to this observer. Preserve the wire lookface
+    // for picking, interaction checks and later server replacements.
+    contact_facing: HashMap<u32, u16>,
     // Invalidate only when a server snapshot replaces the NPC records.
     scanned: bool,
     failed: HashSet<u16>,
     job: Option<JoinHandle<Vec<ModelResult>>>,
 }
 impl Scene {
+    pub fn face_contact(&mut self, id: u32, player: [u16; 2]) {
+        let Some(npc) = self.records.get(&id) else {
+            return;
+        };
+        // Conquer.exe 0x4cbb39 skips these kinds after sending 2031.
+        if matches!(npc.kind, 9 | 10 | 14 | 21..=23) || npc.lookface % 10 > 7 {
+            return;
+        }
+        // 0x481caa and 0x4b47b8 cancel each other's rotation. A zero
+        // displacement takes the same branch as negative Y.
+        let facing = sandbox_net::entities::direction_towards([npc.x, npc.y], player).unwrap_or(4);
+        self.contact_facing.insert(id, facing);
+    }
+
+    pub fn facing(&self, npc: &NpcInfo, fixed: bool) -> u16 {
+        if fixed {
+            0
+        } else {
+            self.contact_facing
+                .get(&npc.identity)
+                .copied()
+                .unwrap_or(npc.lookface % 10)
+        }
+    }
+
+    /// Keep shared ghost resources. Dropping the other job handles prevents
+    /// late results from entering the next map without blocking the renderer.
+    pub(crate) fn reset_for_map_transfer(&mut self) {
+        let ghosts = std::mem::take(&mut self.actors.ghosts);
+        *self = Self::default();
+        self.actors.ghosts = ghosts;
+    }
+
     pub fn offline_label(&self, npc: &NpcInfo) -> Option<&str> {
         if !self.failed.contains(&(npc.lookface / 10)) {
             return None;
@@ -318,11 +399,17 @@ impl Scene {
         self.revision = Some(snapshot.revision);
         self.scanned = false;
         self.furniture.invalidate();
-        self.records = snapshot
+        let records: BTreeMap<_, _> = snapshot
             .npcs
             .into_iter()
             .map(|npc| (npc.identity, npc))
             .collect();
+        self.contact_facing.retain(|id, _| {
+            records
+                .get(id)
+                .is_some_and(|npc| self.records.get(id) == Some(npc))
+        });
+        self.records = records;
     }
     pub fn poll(&mut self, root: &Path) {
         self.actors.poll(root);

@@ -67,15 +67,23 @@ pub fn direction_towards(start: [u16; 2], target: [u16; 2]) -> Option<u16> {
 pub struct Entities {
     hawks: hawks::Refresh,
     left_gate: Option<siege::LeftGate>,
-    attack_duration: std::time::Duration,
+    attack_durations: [std::time::Duration; 4],
     local_flags: u64,
     local_position: [u16; 2],
-    attack_until: Option<std::time::Instant>,
+    // Keep the clip selected at send time, even if the next attack changes weapons.
+    attack_window: Option<(std::time::Instant, std::time::Duration)>,
+    local_swing: Option<(
+        std::time::Instant,
+        crate::combat::Swing,
+        std::time::Duration,
+    )>,
     local_identity: u32,
     heal_skills: HashSet<u16>,
     revision: u64,
     npcs: BTreeMap<u32, NpcInfo>,
     actors: BTreeMap<u32, crate::actors::Actor>,
+    // 0x4c2a08 scans players in visible insertion order, independent of snapshot order.
+    visible_players: Vec<u32>,
     events: std::collections::VecDeque<(u64, std::time::Instant, crate::combat::Event)>,
     event_sequence: u64,
 }
@@ -84,15 +92,17 @@ impl Default for Entities {
         Self {
             hawks: Default::default(),
             left_gate: None,
-            attack_duration: std::time::Duration::default(),
+            attack_durations: Default::default(),
             local_flags: 0,
             local_position: [0, 0],
-            attack_until: None,
+            attack_window: None,
+            local_swing: None,
             local_identity: 0,
             heal_skills: [1005, 1055, 1190].into_iter().collect(),
             revision: 0,
             npcs: BTreeMap::new(),
             actors: BTreeMap::new(),
+            visible_players: Vec::new(),
             events: std::collections::VecDeque::new(),
             event_sequence: 0,
         }
@@ -107,15 +117,44 @@ pub struct Snapshot {
 }
 impl Entities {
     pub fn set_local_flags(&mut self, flags: u64) {
+        if flags & 0x420 != 0 {
+            self.local_swing = None;
+        }
+        // Losing a speed buff must not reopen a completed swing.
+        if flags != self.local_flags && !self.attack_active(std::time::Instant::now()) {
+            self.attack_window = None;
+        }
         self.local_flags = flags;
     }
     pub fn set_attack_duration(&mut self, duration: std::time::Duration) {
-        self.attack_duration = duration;
+        self.set_attack_durations([duration; 4]);
+    }
+    pub(crate) fn set_attack_durations(&mut self, durations: [std::time::Duration; 4]) {
+        self.attack_durations = durations;
+    }
+    fn begin_swing(
+        &mut self,
+        now: std::time::Instant,
+        p: &mut crate::combat::Interaction,
+    ) -> std::time::Duration {
+        p.swing = self
+            .local_swing
+            .map_or(crate::combat::Swing::First, |(at, swing, _)| {
+                swing.next(now.checked_duration_since(at))
+            });
+        let base = self.attack_durations[p.swing as usize];
+        self.local_swing = Some((now, p.swing, base));
+        base
     }
     pub fn attack_active(&self, now: std::time::Instant) -> bool {
-        self.attack_until.is_some_and(|until| now < until)
+        self.attack_window.is_some_and(|(start, base)| {
+            now < start + crate::combat::attack_duration(base, self.local_flags)
+        })
     }
     pub fn set_local_identity(&mut self, identity: u32) {
+        if self.local_identity != identity {
+            self.local_swing = None;
+        }
         self.local_identity = identity;
     }
     pub fn set_local_position(&mut self, position: [u16; 2]) {
@@ -125,11 +164,13 @@ impl Entities {
         self.heal_skills = skills;
     }
     pub fn clear(&mut self) {
-        self.attack_until = None;
+        self.local_swing = None;
+        self.attack_window = None;
         self.hawks = Default::default();
         self.left_gate = None;
         self.npcs.clear();
         self.actors.clear();
+        self.visible_players.clear();
         self.events.clear();
         self.revision = self.revision.wrapping_add(1);
     }
@@ -192,6 +233,9 @@ impl Entities {
     }
     pub fn remove(&mut self, identity: u32) {
         if self.actors.remove(&identity).is_some() {
+            if identity >= 1_000_000 {
+                self.visible_players.retain(|&id| id != identity);
+            }
             self.revision = self.revision.wrapping_add(1);
         }
         self.remove_npc(identity);
@@ -234,6 +278,10 @@ impl Entities {
             hero[0].abs_diff(a.position[0]) < OUT_OF_RANGE_DISTANCE
                 && hero[1].abs_diff(a.position[1]) < OUT_OF_RANGE_DISTANCE
         });
+        if self.actors.len() != actors_before {
+            self.visible_players
+                .retain(|id| self.actors.contains_key(id));
+        }
         let npcs_before = self.npcs.len();
         self.npcs.retain(|_, n| {
             hero[0].abs_diff(n.x) < OUT_OF_RANGE_DISTANCE
@@ -267,9 +315,10 @@ impl Entities {
         }
     }
     pub(crate) fn team_candidates(&self) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
-        self.actors
-            .values()
-            .filter(|a| a.spawn.identity >= 1_000_000 && a.spawn.flags & 0x20 == 0)
+        self.visible_players
+            .iter()
+            .filter_map(|id| self.actors.get(id))
+            .filter(|a| a.spawn.flags & 0x20 == 0)
             .map(|a| (a.spawn.identity, a.team_leader, a.team_size))
     }
     pub fn actor(&self, identity: u32) -> Option<&crate::actors::Actor> {
@@ -278,7 +327,7 @@ impl Entities {
     pub fn combat(&mut self, event: crate::combat::Event) {
         self.combat_on_map(0, event);
     }
-    pub(crate) fn combat_on_map(&mut self, map: u32, event: crate::combat::Event) {
+    pub(crate) fn combat_on_map(&mut self, map: u32, mut event: crate::combat::Event) {
         let now = std::time::Instant::now();
         self.siege_damage(map, &event, now);
         if let crate::combat::Event::Pickup { actor, position } = &event
@@ -292,15 +341,43 @@ impl Entities {
             a.changed = now;
             a.sequence = a.sequence.wrapping_add(1);
         }
-        if let crate::combat::Event::AttackStarted(p) = &event
+        if let crate::combat::Event::AttackStarted(p) = &mut event
             && p.actor == self.local_identity
         {
-            self.attack_until =
-                Some(now + crate::combat::attack_duration(self.attack_duration, self.local_flags));
+            let base = self.begin_swing(now, p);
+            self.attack_window = Some((now, base));
         }
-        if let crate::combat::Event::Interaction(p) = &event {
+        if let crate::combat::Event::Interaction(p) = &mut event {
             // Action 14 posts a death on the target, even after a spell.
             if [2, 25].contains(&p.kind) {
+                if p.actor == self.local_identity {
+                    // MsgServer can keep attacking after the last request.
+                    // Never gate movement or enqueue another request for a result.
+                    use crate::combat::Event;
+                    // An unpaired bow repeat launches its own arrow, even
+                    // when it arrives just before the prior clip ends.
+                    p.server_swing = self.local_flags & 0x420 == 0
+                        && if p.kind == 25 {
+                            matches!(
+                                Event::previous_bow(self.events.iter(), p.actor, p.target),
+                                Some((_, _, Event::Interaction(_)))
+                            )
+                        } else {
+                            self.local_swing.is_some_and(|(at, _, base)| {
+                                !base.is_zero()
+                                    && now.saturating_duration_since(at)
+                                        >= crate::combat::attack_duration(base, self.local_flags)
+                            })
+                        };
+                    if p.server_swing {
+                        self.begin_swing(now, p);
+                    } else {
+                        p.swing = self
+                            .local_swing
+                            .map(|(_, swing, _)| swing)
+                            .unwrap_or_default();
+                    }
+                }
                 let target_pos = self.target_position(p.target, p.position);
                 if let Some(a) = self.actors.get_mut(&p.actor)
                     && a.motion != crate::actors::Motion::Dead
@@ -312,6 +389,13 @@ impl Entities {
                         a.facing = facing;
                     }
                     a.motion = crate::actors::Motion::Attack(p.kind);
+                    if a.spawn.human() && p.actor != self.local_identity {
+                        a.swing = a
+                            .swing
+                            .next(a.last_swing.and_then(|at| now.checked_duration_since(at)));
+                        p.swing = a.swing;
+                    }
+                    a.last_swing = Some(now);
                     a.changed = now;
                     a.sequence = a.sequence.wrapping_add(1);
                 }
@@ -326,6 +410,7 @@ impl Entities {
                 }
                 a.reset_spell_changes();
                 a.spawn.health = 0;
+                a.last_swing = None;
                 a.attributes.insert(0, 0);
             } else if [2, 25].contains(&p.kind)
                 && let Some(a) = self.actors.get_mut(&p.target)
@@ -339,8 +424,31 @@ impl Entities {
                     .insert(0, health.saturating_sub(u64::from(p.value)));
             }
         }
-        if let crate::combat::Event::Spell(p) = &event {
+        if let crate::combat::Event::Spell(p) = &mut event {
             let first_target = p.targets.first().map(|t| t.0).unwrap_or(0);
+            // 0x4a23c8 snapshots the role, not the 1105 position words.
+            // RapidFire can carry unrelated coordinates there. Keep raw intact.
+            if p.skill == 8000 {
+                p.position = self
+                    .target_position(first_target, [0, 0])
+                    .or(p.source_position)
+                    .unwrap_or_default();
+            }
+            // SpiritHealing's 903 clip temporarily overrides the base pose.
+            // Retire the caster's Sit so it cannot resume after the clip.
+            if p.skill == 1190
+                && p.targets.len() == 1
+                && first_target == p.actor
+                && let Some(caster) = self.actors.get_mut(&p.actor)
+                && !caster.is_ghost()
+                && caster.spawn.flags & 0x20 == 0
+                && let crate::actors::Motion::Social(data) = caster.motion
+                && data & 0xffff == crate::social::Social::Sit.id()
+            {
+                caster.motion = crate::actors::Motion::Idle;
+                caster.changed = now;
+                caster.sequence = caster.sequence.wrapping_add(1);
+            }
             let target_pos = self.target_position(first_target, p.position);
             if let Some(a) = self.actors.get_mut(&p.actor)
                 && a.motion != crate::actors::Motion::Dead
@@ -417,7 +525,10 @@ impl Entities {
             actor.hawk.clone_from(&previous.hawk);
             actor.refresh_presentation(previous);
         }
-        self.actors.insert(actor.spawn.identity, actor);
+        let id = actor.spawn.identity;
+        if self.actors.insert(id, actor).is_none() && id >= 1_000_000 {
+            self.visible_players.push(id);
+        }
         self.revision = self.revision.wrapping_add(1);
         Ok(())
     }

@@ -1,4 +1,36 @@
 use super::*;
+
+#[test]
+fn creature_bar_truncates_before_scaling_and_stays_inside_track() {
+    for (health, maximum, width) in [
+        (0, 799, 0),
+        (1, 799, 0),
+        (2, 3, 33),
+        (2579, 5000, 25),
+        (5000, 799, 50),
+        (5000, 0, 50),
+        (u64::MAX, 1, 50),
+    ] {
+        for scale in [1, 2] {
+            let mut image = RgbaImage::new(256 * scale, 34 * scale);
+            creature_bar(&mut image, health, maximum, scale as f32);
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let expected = if health == 0
+                    || !(103..153).contains(&(x / scale))
+                    || !(21..25).contains(&(y / scale))
+                {
+                    [0; 4]
+                } else if x / scale < 103 + width {
+                    [184, 3, 3, 255]
+                } else {
+                    [127, 127, 127, 85]
+                };
+                assert_eq!(pixel.0, expected, "{health}/{maximum} at {x},{y}");
+            }
+        }
+    }
+}
+
 #[test]
 fn living_actor_bar_is_red_and_dead_actor_has_no_empty_black_bar() {
     let mut alive = RgbaImage::new(256, 34);
@@ -32,6 +64,21 @@ fn guild_and_rank_use_different_client_colours() {
     assert_eq!(GUILD_COLOUR, [255, 255, 0]);
     assert_eq!(RANK_COLOUR, [145, 185, 255]);
 }
+
+#[test]
+fn guild_rank_waits_for_a_name_and_hides_on_hover() {
+    let label =
+        |name, hover| with_guild(RgbaImage::new(256, 27), name, "Guild Leader", hover, 1.).unwrap();
+    let pending = label("", None);
+    assert!(pending.pixels().all(|p| p[3] == 0));
+    let contains = |image: &RgbaImage, rgb: [u8; 3]| image.pixels().any(|p| p.0[..3] == rgb);
+    let resolved = label("Dragons", None);
+    assert!(contains(&resolved, GUILD_COLOUR));
+    assert!(contains(&resolved, RANK_COLOUR));
+    let hovered = label("Dragons", Some("Hero"));
+    assert!(contains(&hovered, GUILD_COLOUR));
+    assert!(!contains(&hovered, RANK_COLOUR));
+}
 #[test]
 fn monster_and_player_name_colors_match_native_tiers() {
     assert_eq!(actor_name_color(400_001, 45, 0, 50, false), [0, 255, 0]);
@@ -55,8 +102,32 @@ fn monster_and_player_name_colors_match_native_tiers() {
     );
 }
 #[test]
+fn flashing_blue_temporarily_overrides_each_player_pk_color() {
+    for (flags, base) in [
+        (0, [255; 3]),
+        (0x4000, [255, 0, 0]),
+        (0x8000, [0; 3]),
+        (0xc000, [0; 3]),
+    ] {
+        for (time, expected) in [(0.199, base), (0.2, [0, 0, 255]), (0.4, base)] {
+            let blink = name_blink_on(time);
+            assert_eq!(player_name_color(flags, blink), base);
+            assert_eq!(player_name_color(flags | 1, blink), expected);
+            assert_eq!(
+                actor_name_color(1_000_000, 1, flags | 1, 130, blink),
+                expected
+            );
+            assert_eq!(
+                actor_name_color(400_001, 1, flags | 1, 130, blink),
+                [0, 255, 0]
+            );
+        }
+    }
+}
+
+#[test]
 fn black_actor_names_use_light_gray_shadow() {
-    if let Ok(img) = actor_name_scaled("Boss", 10, 10, [0, 0, 0], 1.0) {
+    if let Ok(img) = actor_name_scaled("Boss", 10, 10, [0, 0, 0], 1.0, true) {
         let has_gray = img
             .pixels()
             .any(|p| p.0[3] > 0 && p.0[0] >= 100 && p.0[0] == p.0[1] && p.0[1] == p.0[2]);

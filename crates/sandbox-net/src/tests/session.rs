@@ -291,6 +291,61 @@ fn fixture_session(position: [u16; 2]) -> Session {
     }
 }
 #[test]
+fn long_route_waits_for_each_workers_last_step_before_advancing() {
+    use crate::movement::{Plan, StepTiming};
+    let session = fixture_session([100, 100]);
+    let mut now = Instant::now();
+    let mut sent = 0;
+    let route: Vec<_> = (101..=656).map(|x| [x, 100]).collect();
+    for cells in route.chunks(crate::pathing::MAXIMUM_ROUTE) {
+        let idle = session.idle_movement().unwrap();
+        let plan = Plan::Route {
+            epoch: idle.epoch,
+            from: idle.destination(),
+            cells: cells.to_vec(),
+            running: true,
+            durations: [StepTiming::from_frames(10, 20); 4],
+        };
+        assert!(session.plan(plan).unwrap());
+        // Multiple redraws before the worker takes the plan must not skip it.
+        for _ in 0..8 {
+            assert!(session.movement().unwrap().step.is_none());
+            assert!(session.idle_movement().is_none());
+        }
+        let plan = session.intent.lock().unwrap().take().unwrap();
+        session.movement.lock().unwrap().plan(plan).unwrap();
+        assert!(session.idle_movement().is_none());
+        for cell in cells {
+            let packet = session
+                .movement
+                .lock()
+                .unwrap()
+                .advance(now, sent)
+                .unwrap()
+                .unwrap();
+            assert_eq!(&packet[2..4], &1005u16.to_le_bytes());
+            assert_eq!(session.movement().unwrap().destination(), *cell);
+            assert!(session.idle_movement().is_none());
+            sent += 1;
+            now += std::time::Duration::from_millis(200);
+        }
+        assert!(
+            session
+                .movement
+                .lock()
+                .unwrap()
+                .advance(now, sent)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(sent, 556);
+    assert_eq!(session.idle_movement().unwrap().destination(), [656, 100]);
+    session.paused.store(true, Ordering::Relaxed);
+    assert!(session.idle_movement().is_none());
+}
+
+#[test]
 fn locked_equipment_can_be_offered_to_a_trade_partner() {
     use crate::trade::TradePacket;
     let s = fixture_session([300, 400]);
@@ -433,6 +488,69 @@ fn shop_confirmation_hawk_and_price_round_trip() {
     assert!(!state.snapshot().unwrap().system_notices.is_empty());
 }
 #[test]
+fn cp_purchase_rechecks_bag_space_and_listing_at_confirmation() {
+    let s = fixture_session([300, 400]);
+    s.entities
+        .lock()
+        .unwrap()
+        .upsert(packet::NpcInfo::fixture(555, 301, 400, 406, 14))
+        .unwrap();
+    let item = |identity, slot| packet::ItemInfo {
+        identity,
+        kind: 410003,
+        mode: 1,
+        slot,
+        color: 3,
+        raw: [0; 44],
+    };
+    let listing = crate::booth::BoothItem::listing(&item(1234, 0), 555, 25, true);
+    {
+        let mut state = s.state.lock().unwrap();
+        let mut buyer = state.snapshot().unwrap().character;
+        buyer.raw[18..22].copy_from_slice(&25u32.to_le_bytes());
+        state.initialize(buyer).unwrap();
+        state.set_booth(555, false, "Seller".into());
+        state.apply_booth_item(listing.clone());
+        for id in 1..=39 {
+            state.item(item(id, 0)).unwrap();
+        }
+        state.item(item(40, 4)).unwrap();
+    }
+    // An equipped weapon does not consume the last bag slot.
+    s.buy_listing(&listing).unwrap();
+    let command = s.commands.lock().unwrap().pop_front().unwrap();
+    assert_eq!(
+        command.bytes,
+        crate::booth::encode_booth_action(24, 1234, 555)
+    );
+    let before = s.status(None).unwrap();
+    assert_eq!(before.attributes[&30], 25);
+    assert_eq!(
+        before.booth.items.as_slice(),
+        std::slice::from_ref(&listing)
+    );
+    assert!(!before.items.iter().any(|i| i.identity == 1234));
+
+    let mut changed = listing.clone();
+    changed.mode = 1;
+    s.state.lock().unwrap().apply_booth_item(changed);
+    assert_eq!(
+        s.buy_listing(&listing).unwrap_err().to_string(),
+        "This listing changed. Review it again."
+    );
+    {
+        let mut state = s.state.lock().unwrap();
+        state.apply_booth_item(listing.clone());
+        state.item(item(41, 0)).unwrap();
+    }
+    assert_eq!(
+        s.buy_listing(&listing).unwrap_err().to_string(),
+        "Finish trading and make room in your inventory."
+    );
+    assert!(s.commands.lock().unwrap().is_empty());
+}
+
+#[test]
 fn arriving_buyer_sees_the_stall_and_cannot_reuse_its_flag() {
     let s = fixture_session([300, 400]);
     let flag = packet::NpcInfo::fixture(88, 298, 400, 1086, 16);
@@ -497,7 +615,7 @@ fn owner_booth_blocks_jumps_keeps_actions_and_leaves_with_114() {
         from: [300, 400],
         to: [302, 400],
         facing: 6,
-        duration: std::time::Duration::from_millis(500),
+        duration: std::time::Duration::from_millis(500).into(),
     };
     assert!(!s.plan(jump()).unwrap());
     assert!(

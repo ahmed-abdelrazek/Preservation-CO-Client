@@ -8,11 +8,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use crate::enums::movement::{Kind, Plan};
+pub use crate::enums::movement::{Kind, Plan, StepTiming};
+
+/// Conquer 0x481da6 (mode 1) rounds to the nearest tile. 0x4a64f3
+/// accepts 1..=16, so the largest allowed squared distance is 272.
+pub fn in_jump_range(from: [i32; 2], to: [i32; 2]) -> bool {
+    let dx = from[0].abs_diff(to[0]);
+    let dy = from[1].abs_diff(to[1]);
+    dx <= 16 && dy <= 16 && (1..=272).contains(&(dx * dx + dy * dy))
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Step {
     pub from: [u16; 2],
+    /// Direction at the source while the presentation clock is behind this step.
+    pub from_facing: u16,
     pub to: [u16; 2],
     pub kind: Kind,
     pub started: Instant,
@@ -75,17 +85,14 @@ impl Plan {
                 facing,
                 ..
             } => {
-                let dx = i64::from(to[0]) - i64::from(from[0]);
-                let dy = i64::from(to[1]) - i64::from(from[1]);
-                if dx * dx + dy * dy > 256
-                    || from == to
+                if !in_jump_range(from.map(i32::from), to.map(i32::from))
                     || *facing > 7
                     || !valid_duration(*duration)
                 {
                     return Err("Invalid jump distance/timing".into());
                 }
             }
-            Self::Stop { .. } => {}
+            Self::Stop { .. } | Self::Disengage { .. } => {}
             Self::Social { .. } => {}
             Self::Face { facing, .. } => {
                 if *facing > 7 {
@@ -100,14 +107,15 @@ impl Plan {
             Self::Route { epoch, from, .. } | Self::Jump { epoch, from, .. } => {
                 *epoch == snapshot.epoch && *from == snapshot.destination()
             }
-            Self::Stop { epoch } | Self::Face { epoch, .. } | Self::Social { epoch, .. } => {
-                *epoch == snapshot.epoch
-            }
+            Self::Stop { epoch }
+            | Self::Disengage { epoch }
+            | Self::Face { epoch, .. }
+            | Self::Social { epoch, .. } => *epoch == snapshot.epoch,
         }
     }
 }
-pub(crate) fn valid_duration(duration: Duration) -> bool {
-    (Duration::from_millis(5)..=Duration::from_secs(10)).contains(&duration)
+pub(crate) fn valid_duration(timing: StepTiming) -> bool {
+    (Duration::from_millis(5)..=Duration::from_secs(10)).contains(&timing.duration(0))
 }
 pub const DIRECTIONS: [[i32; 2]; 8] = [
     [0, 1],
@@ -142,15 +150,38 @@ pub struct Movement {
     booth: Option<u32>,
     pub snapshot: Option<Snapshot>,
     route: VecDeque<[u16; 2]>,
-    jump: Option<([u16; 2], Duration, u16)>,
+    jump: Option<([u16; 2], StepTiming, u16)>,
     running: bool,
-    durations: [Duration; 4],
+    durations: [StepTiming; 4],
     right_foot: bool,
     jumps: VecDeque<[u16; 2]>,
     face: Option<u16>,
+    battle_epoch: Option<u64>,
     social: Option<crate::social::Social>,
 }
 impl Movement {
+    pub(crate) fn idle_snapshot(&self) -> Option<Snapshot> {
+        self.snapshot
+            .filter(|s| s.step.is_none() && self.route.is_empty() && self.jump.is_none())
+    }
+
+    pub(crate) fn attack_sent(&mut self) {
+        self.battle_epoch = self.snapshot.map(|s| s.epoch);
+    }
+
+    /// Mirror the turn that observers apply to the attacker on a server hit.
+    /// No face request or movement command is needed.
+    pub(crate) fn face_attack_target(&mut self, map: u32, actor: u32, target: [u16; 2]) {
+        if self.life == Life::Alive
+            && let Some(snapshot) = &mut self.snapshot
+            && snapshot.identity == actor
+            && snapshot.location.map == map
+            && let Some(facing) = crate::entities::direction_towards(snapshot.destination(), target)
+        {
+            snapshot.location.facing = facing;
+        }
+    }
+
     // 0x4c330e queues Sit once on acknowledgement. A later social action
     // is a deliberate pose change and must not restart Sit each tick.
     pub(crate) fn vending(&mut self, booth: Option<u32>, facing: u16) {
@@ -158,7 +189,13 @@ impl Movement {
             return;
         }
         self.booth = booth;
-        self.stun_stop();
+        // Closing a booth (114) does not change the server's social action.
+        // Discard unsent intents but retain the live pose until movement or
+        // another action replaces it, just as on the observing client.
+        self.cancel_pending_motion();
+        if booth.is_some() {
+            self.clear_social();
+        }
         if let Some(s) = &mut self.snapshot {
             s.epoch = s.epoch.wrapping_add(1);
             if booth.is_some() {
@@ -208,14 +245,14 @@ impl Movement {
     /// in-flight `step`/`previous_step` so the hero finishes the committed step
     /// smoothly without teleporting to its destination.
     pub fn stun_stop(&mut self) {
+        self.cancel_pending_motion();
+        self.clear_social();
+    }
+    fn cancel_pending_motion(&mut self) {
         self.route.clear();
         self.jump = None;
         self.face = None;
         self.social = None;
-        if let Some(snapshot) = &mut self.snapshot {
-            snapshot.social = None;
-            snapshot.social_echo = None;
-        }
     }
     pub fn plan(&mut self, mut plan: Plan) -> Result<()> {
         plan.validate()?;
@@ -233,10 +270,7 @@ impl Movement {
             }
             return Ok(());
         }
-        self.route.clear();
-        self.jump = None;
-        self.face = None;
-        self.social = None;
+        self.cancel_pending_motion();
         match plan {
             Plan::Route {
                 cells,
@@ -255,6 +289,13 @@ impl Movement {
                 ..
             } => self.jump = Some((to, duration, facing)),
             Plan::Stop { .. } => {}
+            // MsgServer keeps attacking after local repeats stop. The original
+            // 1010/79 face command breaks that loop even with unchanged facing.
+            Plan::Disengage { epoch } => {
+                if self.battle_epoch == Some(epoch) {
+                    self.face = self.snapshot.map(|s| s.location.facing).filter(|f| *f < 8);
+                }
+            }
             Plan::Face { facing, .. } => self.face = Some(facing),
             Plan::Social { action, .. } => self.social = Some(action),
         }
@@ -309,6 +350,7 @@ impl Movement {
             ));
         }
         if let Some(facing) = self.face.take() {
+            self.battle_epoch = None;
             snapshot.location.facing = facing;
             snapshot.step = None;
             snapshot.previous_step = None;
@@ -334,6 +376,7 @@ impl Movement {
                 .then_some(end)
             })
             .unwrap_or(now);
+        let from_facing = snapshot.location.facing;
         let (to, kind, duration, packet) = if let Some((to, duration, facing)) = self.jump.take() {
             let bytes = Action {
                 timestamp,
@@ -350,18 +393,12 @@ impl Movement {
                 self.jumps.pop_front();
             }
             self.jumps.push_back(to);
-            (
-                to,
-                Kind::Jump,
-                crate::combat::locomotion_duration(duration, self.status_flags),
-                bytes,
-            )
+            (to, Kind::Jump, duration.duration(self.status_flags), bytes)
         } else if let Some(to) = self.route.pop_front() {
             let facing = direction(from, to)?;
-            let duration = crate::combat::locomotion_duration(
-                self.durations[usize::from(self.running) * 2 + usize::from(self.right_foot)],
-                self.status_flags,
-            );
+            let duration = self.durations
+                [usize::from(self.running) * 2 + usize::from(self.right_foot)]
+            .duration(self.status_flags);
             let kind = Kind::Walk {
                 running: self.running,
                 right_foot: self.right_foot,
@@ -383,6 +420,7 @@ impl Movement {
             return Ok(None);
         };
         snapshot.sent = snapshot.sent.wrapping_add(1);
+        self.battle_epoch = None;
         snapshot.location.x = to[0];
         snapshot.social = None;
         snapshot.location.y = to[1];
@@ -391,6 +429,7 @@ impl Movement {
         }
         snapshot.step = Some(Step {
             from,
+            from_facing,
             to,
             kind,
             started,

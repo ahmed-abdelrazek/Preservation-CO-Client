@@ -31,6 +31,12 @@ pub struct Spawn {
     pub raw: Vec<u8>,
 }
 impl Spawn {
+    pub(crate) fn equipment_changed_from(&self, previous: &Self) -> bool {
+        self.human()
+            && self.identity == previous.identity
+            && self.name() == previous.name()
+            && (self.equipment != previous.equipment || self.colors != previous.colors)
+    }
     pub fn human(&self) -> bool {
         self.identity >= 1_000_000 || (100_000 < self.identity && self.identity < 200_000)
     }
@@ -117,6 +123,13 @@ pub struct Actor {
     pub facing: u16,
     pub motion: Motion,
     pub changed: Instant,
+    /// Last observed swing in this life. Steps can overwrite `changed`.
+    pub last_swing: Option<Instant>,
+    pub swing: crate::combat::Swing,
+    /// First observation during the current uninterrupted visibility interval.
+    pub visible_since: Instant,
+    // Movement overwrites changed, but delayed hits can outlive a revival.
+    revived_at: Option<Instant>,
     pub fade_started: Option<Instant>,
     pub sequence: u64,
     // Actual (clamped) HP changes keyed to the bounded combat history.
@@ -148,6 +161,10 @@ impl Actor {
                 Motion::Social(u32::from(spawn.action))
             },
             changed: now,
+            last_swing: None,
+            swing: Default::default(),
+            visible_since: now,
+            revived_at: None,
             fade_started: (spawn.flags & 0x800 != 0).then_some(now),
             sequence: 0,
             spell_changes: Default::default(),
@@ -158,6 +175,27 @@ impl Actor {
         }
     }
     pub(crate) fn refresh_presentation(&mut self, previous: &Self) {
+        self.visible_since = previous.visible_since;
+        if self.spawn.identity == previous.spawn.identity
+            && self.motion != Motion::Dead
+            && previous.motion != Motion::Dead
+            && !self.is_ghost()
+            && !previous.is_ghost()
+        {
+            self.last_swing = previous.last_swing;
+            self.swing = previous.swing;
+        }
+        if self.spawn.identity >= 1_000_000
+            && self.spawn.identity == previous.spawn.identity
+            && self.motion != Motion::Dead
+            && !self.is_ghost()
+        {
+            self.revived_at = if previous.motion == Motion::Dead || previous.is_ghost() {
+                Some(self.changed)
+            } else {
+                previous.revived_at
+            };
+        }
         if self.spawn.lookface != previous.spawn.lookface
             || self.spawn.level != previous.spawn.level
         {
@@ -192,6 +230,11 @@ impl Actor {
         self.spell_changes.clear();
     }
     pub(crate) fn apply_spell_health(&mut self, key: (u64, Instant), value: u32, heal: bool) {
+        // A 1105 heal reports spell power, not the resulting HP. A player
+        // with no observed health must not acquire a bar from that value.
+        if heal && self.spawn.identity >= 1_000_000 && self.max_health == 0 {
+            return;
+        }
         let hp = self
             .attributes
             .get(&0)
@@ -250,12 +293,18 @@ impl Actor {
     pub fn status_flags(&mut self, flags: u64, now: Instant) {
         self.update_form(flags, self.spawn.lookface, now);
     }
+    pub fn can_react(&self, received: Instant) -> bool {
+        self.motion != Motion::Dead
+            && !self.is_ghost()
+            && self.revived_at.is_none_or(|at| received > at)
+    }
     pub(crate) fn update_form(&mut self, flags: u64, lookface: u32, now: Instant) {
         let was_dead = self.spawn.flags & 0x20 != 0;
         let was_ghost = self.is_ghost();
         self.spawn.lookface = lookface;
         self.spawn.flags = flags;
         if was_dead != (flags & 0x20 != 0) || was_ghost != self.is_ghost() {
+            self.last_swing = None;
             self.reset_spell_changes();
         }
         if !self.is_ghost()
@@ -263,6 +312,7 @@ impl Actor {
             && (was_ghost || was_dead && self.motion == Motion::Dead)
         {
             self.motion = Motion::Revive;
+            self.revived_at = Some(now);
             self.fade_started = None;
             self.changed = now;
             self.sequence = self.sequence.wrapping_add(1);

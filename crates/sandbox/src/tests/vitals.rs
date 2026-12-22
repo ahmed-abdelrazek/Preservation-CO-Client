@@ -7,12 +7,7 @@ fn classic_capacities_use_stats_and_promotion_before_equipment() {
     assert_eq!(base(999, [1; 4]), None);
     assert_eq!(base(10, [u64::MAX; 4]), None);
 }
-#[test]
-fn server_maxima_override_catalog_and_unknown_gear_does_not_invent_capacity() {
-    let catalog = Catalog {
-        items: HashMap::from([(120249, [508, 0])]),
-        additions: HashMap::from([((120240, 12), 1854)]),
-    };
+fn unequipped_trojan() -> Snapshot {
     let character = sandbox_net::packet::UserInfo {
         identity: 1,
         name: "Fixture".into(),
@@ -24,7 +19,7 @@ fn server_maxima_override_catalog_and_unknown_gear_does_not_invent_capacity() {
         health: 0,
         raw: vec![0; 71],
     };
-    let mut status = Snapshot {
+    Snapshot {
         xp_started: None,
         status_icons: Vec::new(),
         xp_active_started: None,
@@ -69,7 +64,44 @@ fn server_maxima_override_catalog_and_unknown_gear_does_not_invent_capacity() {
         broadcast_rank: None,
         blacklist: Vec::new(),
         pending_prompt: None,
+    }
+}
+
+#[test]
+fn level_up_capacity_tracks_allocated_stats_but_ignores_unspent_points() {
+    let catalog = Catalog {
+        items: HashMap::new(),
+        additions: HashMap::new(),
     };
+    let mut status = unequipped_trojan();
+    // Both run46 characters had no explicit max HP in their snapshots.
+    for (profession, level, strength, agility, vitality, points, hp) in [
+        (10, 10, 20, 7, 10, 0, 321),
+        (10, 11, 20, 8, 12, 0, 372),
+        (15, 120, 185, 72, 110, 0, 3922),
+        (15, 121, 185, 72, 110, 3, 3922),
+    ] {
+        status.character.level = level;
+        status.character.profession = profession;
+        status.attributes.extend([
+            (7, u64::from(profession)),
+            (13, u64::from(level)),
+            (16, strength),
+            (17, agility),
+            (15, vitality),
+            (11, points),
+        ]);
+        assert_eq!(catalog.maxima(&status), [Some(hp), Some(0)]);
+    }
+}
+
+#[test]
+fn server_maxima_override_catalog_and_unknown_gear_does_not_invent_capacity() {
+    let catalog = Catalog {
+        items: HashMap::from([(120249, [508, 0])]),
+        additions: HashMap::from([((120240, 12), 1854)]),
+    };
+    let mut status = unequipped_trojan();
     assert_eq!(catalog.maxima(&status), [Some(3946), Some(0)]);
     let mut bytes = [0; 44];
     bytes[..2].copy_from_slice(&44_u16.to_le_bytes());

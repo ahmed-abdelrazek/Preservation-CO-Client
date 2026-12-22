@@ -140,6 +140,23 @@ pub(super) fn format_skill_exp_line(experience: u32, need_exp: u32) -> String {
     )
 }
 
+/// Conquer.exe 0x4cace8, StrRes.ini 100089..100091. This is a hint only.
+pub(super) fn proficiency_hint(level: u16, hero_level: u8) -> String {
+    if level <= u16::from(hero_level / 10) {
+        "Weapon proficiency can be increased.".to_owned()
+    } else if level < 12 {
+        format!("You can increase it after level {}.", (level - 1) * 10)
+    } else {
+        format!("Attack +{}%", level - 12)
+    }
+}
+
+pub(super) fn proficiency_hint_size(font: &fontdue::Font, text: &str) -> f32 {
+    // Leave four pixels for italic overhang and the shadow in the 174px row.
+    let width = crate::labels::width_at(font, text, 12.);
+    12. * (170. / width).min(1.)
+}
+
 /// Formats the weapon proficiency EXP percentage line from current and required experience.
 pub(super) fn format_proficiency_exp_line(experience: u32, required: Option<u32>) -> String {
     match required.filter(|&n| n > 0) {

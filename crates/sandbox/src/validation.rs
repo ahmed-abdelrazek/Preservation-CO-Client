@@ -151,7 +151,7 @@ pub fn movement(map: &Map, character: &Character, spawn: [i32; 2]) -> Result<()>
             'frames: for frame in 1..=fps * 30 {
                 let now = Duration::from_nanos(frame * 1_000_000_000 / fps);
                 for _ in 0..clock.advance(now - previous) {
-                    player.tick(STEP.as_secs_f32());
+                    player.tick(map, STEP.as_secs_f32());
                     ticks += 1;
                     if player.action_instance != last_instance {
                         let expected = match (running, steps.len() % 2 == 1) {
@@ -205,7 +205,7 @@ pub fn movement(map: &Map, character: &Character, spawn: [i32; 2]) -> Result<()>
     let mut jump_reference = None;
     for fps in [5u64, 30, 60, 144, 240] {
         let mut player = Player::new(map, Some(spawn), character.step_durations())?;
-        player.jump(map, target, character.duration(Action::Jump))?;
+        player.jump(map, target, character.jump_clip())?;
         if !player.moving() {
             return Err("Asset-backed jump rejected".into());
         }
@@ -216,7 +216,7 @@ pub fn movement(map: &Map, character: &Character, spawn: [i32; 2]) -> Result<()>
         'frames: for frame in 1..=fps * 10 {
             let now = Duration::from_nanos(frame * 1_000_000_000 / fps);
             for _ in 0..clock.advance(now - previous) {
-                player.tick(STEP.as_secs_f32());
+                player.tick(map, STEP.as_secs_f32());
                 ticks += 1;
                 peak = peak.max(player.height);
                 if !player.moving() {

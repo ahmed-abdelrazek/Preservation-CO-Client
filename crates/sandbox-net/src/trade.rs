@@ -16,6 +16,9 @@ pub struct TradePacket {
 impl TradePacket {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         packet::sized(bytes, 1056, 12)?;
+        if bytes.len() != 12 {
+            return Err("Unexpected trade packet length".into());
+        }
         Ok(Self {
             param: packet::dword(bytes, 4)?,
             action: packet::word(bytes, 8)?,
@@ -43,6 +46,7 @@ pub struct TradeState {
     pub own_items: Vec<u32>,
     pub partner_items: Vec<packet::ItemInfo>,
     pub own_silver: u32,
+    pub(crate) silver_pending: bool,
     pub partner_silver: u32,
     pub own_emoney: u32,
     pub partner_emoney: u32,
@@ -51,6 +55,14 @@ pub struct TradeState {
 }
 
 impl TradeState {
+    pub(crate) fn completed_silver(&self, balance: u64) -> Option<u64> {
+        if self.silver_pending {
+            return None;
+        }
+        let remaining = u32::try_from(balance).ok()?.checked_sub(self.own_silver)?;
+        remaining.checked_add(self.partner_silver).map(u64::from)
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
     }
@@ -64,14 +76,17 @@ impl TradeState {
                 self.partner_id = pkt.param;
             }
             2 | 4 | 5 | 16 => {
-                // Close / CloseConfirm / Complete / Timeout
+                // Only 4 completes the exchange. 5 cancels it.
                 self.clear();
             }
             _ if !self.open => (),
             8 => {
                 self.partner_silver = pkt.param;
             }
-            9 => self.own_silver = pkt.param,
+            9 => {
+                self.own_silver = pkt.param;
+                self.silver_pending = false;
+            }
             14 => {
                 self.own_emoney = pkt.param;
             }

@@ -12,11 +12,14 @@ use std::{
 };
 
 fn key(actor: &Actor) -> String {
-    let s = &actor.spawn;
+    appearance_key(&actor.spawn, actor.spawn.lookface, actor.is_ghost())
+}
+
+fn appearance_key(s: &sandbox_net::actors::Spawn, lookface: u32, ghost: bool) -> String {
     format!(
         "{}:{}:{:?}:{:?}:{}:{}",
-        s.lookface,
-        actor.is_ghost(),
+        lookface,
+        ghost,
         s.equipment,
         s.colors,
         s.hair,
@@ -27,11 +30,173 @@ fn key(actor: &Actor) -> String {
 pub const SOUL_EFFECT: &str = "soul";
 pub const SOUL_ARRIVAL_EFFECT: &str = "GreenGlow";
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Default)]
+pub(crate) struct FlyingObjects(HashMap<(u32, u32), FlyingObject>);
+
+struct FlyingObject {
+    attachment: Option<String>,
+    target: Option<String>,
+}
+
+impl FlyingObjects {
+    pub(crate) fn parse(bytes: &[u8]) -> Self {
+        let catalog = sandbox_data::ini::SectionCatalog::parse(bytes);
+        let mut rows = HashMap::new();
+        for section in catalog.sections() {
+            let Some((bow, ammo)) = section.name.split_once('.') else {
+                continue;
+            };
+            let (Ok(bow), Ok(ammo)) = (bow.parse(), ammo.parse()) else {
+                continue;
+            };
+            if section.first("SimpleObjID") != Some("10001") {
+                continue;
+            }
+            let effect = |key| {
+                section
+                    .first(key)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() < 64 && !s.eq_ignore_ascii_case("NULL"))
+                    .map(str::to_owned)
+            };
+            rows.insert(
+                (bow, ammo),
+                FlyingObject {
+                    attachment: effect("EffectIndex"),
+                    target: effect("TargetEffect"),
+                },
+            );
+        }
+        Self(rows)
+    }
+
+    // GameData.dll 0x10005084: exact bow/ammunition, then either wildcard.
+    fn lookup(&self, bow: u32, ammo: u32) -> Option<&FlyingObject> {
+        self.0
+            .get(&(bow, ammo))
+            .or_else(|| self.0.get(&(999999, ammo)))
+            .or_else(|| self.0.get(&(bow, 999999)))
+    }
+}
+
+struct BowCast {
+    gear: Option<(u32, u32)>,
+    lift: f32,
+}
+
+struct BowShot {
+    target: u32,
+    flight: Option<ArrowFlight>,
+    impact: f32,
+}
+
+struct ArrowFlight {
+    source: [f32; 2],
+    lift: f32,
+    delta: [f32; 2],
+    distance: f32,
+}
+
+impl ArrowFlight {
+    const LAUNCH: f32 = 0.8;
+    const SPEED: f32 = 1600.;
+    const START: f32 = 25.;
+
+    fn new(p: &sandbox_net::combat::SpellEffect) -> Option<Self> {
+        Self::between(p.source_position?.map(f32::from), p.position.map(f32::from))
+    }
+
+    fn between(source: [f32; 2], target: [f32; 2]) -> Option<Self> {
+        let dx = target[0] - source[0];
+        let dy = target[1] - source[1];
+        let x = (dx - dy) * 32.;
+        let y = (dx + dy) * 16.;
+        let distance = x.hypot(y);
+        if !distance.is_finite() || distance <= Self::START {
+            return None;
+        }
+        Some(Self {
+            source,
+            lift: 0.,
+            delta: [x, y],
+            distance,
+        })
+    }
+
+    // Preserve the existing tile-based impact clock while descending from
+    // the bow to the target's attachment height.
+    fn with_height(mut self, lift: f32) -> Self {
+        self.lift = lift;
+        self
+    }
+
+    fn impact(&self) -> f32 {
+        Self::LAUNCH + (self.distance - Self::START) / Self::SPEED
+    }
+
+    fn append(
+        &self,
+        out: &mut Vec<Visual>,
+        actor: u32,
+        start: Instant,
+        count: u32,
+        age: f32,
+        attachment: Option<&str>,
+    ) {
+        // 0x4a23c8 projects the target attachment before applying the
+        // integer 25 px offset. Caster height affects only the origin.
+        let [dx, dy] = self.delta;
+        let distance = self.distance.trunc();
+        let ox = (dx * Self::START / distance).trunc();
+        let oy = ((dy - 60.) * Self::START / distance).trunc() - 60. - self.lift;
+        let (x, y) = (dx - ox, dy - 60. - oy);
+        for index in 0..count {
+            let offset = index as f32 * 0.15;
+            if age >= self.impact() + offset {
+                continue;
+            }
+            let delay = Self::LAUNCH + offset;
+            let mut arrow = Visual::role(
+                actor,
+                start,
+                crate::character::CoolEffect::RAPID_ARROW.into(),
+                delay,
+                true,
+            );
+            arrow.fixed_position = Some(self.source);
+            arrow.visible = age >= delay;
+            // Conquer 0x4a2c03 passes 0x3f266666 for the scaled simple object.
+            arrow.scale = 0.65;
+            // Line01's motion turns its tip toward -Y. Undo the isometric Y compression.
+            arrow.rotation = x.atan2(y * std::f32::consts::SQRT_2);
+            let progress = ((age - delay) / (self.impact() - Self::LAUNCH)).clamp(0., 1.);
+            arrow.offset = [ox + x * progress, oy + y * progress];
+            if let Some(name) = attachment {
+                let mut effect = Visual::role(actor, start, name.to_owned(), delay, true);
+                effect.fixed_position = arrow.fixed_position;
+                effect.visible = arrow.visible;
+                effect.rotation = arrow.rotation;
+                effect.scale = arrow.scale;
+                effect.offset = arrow.offset;
+                out.push(effect);
+            }
+            out.push(arrow);
+            // Keep one hidden entry so the worker can preload during windup.
+            if age < delay {
+                break;
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
 struct SoulFlight {
     victim_pos: [f32; 2],
     killer: u32,
     started: Instant,
+    step: u32,
+    trail: [[f32; 2]; 13],
+    arrived: Option<Instant>,
 }
 type Prepared = Vec<(String, Result<(Character, crate::audio::Prepared), String>)>;
 type PreparedEffects = (
@@ -87,10 +252,14 @@ pub const NOBLE_SCALE: f32 = 1.25;
 
 #[derive(Default)]
 pub struct Scene {
+    pub ghosts: Ghosts,
     terrain: HashMap<String, sandbox_data::terrain_magic::Sequence>,
     failed_terrain: HashSet<String>,
     local_identity: u32,
     pub local_flags: u64,
+    local_lift: Option<Lift>,
+    remote_lifts: HashMap<u32, Lift>,
+    attack_speed_ended: Option<(Instant, u64)>,
     life: life::HeroLife,
     /// Native attacker delays (`ActionDelay.ini`); `None` keeps the 200 ms fallback.
     pub action_delay: Option<std::sync::Arc<sandbox_data::action_delay::Table>>,
@@ -109,6 +278,9 @@ pub struct Scene {
     pub effect_sounds: HashMap<String, rodio::buffer::SamplesBuffer>,
     failed_sounds: HashSet<String>,
     pub magic: Option<std::sync::Arc<sandbox_data::magic::Catalog>>,
+    pub(crate) flying_objects: std::sync::Arc<FlyingObjects>,
+    bow_casts: HashMap<(u64, Instant), BowCast>,
+    bow_shots: HashMap<(u64, Instant), Vec<BowShot>>,
     pub effects: HashMap<String, crate::character::CoolEffect>,
     /// 3D effect names the HUD (status icons) needs loaded alongside actor effects.
     pub extra_effects: Vec<String>,
@@ -133,11 +305,74 @@ pub struct Scene {
     pub(crate) siege_tiles: BTreeMap<u32, [u16; 2]>,
     // Derived only when the worker publishes an actor snapshot.
     appearance_keys: BTreeMap<u32, String>,
+    // An already visible player's unequipped body can bridge equipment loads.
+    loading_bodies: BTreeMap<u32, String>,
     appearances_ready: bool,
     models: HashMap<String, Character>,
     sounds: HashMap<String, crate::audio::Prepared>,
     failed: HashSet<String>,
     job: Option<std::thread::JoinHandle<Prepared>>,
+}
+#[derive(Default)]
+pub struct Ghosts {
+    job: Option<std::thread::JoinHandle<Vec<crate::online_world::Appearance>>>,
+    ready: Option<Vec<crate::online_world::Appearance>>,
+}
+impl Ghosts {
+    pub fn texture_paths(&self) -> HashSet<String> {
+        self.ready
+            .iter()
+            .flatten()
+            .flat_map(|a| a.character.textures())
+            .map(str::to_owned)
+            .collect()
+    }
+    pub fn get(&self, lookface: u32, flags: u64) -> Option<&crate::online_world::Appearance> {
+        let body = Character::ghost_body(lookface, flags)?;
+        self.ready
+            .as_ref()?
+            .iter()
+            .find(|a| a.character.body_id == body)
+    }
+    fn remote(&self, actor: &Actor) -> Option<&crate::online_world::Appearance> {
+        let s = &actor.spawn;
+        if !s.human() {
+            return None;
+        }
+        self.get(s.lookface, s.flags)
+    }
+    pub fn poll(&mut self, root: &Path, renderer: &mut crate::renderer::Renderer) {
+        if self.ready.is_some() {
+            return;
+        }
+        let job = self.job.get_or_insert_with(|| {
+            let root = root.to_owned();
+            std::thread::spawn(move || {
+                [98, 99]
+                    .into_iter()
+                    .filter_map(|body| {
+                        crate::online_world::Appearance::ghost(&root, body)
+                            .inspect_err(|e| eprintln!("Ghost preload {body}: {e}"))
+                            .ok()
+                    })
+                    .collect()
+            })
+        });
+        if job.is_finished() {
+            let mut models = self
+                .job
+                .take()
+                .expect("finished ghost preload")
+                .join()
+                .unwrap_or_default();
+            for model in &mut models {
+                for (path, image) in model.textures.drain(..) {
+                    renderer.prepare_texture(&path, Some(image));
+                }
+            }
+            self.ready = Some(models);
+        }
+    }
 }
 impl Scene {
     /// Native 0x4a8a52: sets the active-XP indicator window (`None` hides it). The
@@ -146,6 +381,12 @@ impl Scene {
         self.xp_fire = remaining.map(|r| (r, self.xp_fire.map_or(now, |(_, started)| started)));
     }
     pub fn sync_status(&mut self, local_identity: u32, local_flags: u64) {
+        use sandbox_net::combat::attack_accelerated;
+        if self.local_identity != local_identity {
+            self.attack_speed_ended = None;
+        } else if attack_accelerated(self.local_flags) && !attack_accelerated(local_flags) {
+            self.attack_speed_ended = Some((Instant::now(), self.local_flags));
+        }
         if self.local_identity != local_identity
             || (self.local_flags & 0x420 != 0 && local_flags & 0x420 == 0)
         {
@@ -158,6 +399,10 @@ impl Scene {
             local_flags,
             Instant::now(),
         );
+        if self.local_identity != local_identity {
+            self.local_lift = None;
+        }
+        self.local_lift = Lift::update(self.local_lift, local_flags, Instant::now());
         self.local_identity = local_identity;
         self.local_flags = local_flags;
         let Some(catalog) = &self.status_catalog else {
@@ -194,15 +439,19 @@ pub struct Pose {
     pub progress: Option<f32>,
 }
 /// Whether a received 1105 spell has any presentation. Native 0x491e6e dispatches only
-/// playback 1, 2, 3 (and the unreachable 98/99): playback 0 records end at once, and
+/// playback 1, 2, 3 and runtime modes 98/99. Playback 0 records end at once, and
 /// receiver 0x4e6e34 returns early when record byte +75 has bit 0x10 (Intensify).
 fn shows_presentation(d: &sandbox_data::magic::Definition) -> bool {
     d.playback() != 0 && d.raw[75] & 0x10 == 0
 }
 /// Native 0x4e6e34 (cast action 800, RapidFire): the first target's damage is split
 /// over `level + 2` hits 150 ms apart; the last one carries the remainder.
+fn volley_count(level: u32) -> u32 {
+    level.min(30) + 2
+}
+
 pub fn volley(total: u32, level: u32) -> Vec<(f32, u32)> {
-    let count = level.min(30) + 2;
+    let count = volley_count(level);
     let share = total / count;
     (0..count)
         .map(|k| {
@@ -227,6 +476,8 @@ pub struct Attacker {
 /// A received kill's presentation, fixed when it arrives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Death {
+    /// Victim facing saved by command 27, independent of the relative fall direction.
+    facing: Option<u8>,
     /// Native fall direction (0x4b53fc): 0 unknown, 1..4.
     direction: u8,
     flight: Option<FlightPlan>,

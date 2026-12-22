@@ -68,7 +68,127 @@ impl Track {
 }
 
 impl Scene {
+    // Pair only the most recent local write to this target. A second result
+    // with no intervening write is a server repeat and needs its own flight.
+    fn pending_arrow_delay(&self, index: usize, target: u32) -> Option<f32> {
+        use sandbox_net::combat::Event;
+        let received = self.events[index].1;
+        let (id, at, Event::AttackStarted(_)) =
+            Event::previous_bow(self.events[..index].iter(), self.local_identity, target)?
+        else {
+            return None;
+        };
+        let shot = self.bow_shots.get(&(*id, *at))?.first()?;
+        Some((shot.impact - received.saturating_duration_since(*at).as_secs_f32()).max(0.))
+    }
+
+    // The bow command snapshots each role separately. Scatter's 1105 position
+    // is the aim point, never a substitute for a missing target.
+    fn snapshot_arrows(&mut self, hero: [f32; 2]) {
+        use sandbox_net::combat::{Event, SpellEffect};
+        let live = |key: &(u64, Instant)| self.events.iter().any(|e| (e.0, e.1) == *key);
+        self.bow_casts.retain(|key, _| live(key));
+        self.bow_shots.retain(|key, _| live(key));
+        let tile = |id| {
+            if id == 0 {
+                None
+            } else if id == self.local_identity {
+                Some(hero)
+            } else {
+                self.records
+                    .get(&id)
+                    .map(|a| a.position)
+                    .or_else(|| self.siege_tiles.get(&id).copied())
+                    .map(|pos| pos.map(f32::from))
+            }
+        };
+        for (i, (seq, start, event)) in self.events.iter().enumerate() {
+            let key = (*seq, *start);
+            if self.bow_casts.contains_key(&key) {
+                continue;
+            }
+            let actor = match event {
+                Event::AttackStarted(p) if p.kind == 25 && p.actor == self.local_identity => {
+                    p.actor
+                }
+                Event::Interaction(p) if p.kind == 25 => p.actor,
+                Event::Spell(p) if self.bow_swing(p) => p.actor,
+                _ => continue,
+            };
+            let gear = if actor == self.local_identity {
+                Some((self.hero_attacker.right, self.hero_attacker.left))
+            } else {
+                self.records
+                    .get(&actor)
+                    .map(|a| (a.spawn.equipment[3], a.spawn.equipment[4]))
+            };
+            let lift = self.bow_lift(actor, *start);
+            self.bow_casts.insert(key, BowCast { gear, lift });
+            let mut shots = Vec::new();
+            let source = match event {
+                Event::Spell(p) => p
+                    .source_position
+                    .map(|pos| pos.map(f32::from))
+                    .or_else(|| tile(actor)),
+                _ => tile(actor),
+            };
+            let mut add = |target, previous: Option<f32>| {
+                if target == 0 || target == actor {
+                    return;
+                }
+                let flight = if previous.is_some() {
+                    None
+                } else {
+                    source
+                        .zip(tile(target))
+                        .and_then(|(from, to)| ArrowFlight::between(from, to))
+                        .map(|flight| flight.with_height(lift))
+                };
+                let impact = previous.unwrap_or_else(|| {
+                    flight
+                        .as_ref()
+                        .map_or(ArrowFlight::LAUNCH, ArrowFlight::impact)
+                });
+                shots.push(BowShot {
+                    target,
+                    flight,
+                    impact,
+                });
+            };
+            match event {
+                Event::Spell(p) => {
+                    if self
+                        .magic
+                        .as_ref()
+                        .and_then(|m| m.records.get(&(p.skill.into(), p.level.into())))
+                        .is_some_and(|d| d.number(144) == 800)
+                    {
+                        continue;
+                    }
+                    for &(target, _, _) in p.targets.iter().take(SpellEffect::MAX_TARGETS) {
+                        add(target, None);
+                    }
+                }
+                Event::AttackStarted(p) => add(p.target, None),
+                Event::Interaction(p) if actor == self.local_identity => {
+                    add(p.target, self.pending_arrow_delay(i, p.target));
+                }
+                Event::Interaction(p) => add(p.target, None),
+                _ => unreachable!(),
+            }
+            self.bow_shots.insert(key, shots);
+        }
+    }
+
+    pub(crate) fn arrow_delay(&self, key: (u64, Instant), target: u32) -> f32 {
+        self.bow_shots
+            .get(&key)
+            .and_then(|shots| shots.iter().find(|s| s.target == target))
+            .map_or(ArrowFlight::LAUNCH, |s| s.impact)
+    }
+
     pub(super) fn steer(&mut self, hero: [f32; 2], now: Instant) {
+        self.snapshot_arrows(hero);
         if !self.missiles.is_empty() {
             self.missiles
                 .retain(|key, _| self.events.iter().any(|e| (e.0, e.1) == *key));
@@ -192,10 +312,13 @@ fn remote_cast_follows_local_player_and_resolves_each_target_once() {
     assert_eq!(scene.missile_delay(key), Some(delay));
     scene.missiles.get_mut(&key).unwrap().landed = Some(3.5);
     let mut shown = Vec::new();
-    for elapsed in [3.25, 3.75, 4.5] {
+    for elapsed in [3.25, 3.59, 3.6, 5.06] {
         scene.visible_numbers(key, &p, elapsed, &mut shown);
     }
-    assert_eq!(shown, [(7, 100, 0.25), (8, 40, 0.25)]);
+    assert_eq!(shown, [(7, 100, 0., None), (8, 40, 0., None)]);
+    shown.clear();
+    scene.visible_numbers(key, &p, 4.85, &mut shown);
+    assert_eq!(shown, [(7, 100, 1.25, None), (8, 40, 1.25, None)]);
     scene.events.clear();
     scene.steer([10., 10.], start + Duration::from_secs(3));
     assert!(scene.missiles.is_empty());

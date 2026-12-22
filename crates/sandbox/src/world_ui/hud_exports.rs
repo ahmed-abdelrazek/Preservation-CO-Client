@@ -1,7 +1,147 @@
 use super::*;
 impl View {
-    pub fn export(&mut self, directory: &std::path::Path, character: &Character) -> Result<()> {
+    fn check_interface_sizes(
+        &mut self,
+        directory: &std::path::Path,
+        character: &Character,
+    ) -> Result<()> {
+        let saved = (self.panel, self.inventory, self.cursor, self.hover);
+        let confirming = self.social_ui.confirming_broadcast;
+        let original = [self.width as f32, self.height as f32];
+        let mut report = Vec::new();
+        for viewport in [[800., 600.], [1024., 768.], [1366., 768.], [1920., 1080.]] {
+            self.set_viewport(viewport);
+            let scale = (viewport[0] / self.width as f32).min(viewport[1] / self.height as f32);
+            let mut checked = 0;
+            for (name, panel, inventory, mut actions) in [
+                (
+                    "footer",
+                    None,
+                    false,
+                    [
+                        Action::Inventory,
+                        Action::Settings,
+                        Action::Trade,
+                        Action::ChatChannel,
+                        Action::ChatInputFocus,
+                        Action::Experience,
+                    ]
+                    .into_iter()
+                    .chain((0..10).map(Action::Hotbar))
+                    .collect::<Vec<_>>(),
+                ),
+                (
+                    "settings",
+                    Some(Panel::Settings),
+                    false,
+                    vec![Action::Music, Action::Sound, Action::MusicSwitch],
+                ),
+                (
+                    "warehouse",
+                    Some(Panel::Warehouse(1)),
+                    true,
+                    vec![Action::BankAmount, Action::Silver],
+                ),
+                (
+                    "trade",
+                    Some(Panel::Trade),
+                    true,
+                    vec![
+                        Action::TradeSilverFocus,
+                        Action::TradeEmoneyFocus,
+                        Action::TradeAccept,
+                        Action::TradeConfirm,
+                    ],
+                ),
+                (
+                    "shop",
+                    Some(Panel::Shop(3)),
+                    true,
+                    vec![Action::InventoryHelp],
+                ),
+                (
+                    "broadcast",
+                    None,
+                    false,
+                    vec![Action::BroadcastAccept, Action::BroadcastCancel],
+                ),
+            ] {
+                self.panel = panel;
+                self.inventory = inventory;
+                self.social_ui.confirming_broadcast = actions.contains(&Action::BroadcastAccept);
+                let buttons = self.buttons();
+                if panel == Some(Panel::Shop(3)) {
+                    let mut append = |matches: fn(Action) -> bool| -> Result<()> {
+                        let (action, _, _) = buttons
+                            .iter()
+                            .find(|(a, _, _)| matches(*a))
+                            .ok_or("Shop check requires a bag item and an offer")?;
+                        actions.push(*action);
+                        Ok(())
+                    };
+                    append(|a| matches!(a, Action::Offer(_)))?;
+                    append(|a| matches!(a, Action::Item(_)))?;
+                }
+                for action in actions {
+                    let (_, rect, _) = buttons
+                        .iter()
+                        .find(|(a, _, _)| *a == action)
+                        .ok_or_else(|| format!("Missing {action:?} in {panel:?}"))?;
+                    let [x, y, w, h] = placed_rect(panel, inventory, self.width, action, *rect);
+                    let point = [(x + w * 0.5) * scale, (y + h * 0.5) * scale];
+                    for covered in [false, true, false] {
+                        self.route_pointer(point, viewport, covered);
+                        if self.hover != (!covered).then_some(action)
+                            || !self.contains(point, viewport)
+                        {
+                            return Err(format!(
+                                "{viewport:?} {panel:?} {action:?} at {point:?} covered={covered} hit {:?}, contained={}",
+                                self.hover, self.contains(point, viewport)
+                            ).into());
+                        }
+                    }
+                    checked += 1;
+                }
+                self.revision = self.revision.wrapping_add(1);
+                let expected = (self.width, self.height);
+                let (image, _) = self.render(character);
+                if image.dimensions() != expected {
+                    return Err(format!("Wrong {name} canvas size at {viewport:?}").into());
+                }
+                image.save(directory.join(format!(
+                    "interface-{}x{}-{name}.png",
+                    viewport[0], viewport[1]
+                )))?;
+            }
+            report.push(serde_json::json!({"viewport": viewport, "controls": checked}));
+        }
+        self.set_viewport(original);
+        self.social_ui.confirming_broadcast = confirming;
+        (self.panel, self.inventory, self.cursor, self.hover) = saved;
+        std::fs::write(
+            directory.join("interface-sizes.json"),
+            serde_json::to_vec_pretty(&report)?,
+        )?;
+        Ok(())
+    }
+
+    pub fn export(
+        &mut self,
+        directory: &std::path::Path,
+        character: &Character,
+        assets: &mut Assets,
+    ) -> Result<()> {
         std::fs::create_dir(directory)?;
+        // The shop and socket fixtures can use icons absent from a live inventory.
+        let shop_items = self
+            .catalog
+            .shops
+            .get(&3)
+            .map(|s| s.items.clone())
+            .unwrap_or_default();
+        self.catalog.prepare(assets, shop_items);
+        self.catalog.prepare(assets, [480239, 700003, 700013]);
+        self.check_interface_sizes(directory, character)?;
         self.export_market(directory, character)?;
         self.export_social_checks(directory)?;
         let original = self.panel;
@@ -33,6 +173,39 @@ impl View {
                 .save(directory.join(format!("{name}.png")))?;
             if name == "hud" {
                 self.check_war_scores(directory, character)?;
+            }
+            if name == "battle-power" {
+                for (page, suffix) in [
+                    (PowerPage::Quality, "quality"),
+                    (PowerPage::Sockets, "sockets"),
+                    (PowerPage::Gems, "gems"),
+                    (PowerPage::Upgrades, "upgrades"),
+                ] {
+                    self.power_page = Some(page);
+                    self.revision = self.revision.wrapping_add(1);
+                    self.render(character)
+                        .0
+                        .save(directory.join(format!("battle-power-{suffix}.png")))?;
+                }
+                self.power_page = None;
+            }
+            if name == "settings" {
+                let original = self.preferences.music_enabled;
+                let label =
+                    image::imageops::crop_imm(&self.art["Dialog10"][0], 184, 36, 45, 16).to_image();
+                let x = (self.width - 1024) / 2 + 327 + 190;
+                let y = (self.height - 768) / 2 + 237 + 36;
+                for enabled in [!original, original] {
+                    self.preferences.music_enabled = enabled;
+                    self.revision = self.revision.wrapping_add(1);
+                    let panel = self.render(character).0;
+                    if image::imageops::crop_imm(panel, x, y, 45, 16).to_image() != label {
+                        return Err("Options controls obscured the Sound label".into());
+                    }
+                    if enabled != original {
+                        panel.save(directory.join("settings-music-toggled.png"))?;
+                    }
+                }
             }
             if name == "equipment" {
                 for frame in 0..8 {

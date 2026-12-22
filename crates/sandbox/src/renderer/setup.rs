@@ -17,7 +17,7 @@ impl Renderer {
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("No surface format")?;
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&device, &config);
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
@@ -202,6 +202,7 @@ impl Renderer {
             map_effects: Vec::new(),
             hud: None,
             hud_foreground: false,
+            hud_notices: None,
             hud_communication: false,
             hud_tooltip: None,
             hud_drag: None,
@@ -222,6 +223,8 @@ impl Renderer {
             full_shadow: false,
             npc_overlay: false,
             hero_level: 1,
+            hero_name_color: [255; 3],
+            hero_power: None,
             picking: PickingState::default(),
             world_cursor: None,
             minimap_visible: true,
@@ -240,6 +243,7 @@ impl Renderer {
             stream: None,
             warming: false,
             warm_target: None,
+            screenshot: Default::default(),
             surface,
             device,
             queue,
@@ -288,6 +292,19 @@ impl Renderer {
             scale,
         })
     }
+    pub fn set_vsync(&mut self, enabled: bool) {
+        let mode = if enabled {
+            wgpu::PresentMode::Fifo
+        } else {
+            // Prefer Immediate, allowing wgpu to fall back on restricted surfaces.
+            wgpu::PresentMode::AutoNoVsync
+        };
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         self.picking.clear_view();
         if width == 0 || height == 0 {

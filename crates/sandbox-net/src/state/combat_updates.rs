@@ -108,11 +108,15 @@ impl State {
                 self.revision = self.revision.wrapping_add(1);
             }
         }
-        if p.kind == 14
-            && self
-                .character
-                .as_ref()
-                .is_some_and(|c| c.identity == p.target)
+        if p.kind != 14 {
+            return;
+        }
+        // A confirmed death can reach teammates without a final HP attribute update.
+        self.team_vitals(p.target, &[(0, 0)]);
+        if self
+            .character
+            .as_ref()
+            .is_some_and(|c| c.identity == p.target)
         {
             self.attributes.insert(0, 0);
             if let Some(character) = &mut self.character {

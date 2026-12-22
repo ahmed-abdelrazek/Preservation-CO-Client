@@ -4,6 +4,7 @@
 assets
 dist
 private-validation
+ScreenShot
 **/target
 **/bin
 **/obj

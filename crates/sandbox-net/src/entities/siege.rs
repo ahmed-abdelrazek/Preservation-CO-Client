@@ -343,6 +343,8 @@ fn siege_npc_is_targetable_only_while_visible_on_the_war_map() {
         assert!(!entities.attack_target(1002, 42));
         let hit = |value| {
             Event::Interaction(crate::combat::Interaction {
+                swing: Default::default(),
+                server_swing: false,
                 actor: 101,
                 target: 42,
                 position: [0, 0],

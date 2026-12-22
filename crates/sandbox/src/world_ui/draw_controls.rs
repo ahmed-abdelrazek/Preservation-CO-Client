@@ -68,7 +68,14 @@ impl View {
                     None => {}
                 }
             }
-            if matches!(action, Action::CloseBattlePower | Action::BattleHelp) {
+            if matches!(
+                action,
+                Action::CloseBattlePower
+                    | Action::BattleHelp
+                    | Action::PowerDetails(_)
+                    | Action::ClosePowerDetails
+                    | Action::PowerDetailsHelp
+            ) {
                 continue;
             }
             if let Action::Stored(id) = action
@@ -151,6 +158,9 @@ impl View {
                 Action::SimpleShadow => !self.preferences.full_shadow,
                 Action::Name => self.preferences.show_names,
                 Action::Counter => self.preferences.counter,
+                Action::MusicSwitch => self.preferences.music_enabled,
+                Action::Vsync => self.preferences.frames.vsync,
+                Action::Unlimited => self.preferences.frames.unlimited,
                 Action::WalkRunToggle => self.running,
                 Action::MinimapToggle => self.minimap_visible,
                 Action::InspectEquipment => self.inspect_mode,
@@ -170,7 +180,13 @@ impl View {
                 (407.0, self.preferences.music),
                 (563.0, self.preferences.sound),
             ] {
-                self.art(image, "Slider0", 0, (x + 92.0 * v) as i64, 265 + shift / 2);
+                self.art(
+                    image,
+                    "Slider0",
+                    0,
+                    (x + VOLUME_TRAVEL * v) as i64,
+                    265 + shift / 2,
+                );
             }
         }
     }

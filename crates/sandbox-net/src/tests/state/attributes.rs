@@ -1,4 +1,49 @@
 use super::*;
+
+#[test]
+fn remote_revive_restores_targeting_without_a_health_packet() {
+    use crate::actors::{Motion, Spawn, tests::spawn_packet};
+    use crate::combat::{Event, Interaction};
+    use crate::entities::Entities;
+
+    let (hero, id) = (1_000_001, 1_000_002);
+    let check = |world: &Entities, alive: bool| {
+        assert_eq!(world.attack_target(1038, id), alive);
+        assert_eq!(world.spell_target(1038, hero, id, 1005), alive);
+        for skill in [1050, 1100] {
+            assert_eq!(world.spell_target(1038, hero, id, skill), !alive);
+        }
+    };
+    for [first, last] in [[(26, 0), (12, 11003)], [(12, 11003), (26, 0)]] {
+        let mut world = Entities::default();
+        let mut player = Spawn::decode(&spawn_packet(id)).unwrap();
+        player.health = 0;
+        player.lookface = 11003;
+        world.spawn(player).unwrap();
+        check(&world, true);
+
+        let attack = crate::combat::attack(hero, id, [200, 200]).unwrap();
+        let mut kill = Interaction::decode(&attack).unwrap();
+        kill.kind = 14;
+        world.combat(Event::Interaction(kill));
+        check(&world, false);
+        world.attributes(&update(id, &[(26, 0x20)])).unwrap();
+        let ghost = update(id, &[(26, 0x420), (12, 980_011_003)]);
+        world.attributes(&ghost).unwrap();
+        check(&world, false);
+        world.attributes(&update(id, &[first])).unwrap();
+        check(&world, false);
+        world.attributes(&update(id, &[last])).unwrap();
+        check(&world, true);
+
+        let actor = world.actor(id).unwrap();
+        assert_eq!(actor.motion, Motion::Revive);
+        assert_eq!(actor.displayed_health(|_| false), 0);
+        world.attributes(&update(id, &[(0, 93)])).unwrap();
+        assert_eq!(world.actor(id).unwrap().displayed_health(|_| false), 93);
+    }
+}
+
 #[test]
 fn attribute_batches_reject_every_truncation_and_bad_count() {
     let valid = update(42, &[(0, 90), (1, 100), (26, 7)]);

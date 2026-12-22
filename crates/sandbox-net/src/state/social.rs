@@ -64,9 +64,49 @@ impl State {
         requests
     }
 
+    fn share_notice(&mut self, share: u32) -> Result<()> {
+        // StrRes 100244, channel 2005 (Conquer 0x4e7f2c / 0x4c7d66).
+        self.push_system_notice(format!("The share percentage has changed. Now you can share {share} points of battle power from your mentor."))
+    }
+
+    fn known_mentor(&self) -> u32 {
+        self.social
+            .mentors
+            .iter()
+            .find(|row| row.is_mentor)
+            .map(|row| row.identity)
+            .or(self.social.guide.share_source)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn receive_power_share(&mut self, share: u32, master: Option<u32>) -> Result<()> {
+        let active = share > 0;
+        let pair = master.filter(|_| active).map(|power| (power, share));
+        let source = self.known_mentor();
+        if self.attributes.get(&37) == Some(&u64::from(share))
+            && self.social.guide.confirmed_share == active.then_some(share)
+            && self.social.mentor_power == pair
+        {
+            return Ok(());
+        }
+        if self.social.guide.confirmed_share.unwrap_or(0) != share {
+            self.share_notice(share)?;
+        }
+        self.attributes.insert(37, u64::from(share));
+        self.social.guide.confirmed_share = active.then_some(share);
+        self.social.guide.share_source = Some(source);
+        self.social.mentor_power = pair;
+        self.share_icon(active);
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
     pub(crate) fn mentor_share(&mut self, packet: &[u8]) -> Result<()> {
         packet::sized(packet, 2066, 72)?;
-        if packet[4] != 6 || self.social.guide.awaiting_mentor {
+        if packet[4] != 6
+            || self.social.guide.awaiting_mentor
+            || self.attributes.get(&37) == Some(&0)
+        {
             return Ok(());
         }
         let source = packet::dword(packet, 8)?;
@@ -81,11 +121,32 @@ impl State {
         {
             return Ok(());
         }
-        let changed = self.social.guide.share_source.replace(source) != Some(source);
         let shared = packet::dword(packet, 20)?;
         let master = packet::dword(packet, 24)?;
+        if shared > i32::MAX as u32 || master > i32::MAX as u32 {
+            return Err("Invalid mentor power".into());
+        }
+        if self
+            .social
+            .guide
+            .confirmed_share
+            .is_some_and(|old| old != shared)
+        {
+            self.share_notice(shared)?;
+        }
+        let source = if source == 0 {
+            self.known_mentor()
+        } else {
+            source
+        };
+        let changed = self.social.guide.share_source.replace(source) != Some(source);
         let value = (master > 0).then_some((master, shared));
-        if changed || self.social.mentor_power != value {
+        let confirmed = self.social.guide.confirmed_share.map(|_| shared);
+        if changed
+            || self.social.mentor_power != value
+            || self.social.guide.confirmed_share != confirmed
+        {
+            self.social.guide.confirmed_share = confirmed;
             self.social.mentor_power = value;
             self.share_icon(value.is_some());
             self.revision = self.revision.wrapping_add(1);
@@ -307,6 +368,21 @@ impl State {
             {
                 self.pending_prompt = None;
             }
+            // MsgServer 0x48c38d sends 1056/4 without a separate silver update.
+            // Use the acknowledged offers once, before the window is cleared.
+            if pkt.action == 4
+                && pkt.param == 0
+                && self.trade.open
+                && self.trade.own_accepted
+                && self.trade.partner_accepted
+            {
+                if let Some(balance) = self.attributes.get_mut(&4)
+                    && let Some(updated) = self.trade.completed_silver(*balance)
+                {
+                    *balance = updated;
+                }
+                self.settle_trade_items();
+            }
             self.trade.apply_packet(pkt);
             if let Some(name) = partner_name
                 && pkt.action == 3
@@ -359,7 +435,10 @@ impl State {
             }
             2 => self.trade.clear(),
             6 => self.trade.own_items.push(param),
-            7 => self.trade.own_silver = param,
+            7 => {
+                self.trade.own_silver = param;
+                self.trade.silver_pending = true;
+            }
             13 => self.trade.own_emoney = param,
             10 => self.trade.own_accepted = true,
             _ => return,

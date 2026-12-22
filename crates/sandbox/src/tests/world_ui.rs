@@ -1,4 +1,36 @@
 #[test]
+fn local_and_online_notices_share_three_slots_and_expire_independently() {
+    use sandbox_net::state::SystemNotice;
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let notice = |text: &str, seconds| SystemNotice {
+        id: 1,
+        text: text.into(),
+        created: at(seconds),
+        personal: false,
+        color: 0xff0000,
+        flash_until: None,
+    };
+    let mut hud = super::NoticeState::default();
+    let session = [notice("old", 0), notice("blessing", 2), notice("PK", 1)];
+    hud.local.push(notice("screenshot saved", 3));
+    let rows = hud.active(&session, at(3));
+    assert_eq!(
+        rows.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
+        ["PK", "blessing", "screenshot saved"]
+    );
+    hud.local.push(notice("PK", 4));
+    let rows = hud.active(&session, at(4));
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2].created, at(4));
+    assert_eq!(hud.active(&session, at(17)).len(), 2);
+    assert_eq!(hud.active(&session, at(18)).len(), 1);
+    assert!(hud.active(&session, at(19)).is_empty());
+    assert_eq!(hud.active(&[], at(4)).len(), 2);
+}
+
+#[test]
 fn proficiency_uses_native_fives_stars_and_twenty_emblem() {
     assert_eq!(super::proficiency_marks(1), vec![("Weaponlevel1", [0, 0])]);
     assert_eq!(
@@ -70,7 +102,7 @@ fn paging_is_clamped_to_the_list_and_choosing_resets_it() {
 }
 #[test]
 fn only_taoists_open_the_skills_tab_on_magic() {
-    for taoist in [100, 101, 112, 122, 132, 135, 142, 145] {
+    for taoist in [100, 101, 112, 122, 132, 135, 142, 145, 152, 155] {
         assert_eq!(default_skill_category(Some(taoist)), 0, "{taoist}");
     }
     // Trojan, Warrior and Archer families, and an unknown profession.
@@ -266,6 +298,82 @@ fn hud_is_centered_and_never_stretched_or_scene_zoomed() {
     assert!(inside(p, [652.0, 746.0, 46.0, 22.0]));
     assert!(!inside([652.0, 745.0], [652.0, 746.0, 46.0, 22.0]));
 }
+#[test]
+fn display_options_restore_slider_positions_and_validate_saved_values() {
+    let frames = Preferences::default().frames;
+    assert!(frames.vsync && frames.limit().is_none());
+    for fps in [30, 60, 70, 90, 120, 144, 165, 240] {
+        let frames = FrameSettings::load(&serde_json::json!({"fps_limit":fps, "unlimited":false}));
+        assert_eq!(frames.limit(), Some(fps));
+        let mut slider = Preferences::default().frames;
+        slider.select(frames.thumb() + 6.);
+        assert_eq!(slider, frames);
+    }
+    for invalid in [
+        serde_json::json!(0),
+        serde_json::json!(u64::MAX),
+        serde_json::json!("90"),
+    ] {
+        let saved = serde_json::json!({"fps_limit":invalid, "unlimited":false});
+        assert_eq!(FrameSettings::load(&saved).limit(), Some(144));
+    }
+}
+
+#[test]
+fn options_drag_and_checkboxes_round_trip_on_wide_and_scaled_views() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("display-options-{}.json", std::process::id()));
+    std::fs::write(&path, b"{}").unwrap();
+    let mut view = View::load(&mut assets, path.clone()).unwrap();
+    view.panel = Some(Panel::Settings);
+    for viewport in [[800., 600.], [1366., 768.], [1920., 1080.]] {
+        view.set_viewport(viewport);
+        let point = |view: &View, action, dx| {
+            let (_, r, _) = view.buttons().into_iter().find(|b| b.0 == action).unwrap();
+            let [x, y, _, h] = placed_rect(view.panel, false, view.width, action, r);
+            let screen = viewport_rect(viewport);
+            [
+                screen[0] + (x + dx) * screen[2] / view.width as f32,
+                screen[1] + (y + h * 0.5) * screen[3] / view.height as f32,
+            ]
+        };
+        view.press(point(&view, Action::FpsLimit, 1.), viewport);
+        assert_eq!(view.preferences.frames.limit(), Some(30));
+        view.pointer(point(&view, Action::FpsLimit, 179.), viewport);
+        view.release_at(false);
+        assert_eq!(view.preferences.frames.limit(), Some(240));
+        for action in [Action::Vsync, Action::Unlimited] {
+            view.press(point(&view, action, 8.), viewport);
+            view.release_at(false);
+        }
+        assert_eq!(view.preferences.frames.limit(), None);
+    }
+    assert!(!view.preferences.frames.vsync);
+    view.save().unwrap();
+    let saved = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(FrameSettings::load(&saved), view.preferences.frames);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn music_switch_keeps_the_slider_and_effects_independent() {
+    let mut p = Preferences {
+        music: 0.75,
+        sound: 0.25,
+        ..Default::default()
+    };
+    assert_eq!(p.music_level(), 0.75);
+    p.music_enabled = false;
+    p.validate();
+    assert_eq!(p.music_level(), 0.0);
+    assert_eq!((p.music, p.sound), (0.75, 0.25));
+    p.music_enabled = true;
+    assert_eq!(p.music_level(), 0.75);
+}
+
 #[test]
 fn preferences_reject_nonfinite_and_out_of_range_volume() {
     let mut p = Preferences {

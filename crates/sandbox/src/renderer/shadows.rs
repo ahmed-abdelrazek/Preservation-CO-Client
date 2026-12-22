@@ -1,4 +1,12 @@
 use super::*;
+
+/// 5065 0x4a451e..0x4a4637 fades the simple shadow in whole alpha steps
+/// before applying the bitmap multiplier. The body has a shorter fade.
+pub(super) fn simple_opacity(elapsed: std::time::Duration) -> f32 {
+    let alpha = 255u128.saturating_sub(elapsed.as_millis() / 20);
+    (alpha * 7 / 10) as f32 / 255.
+}
+
 // Invert the 45-degree actor projection, then shear by height along
 // the ground. The chosen light direction is a rendering approximation.
 fn project(p: [f32; 3], origin: [f32; 2], ground: [f32; 2], size: [f32; 2]) -> [f32; 2] {
@@ -56,7 +64,7 @@ impl Renderer {
                         brightness: 1.0,
                         position: clip(project(v.position, origin, ground, size), z, size),
                         uv: [0.5, 0.5],
-                        opacity: opacity * 0.36,
+                        opacity: opacity * 0.35,
                     });
                 }
                 i += 3;

@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn rapid_fire_freezes_target_tile_instead_of_using_unrelated_wire_coordinates() {
+    use crate::combat::{Event, SpellEffect};
+    let mut scene = Entities::default();
+    scene.set_local_identity(4983955);
+    scene.set_local_position([51, 64]);
+    let mut wire = vec![0_u8; 44];
+    wire[..4].copy_from_slice(&[44, 0, 0x51, 4]);
+    wire[4..8].copy_from_slice(&4983956_u32.to_le_bytes());
+    wire[8..10].copy_from_slice(&3219_u16.to_le_bytes());
+    wire[10..12].copy_from_slice(&76_u16.to_le_bytes());
+    wire[12..14].copy_from_slice(&8000_u16.to_le_bytes());
+    wire[14] = 2;
+    wire[16] = 1;
+    wire[20..24].copy_from_slice(&4983955_u32.to_le_bytes());
+    wire[24] = 7;
+    let mut p = SpellEffect::decode(&wire).unwrap();
+    p.source_position = Some([47, 64]);
+    scene.combat(Event::Spell(p.clone()));
+    scene.set_local_position([52, 64]);
+    let Event::Spell(hit) = &scene.events.back().unwrap().2 else {
+        panic!()
+    };
+    assert_eq!(hit.position, [51, 64]);
+    assert_eq!(hit.raw, wire);
+    p.targets[0].0 = 999999;
+    scene.combat(Event::Spell(p));
+    let Event::Spell(lost) = &scene.events.back().unwrap().2 else {
+        panic!()
+    };
+    assert_eq!(lost.position, [47, 64]);
+}
+
+#[test]
+fn team_candidates_keep_refresh_order_and_append_returning_players() {
+    let mut scene = Entities::default();
+    let spawn = |scene: &mut Entities, id, x: u16, flags| {
+        let mut player =
+            crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
+        player.position[0] = x;
+        player.flags = flags;
+        scene.spawn(player).unwrap();
+    };
+    let ids = |scene: &Entities| scene.team_candidates().map(|c| c.0).collect::<Vec<_>>();
+    let [a, b, c] = [1_000_009, 1_000_000, 1_000_005];
+    spawn(&mut scene, a, 200, 0);
+    spawn(&mut scene, b, 219, 0x20);
+    spawn(&mut scene, c, 200, 0);
+    spawn(&mut scene, 150_000, 200, 0);
+    assert_eq!(ids(&scene), [a, c]);
+    spawn(&mut scene, b, 219, 0);
+    spawn(&mut scene, a, 201, 0);
+    assert_eq!(ids(&scene), [a, b, c]);
+    scene.prune_out_of_range([200, 200]);
+    assert_eq!(ids(&scene), [a, c]);
+    spawn(&mut scene, b, 200, 0);
+    assert_eq!(ids(&scene), [a, c, b]);
+    scene.remove(a);
+    spawn(&mut scene, a, 200, 0);
+    assert_eq!(ids(&scene), [c, b, a]);
+    scene.clear();
+    spawn(&mut scene, b, 200, 0);
+    assert_eq!(ids(&scene), [b]);
+}
+
+#[test]
 fn kill_preserves_attackers_motion_and_clock() {
     use crate::combat::{Event, Interaction};
     let (actor, target) = (1_000_123, 1_000_124);
@@ -18,6 +83,7 @@ fn kill_preserves_attackers_motion_and_clock() {
         (a.motion, a.sequence, a.changed)
     };
     let before = motion(&scene);
+    assert_eq!(scene.actor(actor).unwrap().last_swing, Some(before.2));
     hit.kind = 14;
     scene.combat(Event::Interaction(hit.clone()));
     let death = scene.actor(target).unwrap().changed;
@@ -29,6 +95,8 @@ fn kill_preserves_attackers_motion_and_clock() {
         assert_eq!(scene.actor(target).unwrap().changed, death);
     }
     assert_eq!(motion(&scene), before);
+    assert_eq!(scene.actor(actor).unwrap().last_swing, Some(before.2));
+    assert_eq!(scene.actor(target).unwrap().last_swing, None);
     assert_eq!(
         scene.actor(target).unwrap().motion,
         crate::actors::Motion::Dead
@@ -193,6 +261,33 @@ fn queued_improvement_requires_a_current_type_six_artisan() {
     assert!(!e.near_upgrade_npc(300, 400));
 }
 #[test]
+fn fading_creature_leaves_at_nineteen_cells_and_needs_a_new_spawn_to_return() {
+    let id = 400_001;
+    let raw = crate::actors::tests::spawn_packet(id);
+    let mut spawn = crate::actors::Spawn::decode(&raw).unwrap();
+    spawn.position = [200, 200];
+    for outside in [[181, 200], [219, 200], [200, 181], [200, 219]] {
+        let mut scene = Entities::default();
+        spawn.flags = 0x820;
+        scene.spawn(spawn.clone()).unwrap();
+        let initial = scene.actor(id).unwrap().fade_started.unwrap();
+        scene.spawn(spawn.clone()).unwrap();
+        let revision = scene.snapshot(None).unwrap().revision;
+        // Both axes may be 18 cells away at once. Crossing either edge evicts.
+        scene.prune_out_of_range([218, 182]);
+        assert_eq!(scene.actor(id).unwrap().fade_started, Some(initial));
+        assert!(scene.snapshot(Some(revision)).is_none());
+        scene.prune_out_of_range(outside);
+        assert!(scene.snapshot(Some(revision)).unwrap().actors.is_empty());
+        scene.prune_out_of_range([200, 200]);
+        assert!(scene.actor(id).is_none());
+        spawn.flags = 0;
+        scene.spawn(spawn.clone()).unwrap();
+        assert!(scene.actor(id).unwrap().fade_started.is_none());
+    }
+}
+
+#[test]
 fn native_status_starts_fade_and_fresh_spawn_clears_it() {
     let mut entities = Entities::default();
     let raw = crate::actors::tests::spawn_packet(400001);
@@ -224,6 +319,133 @@ fn native_status_starts_fade_and_fresh_spawn_clears_it() {
     entities.remove(400001);
     assert!(entities.snapshot(None).unwrap().actors.is_empty());
 }
+#[test]
+fn active_swing_tracks_cyclone_without_reopening_a_finished_clip() {
+    use std::time::{Duration, Instant};
+    let mut world = Entities::default();
+    let start = Instant::now() + Duration::from_secs(1);
+    let at = |ms| start + Duration::from_millis(ms);
+    let clip = Duration::from_millis(600);
+    world.attack_window = Some((start, clip));
+    world.set_attack_duration(Duration::from_millis(900));
+    world.set_local_flags(0x800000);
+    assert!(world.attack_active(at(399)));
+    assert!(!world.attack_active(at(400)));
+    world.set_local_flags(0xa40000);
+    assert!(world.attack_active(at(399)));
+    world.set_local_flags(0);
+    assert!(world.attack_active(at(599)));
+    assert!(!world.attack_active(at(600)));
+
+    world.set_local_flags(0x800000);
+    let expired = Instant::now() - Duration::from_millis(500);
+    world.attack_window = Some((expired, clip));
+    world.set_local_flags(0);
+    assert!(!world.attack_active(expired + Duration::from_millis(500)));
+}
+
+#[test]
+fn bow_repeats_animate_each_shot_once_on_ground_and_in_flight() {
+    use crate::combat::{Event, Interaction};
+    let hero = 1_000_001;
+    for flags in [0, 0x0800_0000] {
+        let mut scene = Entities::default();
+        scene.set_local_identity(hero);
+        scene.set_local_flags(flags);
+        scene.set_attack_duration(std::time::Duration::from_millis(1023));
+        let mut shot =
+            Interaction::decode(&crate::combat::attack(hero, 400001, [20, 30]).unwrap()).unwrap();
+        shot.kind = 25;
+        for _ in 0..2 {
+            scene.combat(Event::AttackStarted(shot.clone()));
+            let window = scene.attack_window;
+            assert!(scene.events.back().unwrap().2.hero_swing(hero).is_some());
+            for (i, damage) in [10, 0, 11, 14, 0].into_iter().enumerate() {
+                shot.value = damage;
+                scene.combat(Event::Interaction(shot.clone()));
+                assert_eq!(
+                    scene.events.back().unwrap().2.hero_swing(hero).is_some(),
+                    i > 0
+                );
+                assert_eq!(scene.attack_window, window);
+            }
+        }
+        scene.set_local_flags(flags | 0x20);
+        scene.combat(Event::Interaction(shot));
+        assert!(scene.events.back().unwrap().2.hero_swing(hero).is_none());
+    }
+}
+
+#[test]
+fn melee_result_only_starts_a_swing_after_the_prior_clip_ends() {
+    use crate::combat::{Event, Interaction, Swing};
+    use std::time::{Duration, Instant};
+    let hero = 1_000_001;
+    let mut scene = Entities::default();
+    scene.set_local_identity(hero);
+    let hit = Interaction::decode(&crate::combat::attack(hero, 400001, [20, 30]).unwrap()).unwrap();
+    let first = Duration::from_millis(1023);
+    let second = Duration::from_millis(990);
+    scene.set_attack_durations([first, second, first, first]);
+    scene.combat(Event::AttackStarted(hit.clone()));
+    let window = scene.attack_window;
+    scene.combat(Event::Interaction(hit.clone()));
+    assert!(scene.events.back().unwrap().2.hero_swing(hero).is_none());
+    scene.local_swing.as_mut().unwrap().0 = Instant::now() - first;
+    let mut shot = hit.clone();
+    shot.kind = 25;
+    scene.combat(Event::Interaction(shot));
+    assert!(scene.events.back().unwrap().2.hero_swing(hero).is_none());
+    scene.combat(Event::Interaction(hit.clone()));
+    let result = scene.events.back().unwrap().2.hero_swing(hero).unwrap();
+    assert_eq!(
+        (result.swing, result.raw.as_slice()),
+        (Swing::Second, hit.raw.as_slice())
+    );
+    assert_eq!(scene.local_swing.unwrap().2, second);
+    assert_eq!(scene.attack_window, window);
+    scene.combat(Event::Interaction(hit));
+    assert!(scene.events.back().unwrap().2.hero_swing(hero).is_none());
+}
+
+#[test]
+fn local_and_remote_swing_cycles_count_once_and_reset() {
+    use crate::combat::{Event, Interaction, Swing};
+    use Swing::{First, Fourth, Second, Third};
+    use std::time::Duration;
+    let mut scene = Entities::default();
+    let (hero, other) = (1_000_001, 1_000_002);
+    scene.set_local_identity(hero);
+    scene
+        .spawn(crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(other)).unwrap())
+        .unwrap();
+    let hit =
+        |id| Interaction::decode(&crate::combat::attack(id, 400001, [20, 30]).unwrap()).unwrap();
+    for expected in [First, Second, Third, Fourth, First, Second] {
+        scene.combat(Event::AttackStarted(hit(hero)));
+        scene.combat(Event::Interaction(hit(hero)));
+        scene.combat(Event::Interaction(hit(other)));
+        for (_, _, event) in scene.events.iter().rev().take(3) {
+            let (Event::AttackStarted(p) | Event::Interaction(p)) = event else {
+                panic!()
+            };
+            assert_eq!(p.swing, expected);
+            assert_eq!(Interaction::decode(&p.raw).unwrap().swing, First);
+        }
+        assert_eq!(scene.actor(other).unwrap().swing, expected);
+    }
+    assert_eq!(Second.next(Some(Duration::from_millis(9999))), Third);
+    assert_eq!(Second.next(Some(Duration::from_secs(10))), First);
+    scene.set_local_flags(0x20);
+    scene.set_local_flags(0);
+    scene.combat(Event::AttackStarted(hit(hero)));
+    assert_eq!(scene.local_swing.unwrap().1, First);
+    scene.combat(Event::Interaction(hit(other)));
+    assert_eq!(scene.actor(other).unwrap().swing, Third);
+    scene.clear();
+    assert!(scene.local_swing.is_none());
+}
+
 #[test]
 fn sent_attack_gates_locomotion_without_inventing_damage() {
     let mut entities = Entities::default();
@@ -481,6 +703,39 @@ fn fresh_monster_spawn_reconciles_walk_and_damage_before_id_reuse() {
         .spawn(crate::actors::Spawn::decode(&bytes).unwrap())
         .unwrap();
     assert_eq!(world.actor(id).unwrap().max_health, 60);
+}
+
+#[test]
+fn spirit_healing_releases_only_the_seated_caster_without_inventing_hp() {
+    use crate::actors::{Motion, Spawn, tests::spawn_packet};
+    use crate::combat::{Event, SpellEffect};
+    let mut world = Entities::default();
+    let (caster, other) = (1_000_001, 1_000_002);
+    for id in [caster, other] {
+        let mut player = Spawn::decode(&spawn_packet(id)).unwrap();
+        player.action = 250;
+        world.spawn(player).unwrap();
+    }
+    let heal = |target| {
+        Event::Spell(SpellEffect {
+            source_position: Some([200, 200]),
+            actor: caster,
+            position: [200, 200],
+            skill: 1190,
+            level: 0,
+            targets: vec![(target, 500, 0)],
+            raw: Vec::new(),
+        })
+    };
+    world.combat(heal(other));
+    assert_eq!(world.actor(caster).unwrap().motion, Motion::Social(250));
+    assert_eq!(world.actor(other).unwrap().motion, Motion::Social(250));
+    world.combat(heal(caster));
+    let player = world.actor(caster).unwrap();
+    assert_eq!(player.motion, Motion::Idle);
+    assert!(!player.attributes.contains_key(&0));
+    assert_eq!(player.displayed_health(|_| false), 0);
+    assert_eq!(world.actor(other).unwrap().motion, Motion::Social(250));
 }
 
 #[test]

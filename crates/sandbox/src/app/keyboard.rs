@@ -1,5 +1,6 @@
 use super::events::hotbar_key_index;
 use super::*;
+
 impl App {
     pub(super) fn key_pressed(
         &mut self,
@@ -7,6 +8,18 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) {
         if self.world_transfer && !self.world_ready {
+            return;
+        }
+        if event.physical_key == PhysicalKey::Code(KeyCode::F12)
+            && self.front.page == frontend::Page::World
+            && self.world_ready
+        {
+            if !event.repeat
+                && self.focused
+                && let Some(renderer) = &mut self.renderer
+            {
+                renderer.request_screenshot();
+            }
             return;
         }
         if self.front.page == frontend::Page::World
@@ -53,8 +66,11 @@ impl App {
             ]
             .iter()
             .position(|k| *k == code)
-            && (event.repeat || self.world_ui.channel_shortcut(i))
         {
+            // Consume the chord even when another editor keeps focus.
+            if !event.repeat {
+                self.world_ui.channel_shortcut(i);
+            }
             return;
         }
         if self.front.page == frontend::Page::World
@@ -159,13 +175,14 @@ impl App {
                 }
             }
             PhysicalKey::Code(KeyCode::Space) => {
+                self.cancel_auto_path();
                 self.world_ui.social_ui.team_follow = None;
                 self.pending_attack = None;
                 self.held = false;
                 self.queued_jump = None;
                 self.player.stop();
                 if let Some(session) = &self.session {
-                    session.stop();
+                    session.stop_player();
                 }
                 self.online_goal = None;
                 self.pending_pickup = None;
@@ -183,15 +200,6 @@ impl App {
                     self.pending_pickup = None;
                     self.move_online_to(target, false);
                 }
-            }
-            PhysicalKey::Code(KeyCode::F6) if !event.repeat && self.modifiers.control_key() => {
-                self.fps_limit = match self.fps_limit {
-                    None => Some(30),
-                    Some(30) => Some(60),
-                    Some(60) => Some(144),
-                    _ => None,
-                };
-                self.next_redraw = Instant::now();
             }
             _ => {}
         }

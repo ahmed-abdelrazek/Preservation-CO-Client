@@ -124,8 +124,26 @@ impl Session {
         target: u32,
         repeating: bool,
         running: bool,
-        durations: [Duration; 4],
+        durations: [crate::movement::StepTiming; 4],
         attack_clip: Duration,
+        reach: u16,
+    ) -> Result<()> {
+        self.chase_with_clips(
+            target,
+            repeating,
+            running,
+            durations,
+            [attack_clip; 4],
+            reach,
+        )
+    }
+    pub fn chase_with_clips(
+        &self,
+        target: u32,
+        repeating: bool,
+        running: bool,
+        durations: [crate::movement::StepTiming; 4],
+        attack_clips: [Duration; 4],
         reach: u16,
     ) -> Result<()> {
         self.require_alive()?;
@@ -136,7 +154,9 @@ impl Session {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err("Connection is closed".into());
         }
-        if !(Duration::from_millis(100)..=Duration::from_secs(5)).contains(&attack_clip)
+        if !attack_clips
+            .iter()
+            .all(|d| (Duration::from_millis(100)..=Duration::from_secs(5)).contains(d))
             || !durations
                 .iter()
                 .all(|d| crate::movement::valid_duration(*d))
@@ -154,10 +174,11 @@ impl Session {
             target,
             movement.location.map,
             movement.epoch,
-            attack_clip,
+            attack_clips[0],
             Instant::now(),
         );
         chase.running = running;
+        chase.attack_clips = attack_clips;
         chase.durations = durations;
         {
             let entities = super::lock(&self.entities, "Entity state")?;
@@ -299,6 +320,19 @@ impl Session {
                 requirements,
             },
         );
+        Ok(())
+    }
+}
+impl Worker {
+    pub(super) fn refresh_inspection(&self, target: u32, map: u32) -> Result<()> {
+        let hero = super::lock(&self.movement, "Movement state")?.snapshot;
+        if let Some(hero) = hero
+            && hero.location.map == map
+            && hero.identity != target
+            && super::lock(&self.state, "Character state")?.refresh_inspection(target)
+        {
+            self.send(inspect_request(hero.identity, target, hero.location))?;
+        }
         Ok(())
     }
 }

@@ -1,7 +1,6 @@
 use super::*;
 impl View {
-    pub(super) fn draw_viewport_controls(&self, image: &mut RgbaImage) {
-        let now = std::time::Instant::now();
+    pub(super) fn draw_notices(&self, image: &mut RgbaImage, now: std::time::Instant) {
         for (i, notice) in self.active_notices(now).into_iter().rev().enumerate() {
             let y = 50.0 - i as f32 * 14.0;
             let tag = if notice.personal {
@@ -22,6 +21,12 @@ impl View {
                 [2.0 + prefix_w, y],
                 msg_color,
             );
+        }
+    }
+
+    pub(super) fn draw_viewport_controls(&self, image: &mut RgbaImage) {
+        if !self.gpu_pointer {
+            self.draw_notices(image, std::time::Instant::now());
         }
         // Native 2D status icons (e.g. Nobility KnightIcon_* from effect.ani) when no 3D effect applies.
         for cell in self.status_cells() {

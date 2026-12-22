@@ -9,8 +9,11 @@ pub fn locomotion_duration(base: std::time::Duration, flags: u64) -> std::time::
         base
     }
 }
+pub fn attack_accelerated(flags: u64) -> bool {
+    flags & (0x200000 | 0x40000 | 0x800000) != 0
+}
 pub fn attack_duration(base: std::time::Duration, flags: u64) -> std::time::Duration {
-    if flags & (0x200000 | 0x40000 | 0x800000) != 0 {
+    if attack_accelerated(flags) {
         base.mul_f64(2. / 3.)
     } else {
         base
@@ -41,7 +44,12 @@ impl Repeat {
     /// immediately shortens the pending interval.
     pub fn due_with(&mut self, now: std::time::Instant, flags: u64) -> bool {
         let effective = attack_duration(self.interval, flags);
-        if now < self.next.min(self.last_sent + effective) {
+        // Retime an unfinished swing on both gain and loss. An elapsed
+        // deadline stays due even if the buff expired during a stall.
+        if now < self.next {
+            self.next = self.last_sent + effective;
+        }
+        if now < self.next {
             return false;
         }
         self.last_sent = now;
@@ -147,6 +155,28 @@ impl FlushExp {
 }
 pub use crate::enums::combat::Event;
 impl Event {
+    /// Match a normal shot to the last write or result for this actor and
+    /// target. A spell or a different target cannot consume the pending shot.
+    pub fn previous_bow<'a>(
+        events: impl DoubleEndedIterator<Item = &'a (u64, std::time::Instant, Event)>,
+        actor: u32,
+        target: u32,
+    ) -> Option<&'a (u64, std::time::Instant, Event)> {
+        events.rev().find(|(_, _, event)| {
+            matches!(event, Self::AttackStarted(p) | Self::Interaction(p)
+                if p.actor == actor && p.kind == 25 && p.target == target)
+        })
+    }
+
+    /// Successful local writes and otherwise unanimated server repeats.
+    pub fn hero_swing(&self, identity: u32) -> Option<&Interaction> {
+        match self {
+            Self::AttackStarted(p) if p.actor == identity => Some(p),
+            Self::Interaction(p) if p.actor == identity && p.server_swing => Some(p),
+            _ => None,
+        }
+    }
+
     pub(crate) fn sent(bytes: &[u8], local_identity: Option<u32>) -> Result<Option<Self>> {
         match packet::word(bytes, 2)? {
             1022 if matches!(packet::word(bytes, 20)?, 2 | 25) => {
@@ -212,8 +242,37 @@ impl RoleEffect {
         })
     }
 }
+/// Client-side 0x4d5cf4 cycle. This is never encoded in packet 1022.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Swing {
+    #[default]
+    First,
+    Second,
+    Third,
+    Fourth,
+}
+impl Swing {
+    pub const WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+
+    pub fn next(self, gap: Option<std::time::Duration>) -> Self {
+        if gap.is_none_or(|elapsed| elapsed >= Self::WINDOW) {
+            return Self::First;
+        }
+        match self {
+            Self::First => Self::Second,
+            Self::Second => Self::Third,
+            Self::Third => Self::Fourth,
+            Self::Fourth => Self::First,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Interaction {
+    /// Resolved once on intake so queued poses and sounds agree.
+    pub swing: Swing,
+    /// A server repeat needs its own pose and sound, without another write.
+    pub server_swing: bool,
     pub timestamp: u32,
     pub actor: u32,
     pub target: u32,
@@ -230,6 +289,8 @@ impl Interaction {
             return Err("Unexpected native interaction size".into());
         }
         Ok(Self {
+            swing: Swing::First,
+            server_swing: false,
             timestamp: packet::dword(bytes, 4)?,
             actor: packet::dword(bytes, 8)?,
             target: packet::dword(bytes, 12)?,

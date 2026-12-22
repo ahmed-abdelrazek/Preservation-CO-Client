@@ -72,11 +72,16 @@ impl View {
                     continue;
                 }
                 let r = self.rect(key);
-                crate::labels::write(
+                let width = match key {
+                    "132-1137" | "132-1566" | "132-1567" | "132-1568" => 27.,
+                    "132-1569" => 90.,
+                    _ => r[2],
+                };
+                self.panel_value(
                     image,
-                    &self.font,
                     &value,
                     [40.0 + r[0], 120.0 + r[1]],
+                    width,
                     [255, 255, 255],
                 );
             }
@@ -87,13 +92,13 @@ impl View {
                     .enumerate()
                 {
                     let r = self.rect(key);
-                    crate::labels::write(
+                    self.panel_value(
                         image,
-                        &self.font,
                         combat
                             .as_ref()
                             .map_or("--", |values| values[index].as_str()),
                         [40.0 + r[0], 120.0 + r[1]],
+                        106.,
                         [255, 255, 255],
                     );
                 }
@@ -144,7 +149,7 @@ impl View {
                         .and_then(|s| s.proficiencies.iter().find(|p| p.identity == id))
                 })
                 .or_else(|| self.proficiency_group().first().copied());
-            if let Some(p) = chosen {
+            if let (Some(p), Some(status)) = (chosen, &self.status) {
                 let name = self
                     .proficiency_names
                     .get(&p.identity)
@@ -159,18 +164,23 @@ impl View {
                 for (i, text) in [
                     format!("{name}: Level {}", p.level),
                     exp,
-                    "Weapon proficiency can be increased.".to_owned(),
+                    proficiency_hint(p.level, status.character.level),
                 ]
                 .iter()
                 .enumerate()
                 {
                     let mut line = RgbaImage::new(174, 18);
+                    let size = if i == 2 {
+                        proficiency_hint_size(&self.number_font, text)
+                    } else {
+                        12.
+                    };
                     crate::labels::write_sized(
                         &mut line,
                         &self.number_font,
                         text,
                         [0., 0.],
-                        12.,
+                        size,
                         [255, 255, 255],
                     );
                     image::imageops::overlay(image, &line, 57, 129 + i as i64 * 18);
@@ -221,7 +231,77 @@ impl View {
             }
         }
         if self.panel == Some(Panel::Settings) {
-            self.art(image, "Dialog10", 0, 327, 237 + shift / 2);
+            let top = 237 + shift / 2;
+            // Insert the display controls above the original Help/Close footer.
+            let (width, height) = self.art["Dialog10"][0].dimensions();
+            self.slice(image, "Dialog10", 0, [0, 0, width, 240], [327, top]);
+            for i in 0..DISPLAY_ROWS / 14 {
+                self.slice(
+                    image,
+                    "Dialog10",
+                    0,
+                    [0, 224, width, 14],
+                    [327, top + 240 + i64::from(i * 14)],
+                );
+            }
+            self.slice(
+                image,
+                "Dialog10",
+                0,
+                [0, 240, width, height - 240],
+                [327, top + 240 + i64::from(DISPLAY_ROWS)],
+            );
+            let hz = self
+                .refresh_hz
+                .map_or_else(|| "Display".to_owned(), |hz| format!("{hz} Hz"));
+            let frames = self.preferences.frames;
+            let value = format!("{} FPS", FPS_CAPS[frames.index]);
+            let gold = [255, 222, 164];
+            for (text, x, y, color) in [
+                ("V-Sync", 383., 235., gold),
+                (hz.as_str(), 469., 235., [255, 255, 255]),
+                ("Unlimited", 585., 235., gold),
+                ("FPS limit", 361., 264., gold),
+                (
+                    value.as_str(),
+                    609.,
+                    264.,
+                    if frames.unlimited {
+                        [154, 166, 174]
+                    } else {
+                        [255, 255, 255]
+                    },
+                ),
+            ] {
+                crate::labels::write(image, &self.font, text, [x, top as f32 + y], color);
+            }
+            // Reuse the center of the volume rail for the longer FPS track.
+            for (offset, src, len) in [(0, 80, 46), (46, 104, 44), (90, 104, 44), (134, 126, 46)] {
+                self.slice(
+                    image,
+                    "Dialog10",
+                    0,
+                    [src, 39, len, 12],
+                    [FPS_TRACK_X as i64 + offset, top + 265],
+                );
+            }
+            self.art(image, "Slider0", 0, frames.thumb() as i64, top + 253);
+            // The 5065 MusicSwitch covers the S baked into Dialog10. Move
+            // Sound six pixels into the blank space before its slider.
+            self.slice(
+                image,
+                "Dialog10",
+                0,
+                [229, 36, 6, 16],
+                [327 + 184, top + 36],
+            );
+            self.slice(
+                image,
+                "Dialog10",
+                0,
+                [184, 36, 45, 16],
+                [327 + 190, top + 36],
+            );
         }
         if self.panel == Some(Panel::Shortcuts) {
             let y = shift / 2;
@@ -353,20 +433,16 @@ impl View {
         }
         if self.inventory {
             self.art(image, "Dialog12", 0, 754, 0);
-            crate::labels::write(
-                image,
-                &self.font,
-                &balance_text(self.value(4)),
-                [874.0, 386.0],
-                [255, 255, 255],
-            );
-            crate::labels::write(
-                image,
-                &self.font,
-                &balance_text(self.value(30)),
-                [874.0, 420.0],
-                [255, 255, 255],
-            );
+            for (key, attribute) in [("153-1127", 4), ("153-1129", 30)] {
+                let r = self.rect(key);
+                self.panel_value(
+                    image,
+                    &balance_text(self.value(attribute)),
+                    [754. + r[0], r[1]],
+                    r[2],
+                    [255; 3],
+                );
+            }
         }
         let mut slot_background = image.clone();
         if let Some(background) = equipment_background.take() {

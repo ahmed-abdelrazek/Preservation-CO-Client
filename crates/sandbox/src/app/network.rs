@@ -16,18 +16,24 @@ impl App {
             .as_ref()
             .is_some_and(sandbox_net::state::Snapshot::is_ghost)
     }
-    /// The pointer is over the game world, not a window, dialog or the minimap.
+    /// The minimap image lets the scene beneath it receive pointer input.
     pub(super) fn pointer_in_world(&self) -> bool {
         (self.front.online || self.snapshot_preview())
             && self.world_ready
             && self.scene_under_cursor()
     }
     pub(super) fn scene_under_cursor(&self) -> bool {
-        !self.world_ui.pointer_captured() && self.drop_surface_under_cursor()
+        !self.world_ui.pointer_captured() && self.world_surface_under_cursor()
     }
-    // The HUD owns the drag until release. Only the destination needs
-    // to be uncovered when deciding if the gesture ended on the floor.
+    // Keep inventory drops off the minimap, even when its image passes clicks.
     pub(super) fn drop_surface_under_cursor(&self) -> bool {
+        self.world_surface_under_cursor()
+            && self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| !r.minimap_contains(self.cursor))
+    }
+    fn world_surface_under_cursor(&self) -> bool {
         let viewport = self.viewport();
         self.focused
             && !self.world_transfer
@@ -41,7 +47,7 @@ impl App {
             && self
                 .renderer
                 .as_ref()
-                .is_some_and(|r| !r.minimap_captured() && !r.minimap_contains(self.cursor))
+                .is_some_and(|r| !r.minimap_captured() && !r.minimap_button_at(self.cursor))
     }
     pub(super) fn poll_network(&mut self) {
         let events = self
@@ -206,7 +212,8 @@ impl App {
                     self.front.edited();
                     self.world_ready = false;
                     self.clear_movement_intents();
-                    self.npcs = npc::Scene::default();
+                    self.npcs.reset_for_map_transfer();
+                    self.human_look = Some(online_world::HumanLook::from_world(&world));
                     self.npc_dialog
                         .replace(&mut self.assets, sandbox_net::dialog::Snapshot::default());
                     let root = self.asset_root.clone();
@@ -368,7 +375,7 @@ impl App {
                         from: snapshot.destination(),
                         cells: Vec::new(),
                         running: false,
-                        durations: [Duration::from_millis(200); 4],
+                        durations: [Duration::from_millis(200).into(); 4],
                     })?;
                     check.handoff = Some(
                         serde_json::json!({"passes":gate.passes,"gpuComplete":gate.gpu_ready(),"barPresented":gate.bar_presented,"barComplete":self.front_view.loading_complete(),"npcsReady":self.npcs.ready(),"texturesIdle":renderer.assets_ready(),"warmupSeconds":gate.started.elapsed().as_secs_f64()}),
@@ -383,6 +390,8 @@ impl App {
                         "direct map transfer"
                     }
                 );
+                // Both forms stay warm across maps, even if neither was drawn here.
+                renderer.touch_textures(&self.npcs.actors.ghosts.texture_paths());
                 let freed = renderer.trim_textures(self.texture_floor);
                 if freed > 0 {
                     eprintln!("Released {freed} previous-map GPU textures");

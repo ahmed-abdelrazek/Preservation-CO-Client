@@ -147,8 +147,10 @@ impl App {
                 .expect("finished appearance job")
                 .join();
             if self.world_ui.status.as_ref().map(|s| s.appearance_revision)
-                == self.appearance_revision
+                != self.appearance_revision
             {
+                self.human_look = None;
+            } else {
                 match result {
                     Ok(Ok(appearance)) => {
                         self.character = appearance.character;
@@ -164,6 +166,7 @@ impl App {
                         }
                     }
                     _ => {
+                        self.human_look = None;
                         self.front.notice=Some("The server changed your appearance, but its assets could not be loaded.".into());
                         self.front.edited();
                     }
@@ -184,12 +187,45 @@ impl App {
                 location: movement.location,
             };
             let flags = status.attributes.get(&26).copied().unwrap_or(0);
-            let root = self.asset_root.clone();
+            let look = online_world::HumanLook::from_world(&world);
             self.appearance_revision = Some(status.appearance_revision);
-            self.appearance_job = Some(std::thread::spawn(move || {
-                online_world::Appearance::prepare_with_flags(&root, &world, flags)
-                    .map_err(|e| e.to_string())
-            }));
+            if self.human_look.as_ref() == Some(&look)
+                && (self.portrait_character.is_some() || matches!(self.character.body_id, 1..=4))
+                && let Some(ghost) = self.npcs.actors.ghosts.get(world.character.lookface, flags)
+            {
+                if self.character.body_id != ghost.character.body_id {
+                    let mut model = ghost.character.clone();
+                    model.name.clone_from(&world.character.name);
+                    let previous = std::mem::replace(&mut self.character, model);
+                    self.portrait_character.get_or_insert(previous);
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.reset_character();
+                    }
+                    if let Some(audio) = &mut self.audio {
+                        audio.apply(ghost.audio.clone());
+                    }
+                }
+            } else {
+                // Revive Here can arrive as attributes alone, without a World event.
+                // Show the matching portrait while the job refreshes audio and textures.
+                if look.can_restore_portrait(
+                    self.human_look.as_ref(),
+                    world.character.lookface,
+                    flags,
+                ) && let Some(human) = self.portrait_character.take()
+                {
+                    self.character = human;
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.reset_character();
+                    }
+                }
+                self.human_look = Some(look);
+                let root = self.asset_root.clone();
+                self.appearance_job = Some(std::thread::spawn(move || {
+                    online_world::Appearance::prepare_with_flags(&root, &world, flags)
+                        .map_err(|e| e.to_string())
+                }));
+            }
         }
         let health = status
             .attributes

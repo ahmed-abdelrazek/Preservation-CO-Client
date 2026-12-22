@@ -66,6 +66,25 @@ fn gear(slot: u8, kind: u32) -> packet::ItemInfo {
     packet::ItemInfo::decode(&b).unwrap()
 }
 #[test]
+fn detail_rows_use_native_order_repeat_two_handed_items_and_exclude_damage() {
+    let mut items = [1, 2, 3, 4, 5, 6, 7, 8].map(|slot| gear(slot, 410339));
+    items[4] = gear(5, 1050000);
+    items[2].raw[12] = 0;
+    assert_eq!(
+        equipment_rows(&items).map(|i| i.map_or(0, |i| i.slot)),
+        [1, 2, 6, 3, 4, 0, 8]
+    );
+    assert!(item_points(&items[2]).is_none());
+    assert_eq!(equipment(&items).quality, 20);
+    items[3] = gear(4, 500339);
+    assert_eq!(
+        equipment_rows(&items).map(|i| i.map_or(0, |i| i.slot)),
+        [1, 2, 6, 3, 4, 4, 8]
+    );
+    assert_eq!(equipment(&items).quality, 24);
+}
+
+#[test]
 fn native_components_count_equipment_and_doubling_without_bottle_or_arrows() {
     let mut s = fixture();
     s.items = vec![

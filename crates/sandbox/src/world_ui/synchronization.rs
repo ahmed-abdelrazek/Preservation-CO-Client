@@ -193,8 +193,9 @@ impl View {
                 || old.pk_mode != status.pk_mode
                 || old.social.score_rows != status.social.score_rows
                 || old.social.mentor_power != status.social.mentor_power
+                || old.social.guide.confirmed_share != status.social.guide.confirmed_share
                 || old.messages != status.messages
-                || old.system_notices != status.system_notices
+                || (!self.gpu_pointer && old.system_notices != status.system_notices)
                 || old.broadcasts != status.broadcasts
                 || old.whispers != status.whispers
                 || old.social.whisper_profiles != status.social.whisper_profiles
@@ -207,7 +208,11 @@ impl View {
             {
                 return true;
             }
-            if old.revision != status.revision && (self.inventory || self.panel.is_some()) {
+            if old.revision != status.revision
+                && (self.inventory
+                    || self.panel.is_some()
+                    || self.battle_power && self.power_page.is_some())
+            {
                 return true;
             }
             if (self.panel == Some(Panel::Status) || self.battle_power)
@@ -230,6 +235,11 @@ impl View {
                     && (old.character.name != status.character.name
                         || old.character.mate != status.character.mate)
         });
+        if self.power_page == Some(PowerPage::Other)
+            && sandbox_net::battle_power::other_bonus(&status) == 0
+        {
+            self.power_page = None;
+        }
         self.status = Some(status);
         if changed {
             self.revision = self.revision.wrapping_add(1);
@@ -262,11 +272,13 @@ impl View {
         self.bag = crate::inventory_slots::Slots::default();
         self.last_item_click = None;
         self.battle_power = false;
+        self.power_page = None;
         self.chat_after = 0;
         self.bank_focus = false;
         self.binding_edit = None;
         self.allocation = None;
         self.drop_confirmation = None;
+        self.notices = NoticeState::default();
         self.status = None;
         self.close();
         self.revision = self.revision.wrapping_add(1);
@@ -285,10 +297,31 @@ impl View {
             self.revision = self.revision.wrapping_add(1);
         }
     }
+    pub fn set_refresh_rate(&mut self, millihertz: Option<u32>) {
+        let hz = millihertz
+            .filter(|&rate| rate > 0)
+            .map(|rate| rate.saturating_add(500) / 1000);
+        if self.refresh_hz != hz {
+            self.refresh_hz = hz;
+            if self.panel == Some(Panel::Settings) {
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
+    }
+
     pub fn save(&self) -> Result<()> {
-        let bytes = serde_json::to_vec_pretty(
-            &serde_json::json!({"bindings":self.preferences.bindings,"music":self.preferences.music,"sound":self.preferences.sound,"full_shadow":self.preferences.full_shadow,"show_names":self.preferences.show_names,"counter":self.preferences.counter}),
-        )?;
+        let bytes = serde_json::to_vec_pretty(&serde_json::json!({
+            "bindings": self.preferences.bindings,
+            "vsync": self.preferences.frames.vsync,
+            "unlimited": self.preferences.frames.unlimited,
+            "fps_limit": FPS_CAPS[self.preferences.frames.index],
+            "music": self.preferences.music,
+            "music_enabled": self.preferences.music_enabled,
+            "sound": self.preferences.sound,
+            "full_shadow": self.preferences.full_shadow,
+            "show_names": self.preferences.show_names,
+            "counter": self.preferences.counter
+        }))?;
         std::fs::write(&self.prefs_path, bytes)?;
         Ok(())
     }

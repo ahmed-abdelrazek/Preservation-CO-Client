@@ -211,6 +211,28 @@ fn level_exp_updates_from_1017_and_matches_levexp_dat() {
 }
 
 #[test]
+fn proficiency_hints_follow_level_boundaries_and_fit_the_panel() {
+    let font = crate::labels::italic_font().unwrap();
+    for (level, hero, expected) in [
+        (0, 1, "Weapon proficiency can be increased."),
+        (11, 109, "You can increase it after level 100."),
+        (11, 110, "Weapon proficiency can be increased."),
+        (12, 119, "Attack +0%"),
+        (12, 120, "Weapon proficiency can be increased."),
+        (20, 130, "Attack +8%"),
+    ] {
+        let hint = proficiency_hint(level, hero);
+        assert_eq!(hint, expected);
+        let size = proficiency_hint_size(&font, &hint);
+        assert!((9.0..=12.0).contains(&size));
+        let mut row = RgbaImage::new(256, 18);
+        crate::labels::write_sized(&mut row, &font, &hint, [0., 0.], size, [255; 3]);
+        assert!(row.pixels().any(|p| p[3] != 0));
+        assert!(row.enumerate_pixels().all(|(x, _, p)| x < 174 || p[3] == 0));
+    }
+}
+
+#[test]
 fn weapon_proficiency_exp_formats_from_1025_and_1104() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     let mut assets = crate::assets::Assets::open(&root).expect("5065 assets");
@@ -282,4 +304,14 @@ fn weapon_proficiency_exp_formats_from_1025_and_1104() {
         format_proficiency_exp_line(0, proficiency_exp.get(&21).copied()),
         "EXP: --"
     );
+
+    prof_pkt[8..10].copy_from_slice(&4_u16.to_le_bytes());
+    state
+        .proficiency(sandbox_net::combat::Proficiency::decode(&prof_pkt).unwrap())
+        .unwrap();
+    let promoted = state.snapshot().unwrap();
+    assert!(promoted.revision > snap2.revision);
+    assert_eq!(promoted.proficiencies.len(), 1);
+    let weapon = &promoted.proficiencies[0];
+    assert_eq!((weapon.level, weapon.experience), (4, 0));
 }

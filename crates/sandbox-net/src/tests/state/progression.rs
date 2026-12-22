@@ -74,6 +74,8 @@ fn online_training_nobility_ko_counter_and_inspected_equipment_behave_natively()
     assert_eq!(s.online_training_points, 0);
 
     let kill_monster = crate::combat::Interaction {
+        swing: Default::default(),
+        server_swing: false,
         kind: 14,
         actor: 42,
         target: 400_100,
@@ -129,8 +131,18 @@ fn online_training_nobility_ko_counter_and_inspected_equipment_behave_natively()
     assert_eq!(slots.len(), 2);
     assert_eq!(slots[0].kind, 410009);
     assert_eq!(slots[1].slot, 3);
+    assert!(!s.refresh_inspection(99));
+    assert_eq!(s.inspected_equipment.as_ref().unwrap().items.len(), 2);
+    let revision = s.revision;
+    assert!(s.refresh_inspection(777));
+    let panel = s.inspected_equipment.as_ref().unwrap();
+    assert_eq!(panel.target_name, "Target");
+    assert!(panel.items.is_empty());
+    assert_ne!(s.revision, revision);
+    assert!(s.refresh_inspection(777));
     s.storage_clear();
     assert!(s.inspected_equipment.is_none());
+    assert!(!s.refresh_inspection(777));
 
     let ground_at = |id: u32, x: u16, y: u16| {
         let mut b = [0_u8; 20];

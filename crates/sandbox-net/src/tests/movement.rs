@@ -1,5 +1,101 @@
 use super::*;
 #[test]
+fn cyclone_halves_odd_intervals_before_counting_jump_and_walk_frames() {
+    let mut m = state();
+    let start = Instant::now();
+    let from = m.snapshot.unwrap().destination();
+    let to = [from[0] + 1, from[1]];
+    m.plan(Plan::Jump {
+        epoch: m.snapshot.unwrap().epoch,
+        from,
+        to,
+        duration: StepTiming::from_frames(25, 33),
+        facing: 6,
+    })
+    .unwrap();
+    m.set_status_flags(0x800000);
+    m.advance(start, 0).unwrap();
+    assert_eq!(
+        m.snapshot.unwrap().step.unwrap().duration,
+        Duration::from_millis(400)
+    );
+    m.plan(Plan::Route {
+        epoch: m.snapshot.unwrap().epoch,
+        from: to,
+        cells: vec![from],
+        running: false,
+        durations: [StepTiming::from_frames(15, 35); 4],
+    })
+    .unwrap();
+    assert!(
+        m.advance(start + Duration::from_millis(399), 399)
+            .unwrap()
+            .is_none()
+    );
+    m.advance(start + Duration::from_millis(400), 400).unwrap();
+    assert_eq!(
+        m.snapshot.unwrap().step.unwrap().duration,
+        Duration::from_millis(255)
+    );
+}
+
+#[test]
+fn player_stop_faces_once_after_a_sent_attack_but_internal_stops_stay_local() {
+    let mut m = state();
+    let now = Instant::now();
+    let stop = || Plan::Disengage { epoch: 0 };
+    m.plan(stop()).unwrap();
+    assert!(m.advance(now, 1).unwrap().is_none());
+    m.attack_sent();
+    m.face_attack_target(1002, 42, [101, 99]);
+    m.plan(Plan::Stop { epoch: 0 }).unwrap();
+    assert!(m.advance(now, 2).unwrap().is_none());
+    m.plan(Plan::Disengage { epoch: 1 }).unwrap();
+    assert!(m.advance(now, 3).unwrap().is_none());
+    m.plan(stop()).unwrap();
+    let a = Action::decode(&m.advance(now, 4).unwrap().unwrap()).unwrap();
+    assert_eq!((a.subtype, a.identity, a.data, a.facing), (79, 42, 0, 5));
+    assert_eq!([a.x, a.y], [100, 100]);
+    m.plan(stop()).unwrap();
+    assert!(m.advance(now, 5).unwrap().is_none());
+}
+
+#[test]
+fn movement_and_life_changes_discard_the_old_battle() {
+    let mut m = state();
+    let now = Instant::now();
+    m.attack_sent();
+    m.plan(route()).unwrap();
+    m.advance(now, 1).unwrap().unwrap();
+    let step = m.snapshot.unwrap().step.unwrap();
+    m.plan(Plan::Disengage { epoch: 0 }).unwrap();
+    assert!(m.advance(now, 2).unwrap().is_none());
+    assert_eq!(m.snapshot.unwrap().step.unwrap().to, step.to);
+    assert!(m.advance(now + step.duration, 3).unwrap().is_none());
+    m.attack_sent();
+    m.update_life(Life::Fallen);
+    m.update_life(Life::Alive);
+    let epoch = m.snapshot.unwrap().epoch;
+    m.plan(Plan::Disengage { epoch }).unwrap();
+    assert!(m.advance(now + step.duration, 4).unwrap().is_none());
+}
+
+#[test]
+fn confirmed_attack_turn_survives_death_without_sending_a_face_request() {
+    let mut m = state();
+    m.face_attack_target(1002, 42, [101, 99]);
+    assert_eq!(m.snapshot.unwrap().location.facing, 5);
+    assert!(m.advance(Instant::now(), 1).unwrap().is_none());
+    m.face_attack_target(1002, 42, [100, 100]);
+    m.face_attack_target(1002, 43, [100, 101]);
+    m.face_attack_target(1038, 42, [100, 101]);
+    assert_eq!(m.snapshot.unwrap().location.facing, 5);
+    m.update_life(Life::Fallen);
+    m.face_attack_target(1002, 42, [100, 101]);
+    assert_eq!(m.snapshot.unwrap().location.facing, 5);
+}
+
+#[test]
 fn death_invalidates_unsent_steps_and_ghost_walks_only_until_revived() {
     let mut m = state();
     let now = Instant::now();
@@ -16,7 +112,7 @@ fn death_invalidates_unsent_steps_and_ghost_walks_only_until_revived() {
         epoch,
         from: sent.to,
         to: [104, 100],
-        duration: Duration::from_millis(200),
+        duration: Duration::from_millis(200).into(),
         facing: 1,
     })
     .unwrap();
@@ -26,7 +122,7 @@ fn death_invalidates_unsent_steps_and_ghost_walks_only_until_revived() {
         from: sent.to,
         cells: vec![[102, 100], [103, 100]],
         running: true,
-        durations: [Duration::from_millis(200); 4],
+        durations: [Duration::from_millis(200).into(); 4],
     })
     .unwrap();
     m.update_life(Life::received(980_001_003, 0x420));
@@ -67,6 +163,22 @@ fn booth_acceptance_stops_routes_and_sits_once() {
     assert_eq!((turn.subtype, turn.facing), (79, 2));
     assert_eq!(m.snapshot.unwrap().social.unwrap().started, pose);
     m.vending(None, 6);
+    assert_eq!(m.snapshot.unwrap().social.unwrap().started, pose);
+    assert!(m.advance(now, 4).unwrap().is_none());
+    let mut walk = route();
+    if let Plan::Route { epoch, .. } = &mut walk {
+        *epoch = m.snapshot.unwrap().epoch;
+    }
+    m.plan(walk).unwrap();
+    assert!(m.advance(now, 5).unwrap().is_some());
+    assert!(m.snapshot.unwrap().social.is_none());
+}
+#[test]
+fn closing_before_the_sit_is_sent_cancels_it() {
+    let mut m = state();
+    m.vending(Some(100), 6);
+    m.vending(None, 6);
+    assert!(m.advance(Instant::now(), 1).unwrap().is_none());
     assert!(m.snapshot.unwrap().social.is_none());
 }
 #[test]
@@ -94,7 +206,7 @@ fn social_action_finishes_a_step_and_its_own_echo_does_not_restart_it() {
         from,
         cells: vec![[from[0] + 1, from[1]]],
         running: true,
-        durations: [Duration::from_millis(200); 4],
+        durations: [Duration::from_millis(200).into(); 4],
     })
     .unwrap();
     m.advance(step.started + step.duration, 5).unwrap();
@@ -195,7 +307,7 @@ fn route() -> Plan {
         from: [100, 100],
         cells: vec![[101, 100], [102, 100], [103, 100]],
         running: true,
-        durations: [Duration::from_millis(200); 4],
+        durations: [Duration::from_millis(200).into(); 4],
     }
 }
 #[test]
@@ -270,6 +382,30 @@ fn correction_cancels_routes_invalidates_old_intents_and_acknowledges_native_coo
     );
 }
 #[test]
+fn jump_range_matches_native_rounded_distance_before_sending() {
+    for (to, allowed) in [
+        ([116, 104], true),
+        ([84, 96], true),
+        ([116, 105], false),
+        ([117, 100], false),
+        ([100, 100], false),
+        ([u16::MAX; 2], false),
+    ] {
+        let mut m = state();
+        let result = m.plan(Plan::Jump {
+            epoch: 0,
+            from: [100, 100],
+            to,
+            duration: Duration::from_millis(500).into(),
+            facing: 6,
+        });
+        assert_eq!(result.is_ok(), allowed, "{to:?}");
+        assert_eq!(m.advance(Instant::now(), 123).unwrap().is_some(), allowed);
+    }
+    assert!(!in_jump_range([i32::MIN; 2], [i32::MAX; 2]));
+}
+
+#[test]
 fn jump_uses_packed_destination_and_origin_fields_and_echo_does_not_replay_it() {
     let start = Instant::now();
     let mut state = state();
@@ -278,7 +414,7 @@ fn jump_uses_packed_destination_and_origin_fields_and_echo_does_not_replay_it() 
             epoch: 0,
             from: [100, 100],
             to: [102, 103],
-            duration: Duration::from_millis(500),
+            duration: Duration::from_millis(500).into(),
             facing: 7,
         })
         .unwrap();
@@ -301,7 +437,7 @@ fn jump_uses_packed_destination_and_origin_fields_and_echo_does_not_replay_it() 
             epoch: 0,
             from: [0, 0],
             to: [65535, 65535],
-            duration: Duration::from_secs(1),
+            duration: Duration::from_secs(1).into(),
             facing: 0
         }
         .validate()
@@ -333,7 +469,7 @@ fn small_polling_delays_preserve_step_deadlines_and_history_without_catchup_burs
         from: [100, 100],
         cells: vec![[101, 100], [102, 100], [103, 100]],
         running: true,
-        durations: [Duration::from_millis(5); 4],
+        durations: [Duration::from_millis(5).into(); 4],
     })
     .unwrap();
     tiny.advance(start, 0).unwrap();

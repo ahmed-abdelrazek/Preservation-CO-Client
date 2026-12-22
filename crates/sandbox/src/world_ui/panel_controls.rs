@@ -106,15 +106,30 @@ impl View {
                     (Action::Furniture, "138-1082", "Button108"),
                     (Action::Name, "138-1083", "Check100"),
                     (Action::Counter, "138-1087", "Check101"),
+                    (Action::MusicSwitch, "138-1566", "MusicSwitch"),
                 ] {
                     let mut r = self.rect(key);
                     r[0] += 327.0;
                     r[1] += 237.0 + (self.height - 768) as f32 * 0.5;
+                    if matches!(action, Action::Help | Action::Close) {
+                        r[1] += DISPLAY_ROWS as f32;
+                    }
                     b.push((action, r, art));
                 }
                 let y = 265.0 + (self.height - 768) as f32 * 0.5;
                 b.push((Action::Music, [407.0, y, 92.0, 36.0], ""));
                 b.push((Action::Sound, [563.0, y, 92.0, 36.0], ""));
+                b.push((Action::Vsync, [361., y + 207., 83., 18.], "MusicSwitch"));
+                b.push((
+                    Action::Unlimited,
+                    [563., y + 207., 100., 18.],
+                    "MusicSwitch",
+                ));
+                b.push((
+                    Action::FpsLimit,
+                    [FPS_TRACK_X, y + 225., FPS_TRAVEL + 12., 36.],
+                    "",
+                ));
             }
             Some(Panel::Shortcuts) => {
                 let y = (self.height - 768) as f32 * 0.5;

@@ -53,9 +53,11 @@ struct AutoPathState {
     target: world_ui::AutoPathTarget,
     goal: [i32; 2],
     remaining: Vec<[u16; 2]>,
+    chunk_end: [u16; 2],
     last_epoch: u64,
 }
 struct App {
+    human_look: Option<online_world::HumanLook>,
     appearance_revision: Option<u64>,
     appearance_job:
         Option<std::thread::JoinHandle<std::result::Result<online_world::Appearance, String>>>,
@@ -104,7 +106,6 @@ struct App {
     clock: simulation_clock::SimulationClock,
     previous_pose: movement::Pose,
     focused: bool,
-    fps_limit: Option<u32>,
     next_redraw: Instant,
     frame_stats: FrameStats,
     error: Option<String>,

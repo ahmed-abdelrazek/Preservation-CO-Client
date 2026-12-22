@@ -143,11 +143,42 @@ impl Renderer {
                 let anchor = [ground[0], ground[1] - 72.0 - player.height * 0.5];
                 self.draw_overlay_effect(assets, &name, started, looping, anchor, &mut ui);
             }
+            // Native 0x4a8a52 draws XpBlock before the active CountK glyphs.
+            if let Some((frame, blocks)) = self.hud_xp_blocks.clone()
+                && let Some(texture) = self.textures.id(&format!("@xp-block/{frame}"))
+            {
+                for r in blocks {
+                    let vertices = self.push_quad([r[0], r[1]], [r[2], r[3]], viewport);
+                    ui.push(Draw {
+                        texture,
+                        vertices,
+                        depth_test: false,
+                        depth_write: false,
+                        depth_group: 0,
+                        scissor: None,
+                        blend: Blend::Alpha,
+                    });
+                }
+            }
             self.draw_kill_counter(assets, ground, player.height, &mut ui);
             if let Some(hud_id) = self.textures.id("@hud") {
                 let vertices = self.push_quad([rect[0], rect[1]], [rect[2], rect[3]], viewport);
                 ui.push(Draw {
                     texture: hud_id,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
+            if let Some((_, height)) = &self.hud_notices
+                && let Some(texture) = self.textures.id("@hud-notices")
+            {
+                let vertices = self.push_quad([rect[0], rect[1]], [rect[2], *height], viewport);
+                ui.push(Draw {
+                    texture,
                     vertices,
                     depth_test: false,
                     depth_write: false,
@@ -217,22 +248,6 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
-            if let Some((frame, blocks)) = self.hud_xp_blocks.clone()
-                && let Some(texture) = self.textures.id(&format!("@xp-block/{frame}"))
-            {
-                for r in blocks {
-                    let vertices = self.push_quad([r[0], r[1]], [r[2], r[3]], viewport);
-                    ui.push(Draw {
-                        texture,
-                        vertices,
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
-                }
-            }
             if let Some((r, index)) = self.hud_xp_bar
                 && let Some(texture) = self.textures.id("@xp-bar")
             {
@@ -250,7 +265,10 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
+            // 0x4db4ec projects the fire effect through the scene, unlike the XP blocks.
+            let fire_start = self.scratch.arena.len();
             self.draw_xp_fire(assets, scene, &mut ui);
+            self.zoom_since(fire_start);
             if let Some((name, started)) = self.region_banner.clone() {
                 let anchor = [viewport[0] * 0.5, viewport[1] * 0.48];
                 self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);

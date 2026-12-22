@@ -398,6 +398,90 @@ fn team_auto_modes_respect_role_capacity_and_cooldown() {
 }
 
 #[test]
+fn recruitment_uses_visibility_order_and_defers_overflow() {
+    use std::time::{Duration, Instant};
+    for invite in [false, true] {
+        let s = fixture_session([200, 200]);
+        let mut state = s.state.lock().unwrap();
+        let mut entities = s.entities.lock().unwrap();
+        if invite {
+            state.apply_team(
+                crate::team::TeamPacket {
+                    action: 0,
+                    player_id: 0,
+                },
+                None,
+            );
+        }
+        state.set_team_auto(invite, true);
+        for id in [
+            1_000_006, 1_000_003, 1_000_001, 1_000_005, 1_000_002, 1_000_004,
+        ] {
+            let bytes = crate::actors::tests::spawn_packet(id);
+            entities
+                .spawn(crate::actors::Spawn::decode(&bytes).unwrap())
+                .unwrap();
+            if id == 1_000_002 {
+                entities.actor_team(id, id, 5);
+            } else if !invite {
+                entities.actor_team(id, id, 1);
+            }
+        }
+        let start = Instant::now();
+        let mut scan = |now| {
+            let due = state.team_scan_due(now).unwrap();
+            state.auto_requests(now, due, entities.team_candidates())
+        };
+        let request = |id| crate::team::TeamPacket::encode(if invite { 4 } else { 1 }, id);
+        assert_eq!(
+            scan(start),
+            [1_000_006, 1_000_003, 1_000_001, 1_000_005].map(request)
+        );
+        assert_eq!(scan(start + Duration::from_secs(30)), [request(1_000_004)]);
+    }
+}
+
+#[test]
+fn recruitment_rescans_at_thirty_seconds_and_retries_each_target_at_sixty() {
+    use std::time::{Duration, Instant};
+    for invite in [false, true] {
+        let s = fixture_session([300, 400]);
+        let mut state = s.state.lock().unwrap();
+        if invite {
+            state.apply_team(
+                crate::team::TeamPacket {
+                    action: 0,
+                    player_id: 0,
+                },
+                None,
+            );
+        }
+        state.set_team_auto(invite, true);
+        let candidate = |id| if invite { (id, 0, 0) } else { (id, id, 1) };
+        let request = |id| crate::team::TeamPacket::encode(if invite { 4 } else { 1 }, id);
+        let start = Instant::now();
+        let first = state.team_scan_due(start).unwrap();
+        assert_eq!(
+            state.auto_requests(start, first, std::iter::once(candidate(51))),
+            [request(51)]
+        );
+        for (seconds, eligible) in [(30, 52), (60, 51), (90, 52)] {
+            let now = start + Duration::from_secs(seconds);
+            assert!(
+                state
+                    .team_scan_due(now - Duration::from_millis(1))
+                    .is_none()
+            );
+            let scan = state.team_scan_due(now).unwrap();
+            assert_eq!(
+                state.auto_requests(now, scan, [51, 52].into_iter().map(candidate)),
+                [request(eligible)]
+            );
+        }
+    }
+}
+
+#[test]
 fn team_requests_wait_for_membership_and_recheck_prompts() {
     use crate::team::{TeamMember, TeamMemberPacket, TeamPacket};
     let s = fixture_session([300, 400]);
@@ -515,4 +599,44 @@ fn stale_partner_and_crafting_actions_never_queue() {
     assert!(s.enchant_item(77, 88).is_err());
     assert!(s.fuse_items(1, &[77]).is_err());
     assert!(s.commands.lock().unwrap().is_empty());
+}
+#[test]
+fn confirmed_death_clears_only_the_victims_team_hp_until_updated() {
+    let s = fixture_session([300, 400]);
+    let mut state = s.state.lock().unwrap();
+    let captain = 1_000_001u32;
+    state.apply_team_members(crate::team::TeamMemberPacket {
+        action: 0,
+        members: vec![crate::team::TeamMember {
+            name: "Captain".into(),
+            identity: captain,
+            lookface: 1003,
+            hp: 3,
+            max_hp: 93,
+        }],
+    });
+    let attack = crate::combat::attack(415145, captain, [74, 76]).unwrap();
+    let mut hit = crate::combat::Interaction::decode(&attack).unwrap();
+    state.combat(&hit);
+    assert_eq!(state.snapshot().unwrap().team.members[0].hp, 3);
+    hit.kind = 14;
+    hit.target = captain + 1;
+    state.combat(&hit);
+    assert_eq!(state.snapshot().unwrap().team.members[0].hp, 3);
+    hit.target = captain;
+    let revision = state.snapshot().unwrap().revision;
+    state.combat(&hit);
+    assert_ne!(state.snapshot().unwrap().revision, revision);
+    assert_eq!(state.snapshot().unwrap().team.members[0].hp, 0);
+    assert_eq!(state.snapshot().unwrap().team.members[0].max_hp, 93);
+    assert_eq!(state.snapshot().unwrap().character.health, 100);
+
+    let mut hp = [0; 36];
+    hp[..2].copy_from_slice(&36u16.to_le_bytes());
+    hp[2..4].copy_from_slice(&1017u16.to_le_bytes());
+    hp[4..8].copy_from_slice(&captain.to_le_bytes());
+    hp[8] = 1;
+    hp[16] = 93;
+    state.receive(&hp).unwrap();
+    assert_eq!(state.snapshot().unwrap().team.members[0].hp, 93);
 }

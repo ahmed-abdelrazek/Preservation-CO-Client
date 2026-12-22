@@ -49,7 +49,7 @@ impl Nobility {
         }))
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Components {
     pub level: u32,
     pub rebirth: u32,
@@ -74,47 +74,63 @@ pub fn calculate(state: &Snapshot) -> Components {
     let mut value = equipment(&state.items);
     value.level = u32::from(state.character.level);
     value.rebirth = state.attributes.get(&23).copied().unwrap_or(0).min(2) as u32 * 5;
-    value.other = state.nobility.as_ref().map_or(0, |n| n.bonus);
+    value.other = other_bonus(state);
     value
 }
+
+pub fn other_bonus(state: &Snapshot) -> u32 {
+    state.nobility.as_ref().map_or(0, |n| n.bonus) + state.social.guide.confirmed_share.unwrap_or(0)
+}
+/// Dialog 287 order, including the second copy of a two-hand weapon (0x4145ef).
+pub fn equipment_rows(items: &[packet::ItemInfo]) -> [Option<&packet::ItemInfo>; 7] {
+    let mut rows = [None; 7];
+    for item in items {
+        let row = match item.slot {
+            1 => 0,
+            2 => 1,
+            6 => 2,
+            3 => 3,
+            4 => 4,
+            5 => 5,
+            8 => 6,
+            _ => continue,
+        };
+        if item.kind / 10000 != 105 {
+            rows[row] = Some(item);
+        }
+    }
+    if rows[4].is_some_and(|i| i.kind / 1000 == 421 || i.kind / 100000 == 5) {
+        rows[5] = rows[4];
+    }
+    rows
+}
+
+pub fn item_points(item: &packet::ItemInfo) -> Option<Components> {
+    if u16::from_le_bytes([item.raw[12], item.raw[13]]) == 0 {
+        return None;
+    }
+    let gems = [item.raw[24], item.raw[25]];
+    Some(Components {
+        quality: (item.kind % 10).saturating_sub(5),
+        sockets: gems.iter().filter(|&&v| v != 0).count() as u32,
+        gems: gems.iter().filter(|&&v| v % 10 == 3).count() as u32,
+        upgrades: u32::from(item.raw[28]),
+        ..Default::default()
+    })
+}
+
 /// Item contributions only, safe to use for an inspected character.
 pub fn equipment(items: &[packet::ItemInfo]) -> Components {
-    let mut value = Components {
-        level: 0,
-        rebirth: 0,
-        quality: 0,
-        sockets: 0,
-        gems: 0,
-        upgrades: 0,
-        other: 0,
-    };
-    // 0x4152cd: backsword (421xxx); sort 5: two-handed weapons/bows.
-    let double = items
-        .iter()
-        .any(|i| i.slot == 4 && (i.kind / 1000 == 421 || i.kind / 100000 == 5));
-    for item in items
-        .iter()
-        .filter(|i| (1..=8).contains(&i.slot) && i.slot != 7)
+    let mut value = Components::default();
+    for points in equipment_rows(items)
+        .into_iter()
+        .flatten()
+        .filter_map(item_points)
     {
-        if item.slot == 5 && double
-            || item.kind / 10000 == 105
-            || u16::from_le_bytes([item.raw[12], item.raw[13]]) == 0
-        {
-            continue;
-        }
-        let multiplier = if item.slot == 4 && double { 2 } else { 1 };
-        value.quality += match item.kind % 10 {
-            6 => 1,
-            7 => 2,
-            8 => 3,
-            9 => 4,
-            _ => 0,
-        } * multiplier;
-        for gem in [item.raw[24], item.raw[25]] {
-            value.sockets += u32::from(gem != 0) * multiplier;
-            value.gems += u32::from(gem % 10 == 3) * multiplier;
-        }
-        value.upgrades += u32::from(item.raw[28]) * multiplier;
+        value.quality += points.quality;
+        value.sockets += points.sockets;
+        value.gems += points.gems;
+        value.upgrades += points.upgrades;
     }
     value
 }

@@ -319,12 +319,19 @@ impl State {
                         .and_then(|previous| previous.name.clone())
                 });
         }
-        let missing = guild.name.is_none().then_some(guild.identity);
+        // Spawns, friend profiles and membership may all precede the same
+        // 1015 reply. Keep a slot for the hero even at the peer query cap.
+        let id = guild.identity;
+        let joining = self.guild.as_ref().is_none_or(|g| g.identity != id);
+        let query = (guild.name.is_none()
+            && !self.guild_queries.contains(&id)
+            && (self.request_guild_name(id) || joining))
+            .then_some(id);
         if self.guild.as_ref() != Some(&guild) {
             self.guild = Some(guild);
             self.revision = self.revision.wrapping_add(1);
         }
-        missing
+        query
     }
     /// Caches a server-supplied guild name (`1015` subtype `3`/`21`/`22`,
     /// `MsgServer.exe 0x481491 -> 0x47620d`) and updates the active hero guild.

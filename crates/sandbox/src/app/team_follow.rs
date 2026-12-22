@@ -1,5 +1,23 @@
 use super::*;
 
+// Clip the actual route, including detours through entrances on the way to a safe goal.
+pub(super) fn stop_before_portals(
+    cells: &mut Vec<[u16; 2]>,
+    portals: &[sandbox_data::map::MapPortal],
+) {
+    for portal in portals {
+        let (Ok(x), Ok(y)) = (u16::try_from(portal.x), u16::try_from(portal.y)) else {
+            continue;
+        };
+        if let Some(index) = cells
+            .iter()
+            .position(|&cell| sandbox_net::portals::in_range(cell, [x, y]))
+        {
+            cells.truncate(index);
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Follow {
     Lost,
@@ -134,13 +152,30 @@ impl App {
                     formation_goal(m.destination(), c, target, |p| self.map.walkable(p))
                 });
                 if let Some(goal) = goal.filter(|p| *p != m.destination().map(i32::from)) {
-                    self.move_online_to(goal, false);
+                    self.follow_online_to(goal);
                 } else if self.online_goal.take().is_some() {
                     session.stop();
                 }
             }
         }
     }
+}
+
+#[test]
+fn follow_stops_before_the_first_entrance_even_when_the_goal_is_safe() {
+    use sandbox_data::map::MapPortal;
+    let portal = |x| MapPortal { x, y: 10, index: 0 };
+    let mut cells = (5..=18).map(|x| [x, 9]).collect();
+    stop_before_portals(&mut cells, &[portal(15), portal(10)]);
+    assert_eq!(cells, [[5, 9], [6, 9], [7, 9], [8, 9]]);
+
+    let mut next = vec![[9, 9], [10, 10]];
+    stop_before_portals(&mut next, &[portal(10)]);
+    assert!(next.is_empty());
+
+    let mut safe = vec![[0, 10], [1, 10], [2, 10]];
+    stop_before_portals(&mut safe, &[portal(-1), portal(65536), portal(4)]);
+    assert_eq!(safe, [[0, 10], [1, 10], [2, 10]]);
 }
 
 #[test]

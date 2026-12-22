@@ -1,4 +1,28 @@
 use super::*;
+
+const XP_SYMBOL_HEIGHT: f32 = 96.0;
+const XP_SYMBOL_LIFT: f32 = 7.0;
+
+// Conquer 0x4b79b0 places the bitmap in screen space. The digit effect
+// has its own world-space anchor and follows scene magnification.
+fn ko_positions(ground: [f32; 2], height: f32, size: [f32; 2], zoom: f32) -> ([f32; 2], [f32; 2]) {
+    let x = ground[0] - (size[0] * 4.0 / 3.0).floor();
+    let y = ground[1] - height - 140.0;
+    let emblem = [x, y - (size[1] * 0.5).floor()];
+    let digits = [
+        ground[0] + (x + 2.0 * size[0] - ground[0]) * zoom,
+        ground[1] - (height + 151.0) * zoom,
+    ];
+    (emblem, digits)
+}
+
+#[test]
+fn ko_zoom_scales_the_digits_around_the_hero_and_keeps_the_emblem_fixed() {
+    let layout = |zoom| ko_positions([512.0, 384.0], 0.0, [42.0, 21.0], zoom);
+    assert_eq!(layout(1.0), ([456.0, 234.0], [540.0, 233.0]));
+    assert_eq!(layout(2.0), ([456.0, 234.0], [568.0, 82.0]));
+}
+
 impl Renderer {
     pub(super) fn counter_glyph(
         &mut self,
@@ -120,6 +144,7 @@ impl Renderer {
                     }
                 })
                 .unwrap_or(1.0);
+            let counter_start = self.scratch.arena.len();
             let glyphs: Vec<char> = xp_count
                 .to_string()
                 .chars()
@@ -132,14 +157,14 @@ impl Renderer {
                     red: true,
                     tint: None,
                     digit_h: 82.0 * pop,
-                    z_h: 96.0 * pop,
+                    z_h: XP_SYMBOL_HEIGHT * pop,
                     spacing: -3.0 * pop,
                 },
             ) {
                 let mut x = (viewport[0] - total_w - 22.0).max(8.0);
                 let y = (viewport[1] - 178.0).max(8.0);
                 for (texture, size, is_z) in items {
-                    let dy = if is_z { -7.0 * pop } else { 0.0 };
+                    let dy = if is_z { -XP_SYMBOL_LIFT * pop } else { 0.0 };
                     let vertices = self.push_quad([x, y + dy], size, viewport);
                     draws.push(Draw {
                         texture,
@@ -153,17 +178,17 @@ impl Renderer {
                     x += size[0] - 3.0 * pop;
                 }
             }
+            // CountK follows scene zoom. The emblem and digits have separate anchors.
+            self.zoom_since(counter_start);
             // Native 0x4b79b0: above hero shows Ko emblem + zero-padded green (Cyclone) or red (Superman) digits.
             let zoom = self.zoom.factor();
-            let anchor_x = self.zoom_anchor[0] + (player_ground[0] - self.zoom_anchor[0]) * zoom;
-            let anchor_y = self.zoom_anchor[1] + (player_ground[1] - self.zoom_anchor[1]) * zoom;
-            if let Some((emblem_id, emblem_size)) = self.ko_emblem(assets) {
-                let ko_size = [emblem_size[0] * (2.0 / 3.0), emblem_size[1] * (2.0 / 3.0)];
-                let ko_x = (anchor_x - ko_size[0] * 0.95)
-                    .clamp(8.0, (viewport[0] - ko_size[0] - 8.0).max(8.0));
-                let ko_y = (anchor_y - (player_height + 100.0) * zoom - ko_size[1] * 0.5)
-                    .clamp(8.0, (viewport[1] - 150.0).max(8.0));
-                let vertices = self.push_quad([ko_x, ko_y], ko_size, viewport);
+            let emblem = self.ko_emblem(assets);
+            let ko_size = emblem
+                .map(|(_, size)| size.map(|v| (v * 2.0 / 3.0).floor()))
+                .unwrap_or([42.0, 21.0]);
+            let (origin, center) = ko_positions(player_ground, player_height, ko_size, zoom);
+            if let Some((emblem_id, _)) = emblem {
+                let vertices = self.push_quad(origin, ko_size, viewport);
                 draws.push(Draw {
                     texture: emblem_id,
                     vertices,
@@ -186,15 +211,13 @@ impl Renderer {
                 CounterRunStyle {
                     red: false,
                     tint,
-                    digit_h: 34.0,
-                    z_h: 34.0,
-                    spacing: -1.5,
+                    digit_h: 34.0 * zoom,
+                    z_h: 34.0 * zoom,
+                    spacing: -1.5 * zoom,
                 },
             ) {
-                let mut x =
-                    (anchor_x - total_w * 0.5).clamp(8.0, (viewport[0] - total_w - 8.0).max(8.0));
-                let y = (anchor_y - (player_height + 126.0) * zoom)
-                    .clamp(8.0, (viewport[1] - 150.0).max(8.0));
+                let mut x = center[0] - total_w * 0.5;
+                let y = center[1] - 17.0 * zoom;
                 for (texture, size, _) in items {
                     let vertices = self.push_quad([x, y], size, viewport);
                     draws.push(Draw {
@@ -206,7 +229,7 @@ impl Renderer {
                         scissor: None,
                         blend: Blend::Alpha,
                     });
-                    x += size[0] - 1.5;
+                    x += size[0] - 1.5 * zoom;
                 }
             }
             return;

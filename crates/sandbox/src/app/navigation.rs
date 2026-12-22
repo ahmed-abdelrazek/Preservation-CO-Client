@@ -1,4 +1,12 @@
 use super::*;
+
+#[derive(PartialEq)]
+enum OnlineMove {
+    Walk,
+    Jump,
+    TeamFollow,
+}
+
 impl App {
     pub(super) fn draw_front(&mut self, event_loop: &ActiveEventLoop) {
         if self
@@ -279,15 +287,31 @@ impl App {
     }
 
     pub(super) fn preview_jump(&mut self, target: [i32; 2]) {
-        if let Err(message) =
-            self.player
-                .jump(&self.map, target, self.character.duration(Action::Jump))
+        if let Err(message) = self
+            .player
+            .jump(&self.map, target, self.character.jump_clip())
         {
             self.held = false;
             self.world_ui.push_local_notice(message.into());
         }
     }
     pub(super) fn move_online_to(&mut self, target: [i32; 2], jump: bool) {
+        self.plan_online_move(
+            target,
+            if jump {
+                OnlineMove::Jump
+            } else {
+                OnlineMove::Walk
+            },
+        );
+    }
+
+    pub(super) fn follow_online_to(&mut self, target: [i32; 2]) {
+        self.plan_online_move(target, OnlineMove::TeamFollow);
+    }
+
+    fn plan_online_move(&mut self, target: [i32; 2], mode: OnlineMove) {
+        let jump = mode == OnlineMove::Jump;
         self.pending_booth = None;
         self.pending_pickup = None;
         if !jump {
@@ -337,7 +361,9 @@ impl App {
                 if target == from.map(i32::from) {
                     return;
                 }
-                let to = match movement::network_jump(&self.map, from, target) {
+                let to = match movement::network_jump(&self.map, from, target).and_then(|to| {
+                    movement::check_jump_occupants(to, self.npcs.actors.records.values())
+                }) {
                     Ok(to) => to,
                     Err(message) => {
                         self.held = false;
@@ -345,31 +371,39 @@ impl App {
                         return;
                     }
                 };
-                let motion = motion_math::jump_motion(
-                    from.map(f32::from),
-                    to.map(f32::from),
-                    self.character.duration(Action::Jump),
-                );
+                let duration = self
+                    .character
+                    .jump_clip()
+                    .timing(from.map(f32::from), to.map(f32::from));
                 sandbox_net::movement::Plan::Jump {
                     epoch: snapshot.epoch,
                     from,
                     to,
-                    duration: motion.duration,
+                    duration,
                     facing: u16::from(motion_math::direction_towards(
                         from.map(f32::from),
                         to.map(f32::from),
                     )),
                 }
             } else {
-                let Some(cells) = movement::network_route(&self.map, from, target) else {
+                let Some(mut cells) = movement::network_route(&self.map, from, target) else {
                     return;
                 };
+                if mode == OnlineMove::TeamFollow {
+                    team_follow::stop_before_portals(&mut cells, &self.map.data.portals);
+                    if cells.is_empty() {
+                        session.stop();
+                        self.online_goal = None;
+                        self.world_ui.social_ui.team_follow = None;
+                        return;
+                    }
+                }
                 sandbox_net::movement::Plan::Route {
                     epoch: snapshot.epoch,
                     from,
                     cells,
                     running,
-                    durations: self.character.step_durations(),
+                    durations: self.character.step_timings(),
                 }
             };
             match session.plan(plan) {

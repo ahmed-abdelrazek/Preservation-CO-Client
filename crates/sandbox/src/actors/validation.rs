@@ -163,10 +163,8 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
     let catalog = crate::weapon_effects::Catalog::load(assets)?;
     let textures = sandbox_data::ini::IdPathCatalog::parse(&assets.read("ini/3dtexture.ini")?);
     let mut effects = Vec::new();
-    for name in [
+    let gem_effects = [
         "goldendragon",
-        "dragonhate",
-        "reddragon",
         "phoenix",
         "fastflash",
         "rainbow",
@@ -174,6 +172,10 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
         "purpleray",
         "moon",
         "recovery",
+    ];
+    for name in gem_effects.into_iter().chain([
+        "dragonhate",
+        "reddragon",
         "Aegis4",
         "zf2-e250",
         "zf2-e001",
@@ -184,7 +186,9 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
         "flysword6",
         "ballblast1",
         crate::xp_timer::FIRE_EFFECT,
-    ] {
+    ]) {
+        let required =
+            gem_effects.contains(&name) || ["zf2-e250", "zf2-e001", "SuperXp-3"].contains(&name);
         let check = (|| -> crate::assets::Result<_> {
             let effect =
                 crate::character::CoolEffect::load(assets, &catalog, &textures, name.into())?;
@@ -192,11 +196,16 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
                 assets.image(&part.texture)?;
             }
             // Sampled geometry extent at half duration, to place screen-anchored effects.
-            let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-            for (frame, seconds) in [0., effect.duration * 0.5, (effect.duration - 0.001).max(0.)]
-                .into_iter()
-                .enumerate()
-            {
+            let mut bounds = None;
+            let mut visible = Vec::new();
+            let standard = [0., effect.duration * 0.5, (effect.duration - 0.001).max(0.)];
+            // A short opacity window can fall entirely between the three fixed samples.
+            let extra = (0..64).map(|i| effect.duration * (i as f32 + 0.5) / 64.);
+            for (frame, seconds) in standard.into_iter().chain(extra).enumerate() {
+                let fallback = frame >= standard.len();
+                if fallback && !visible.is_empty() {
+                    break;
+                }
                 let mut batches = crate::world_effects::Model::sample_parts(
                     &effect.parts,
                     &effect.particles,
@@ -215,15 +224,22 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
                 {
                     return Err("Invalid standalone effect geometry".into());
                 }
+                if fallback && batches.iter().all(|b| b.vertices.is_empty()) {
+                    continue;
+                }
                 if frame == 1 {
-                    for (p, _, _) in batches.iter().flat_map(|b| &b.vertices) {
-                        bounds = [
-                            bounds[0].min(p[0]),
-                            bounds[1].min(p[1]),
-                            bounds[2].max(p[0]),
-                            bounds[3].max(p[1]),
-                        ];
-                    }
+                    bounds = batches
+                        .iter()
+                        .flat_map(|b| &b.vertices)
+                        .map(|(p, _, _)| [p[0], p[1], p[0], p[1]])
+                        .reduce(|a, b| {
+                            [
+                                a[0].min(b[0]),
+                                a[1].min(b[1]),
+                                a[2].max(b[2]),
+                                a[3].max(b[3]),
+                            ]
+                        });
                 }
                 for batch in &mut batches {
                     for (p, _, _) in &mut batch.vertices {
@@ -231,22 +247,31 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
                         p[1] += 300.;
                     }
                 }
-                crate::paperdoll::render_batches(assets, batches, [512, 512])?
-                    .save(output.join(format!("effect-{name}-{frame}.png")))?;
+                let image = crate::paperdoll::render_batches(assets, batches, [512, 512])?;
+                let pixels = image.pixels().filter(|p| p[3] != 0).count();
+                if fallback && pixels == 0 {
+                    continue;
+                }
+                let file = format!("effect-{name}-{frame}.png");
+                image.save(output.join(&file))?;
+                if pixels > 0 {
+                    visible.push(serde_json::json!({"file":file,"seconds":seconds,"nontransparentPixels":pixels}));
+                }
             }
             for p in &effect.particles {
                 assets.image(&p.texture)?;
             }
+            if required && visible.is_empty() {
+                return Err("No visible pixels across sampled effect frames".into());
+            }
             Ok(
-                serde_json::json!({"name":name,"meshes":effect.parts.len(),"particles":effect.particles.len(),"seconds":effect.duration,"boundsAtHalfDuration":bounds}),
+                serde_json::json!({"name":name,"meshes":effect.parts.len(),"particles":effect.particles.len(),"seconds":effect.duration,"boundsAtHalfDuration":bounds,"visibleSamples":visible}),
             )
         })();
         match check {
             Ok(value) => effects.push(value),
             Err(error) => {
-                if ["goldendragon", "zf2-e250", "zf2-e001", "SuperXp-3"].contains(&name) {
-                    failed = true;
-                }
+                failed |= required;
                 effects.push(serde_json::json!({"name":name,"error":error.to_string()}));
             }
         }
@@ -285,7 +310,9 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
         )?,
     )?;
     if failed {
-        return Err("Actor asset coverage has failures; inspect actors.json".into());
+        return Err(
+            "Actor asset coverage failed. Inspect actors.json and combat-effects.json".into(),
+        );
     }
     Ok(())
 }

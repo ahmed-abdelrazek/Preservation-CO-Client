@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn notice_pulse_reuses_the_hud_and_expires_without_another_message() {
+    use std::time::Duration;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(
+        &mut assets,
+        std::env::temp_dir().join("notice_strip_test.ini"),
+    )
+    .unwrap();
+    view.gpu_pointer = true;
+    let revision = view.revision;
+    view.push_local_notice("Test notice".into());
+    view.push_local_notice("Test notice".into());
+    let start = view.notices.local[0].created;
+    view.update_notice_strip(start);
+    let first = view.notices.strip.clone().unwrap();
+    assert!(first.pixels().any(|p| p[3] > 0));
+    view.update_notice_strip(start + Duration::from_millis(1));
+    assert!(Arc::ptr_eq(&first, view.notices.strip.as_ref().unwrap()));
+    view.update_notice_strip(start + Duration::from_millis(460));
+    assert_ne!(first, *view.notices.strip.as_ref().unwrap());
+    view.update_notice_strip(start + Duration::from_secs(15));
+    assert!(view.notices.strip.is_none());
+    assert_eq!(view.revision, revision);
+}
+
+#[test]
 fn repeated_notice_pulses_in_red_and_settles_after_three_seconds() {
     use std::time::{Duration, Instant};
     let created = Instant::now();
@@ -232,6 +261,40 @@ impl View {
         let line = self.broadcast_row_y() + 7.;
         Some((start, [x, y + line * h / self.height as f32 - 37.]))
     }
+    fn update_notice_strip(&mut self, now: std::time::Instant) {
+        // A 38 Hz pulse changes at most three lines, independent of the HUD.
+        let active = self.active_notices(now);
+        if active.is_empty() {
+            self.notices.rows.clear();
+            self.notices.strip = None;
+            return;
+        }
+        if self
+            .notices
+            .strip
+            .as_ref()
+            .is_some_and(|s| s.width() == self.width)
+            && self
+                .notices
+                .rows
+                .iter()
+                .map(|(text, personal, color)| (text, *personal, *color))
+                .eq(active
+                    .iter()
+                    .map(|n| (&n.text, n.personal, notice_color(n, now))))
+        {
+            return;
+        }
+        // The lowest line begins at y=50. Include its descenders and shadow.
+        let mut strip = RgbaImage::new(self.width, 80);
+        self.draw_notices(&mut strip, now);
+        self.notices.rows = active
+            .iter()
+            .map(|n| (n.text.clone(), n.personal, notice_color(n, now)))
+            .collect();
+        self.notices.strip = Some(Arc::new(strip));
+    }
+
     pub fn gpu_layers(&mut self, character: &Character) -> GpuLayers<'_> {
         self.flash_whispers();
         let tick = (self.status_epoch.elapsed().as_millis() / 200) as u64;
@@ -283,15 +346,7 @@ impl View {
             }
         }
         let now = std::time::Instant::now();
-        let active_notices = self.active_notices(now);
-        let flash_tick = active_notices.iter().fold(0u64, |key, n| {
-            (key << 8) | u64::from(notice_color(n, now)[0])
-        });
-        if active_notices.len() != self.notices.count || flash_tick != self.notices.flash_tick {
-            self.notices.count = active_notices.len();
-            self.notices.flash_tick = flash_tick;
-            self.revision = self.revision.wrapping_add(1);
-        }
+        self.update_notice_strip(now);
         let revive_locked = self
             .status
             .as_ref()
@@ -311,6 +366,7 @@ impl View {
             (image, [x as f32, y as f32])
         });
         GpuLayers {
+            notices: self.notices.strip.as_ref(),
             tooltip,
             drag: self.drag_layer(),
             xp_bar: self

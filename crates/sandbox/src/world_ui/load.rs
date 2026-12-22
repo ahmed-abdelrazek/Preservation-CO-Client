@@ -22,8 +22,10 @@ impl View {
             }
             let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&prefs_path)?)?;
             Preferences {
+                frames: FrameSettings::load(&value),
                 bindings: serde_json::from_value(value["bindings"].clone()).unwrap_or(*b"ICEOR"),
                 music: value["music"].as_f64().unwrap_or(1.0) as f32,
+                music_enabled: value["music_enabled"].as_bool().unwrap_or(true),
                 sound: value["sound"].as_f64().unwrap_or(1.0) as f32,
                 full_shadow: value["full_shadow"].as_bool().unwrap_or(false),
                 show_names: value["show_names"].as_bool().unwrap_or(true),
@@ -154,22 +156,33 @@ impl View {
                 art.insert(key.into(), vec![icon, disabled]);
             }
         }
-        let count_b: [Option<RgbaImage>; 10] = std::array::from_fn(|d| {
-            let path = format!("c3/effect/CountB/CountB{d}.dds");
-            let raw = assets.image(&path).ok()?;
-            let opaque = raw.pixels().all(|p| p[3] == 255);
-            let keyed = if opaque {
-                RgbaImage::from_fn(raw.width(), raw.height(), |x, y| {
-                    let [r, g, b, _] = raw.get_pixel(x, y).0;
-                    let lum = f32::from(r.max(g).max(b)) / 255.0;
-                    let out_a = (255.0 * lum.powf(0.65)).round().clamp(0.0, 255.0) as u8;
-                    image::Rgba([r, g, b, out_a])
-                })
-            } else {
-                raw
-            };
-            Some(crate::renderer::crop_opaque(&keyed))
-        });
+        // CountB and CountK share a static mesh. Cache the final HUD size.
+        let mut digits = |family: &str| {
+            std::array::from_fn(|d| {
+                let path = format!("c3/effect/{family}/{family}{d}.dds");
+                let raw = assets.image(&path).ok()?;
+                let opaque = raw.pixels().all(|p| p[3] == 255);
+                let keyed = if opaque {
+                    RgbaImage::from_fn(raw.width(), raw.height(), |x, y| {
+                        let [r, g, b, _] = raw.get_pixel(x, y).0;
+                        let lum = f32::from(r.max(g).max(b)) / 255.0;
+                        let out_a = (255.0 * lum.powf(0.65)).round().clamp(0.0, 255.0) as u8;
+                        image::Rgba([r, g, b, out_a])
+                    })
+                } else {
+                    raw
+                };
+                Some(image::imageops::resize(
+                    &crate::renderer::crop_opaque(&keyed),
+                    17,
+                    24,
+                    image::imageops::FilterType::Lanczos3,
+                ))
+            })
+        };
+        let status_digits = digits("CountB");
+        // Conquer 0x43f8fe uses CountK, mapped to CountR by 3dtexture.ini.
+        let inspection_digits = digits("CountR");
         let fuse_table = assets
             .read("ini/fuse.ini")
             .map(|b| super::crafting::parse_fuse_ini(&b))
@@ -203,6 +216,9 @@ impl View {
             selected_proficiency: None,
             viewed_skill: None,
             magic,
+            flying_objects: Arc::new(crate::actors::FlyingObjects::parse(
+                &assets.read("ini/3DFlyingObj.ini")?,
+            )),
             no_jump_forms: no_jump_forms(&assets.read("ini/TransForm.ini")?),
             action_delay,
             hotbar: crate::hotbar::Bar::default(),
@@ -220,6 +236,7 @@ impl View {
             slot_frames: Vec::new(),
             gpu_pointer: false,
             battle_power: false,
+            power_page: None,
             binding_edit: None,
             allocation: None,
             bag: crate::inventory_slots::Slots::default(),
@@ -262,10 +279,12 @@ impl View {
             gui: SectionCatalog::parse(&assets.read("ini/GUI.ini")?),
             font: crate::labels::font()?,
             number_font: crate::labels::italic_font()?,
-            count_b,
+            status_digits,
+            inspection_digits,
             professions,
             panel: None,
             preferences,
+            refresh_hz: None,
             prefs_path,
             status_effects,
             status_tips,

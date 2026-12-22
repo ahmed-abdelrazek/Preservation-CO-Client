@@ -179,6 +179,9 @@ pub(super) fn placed_rect(
     if matches!(
         action,
         Action::CloseBattlePower
+            | Action::PowerDetails(_)
+            | Action::PowerDetailsHelp
+            | Action::ClosePowerDetails
             | Action::BattleHelp
             | Action::StatusIcon(_)
             | Action::ChatSlider

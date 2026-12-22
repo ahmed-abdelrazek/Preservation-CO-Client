@@ -31,6 +31,7 @@ fn pickup_waits_for_the_last_step_and_rejects_stale_context() {
     movement.location.x = 11;
     movement.step = Some(sandbox_net::movement::Step {
         from: [10, 10],
+        from_facing: movement.location.facing,
         to: [11, 10],
         kind: sandbox_net::movement::Kind::Walk {
             running: true,

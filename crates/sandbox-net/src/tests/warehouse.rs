@@ -22,6 +22,44 @@ fn native_withdrawal_can_echo_the_original_forty_byte_request() {
     assert!(w.receive(&bad).is_err());
 }
 #[test]
+fn native_empty_sash_reply_uses_the_container_id_and_zero_storage_type() {
+    let mut sash = Warehouse {
+        npc: 770967,
+        sash_slots: Some(3),
+        ..Default::default()
+    };
+    let mut reply = [16, 0, 78, 4, 151, 195, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    reply[4] -= 1;
+    assert!(!sash.receive(&reply).unwrap());
+    reply[4] += 1;
+    reply[9] = 10;
+    assert!(!sash.receive(&reply).unwrap());
+    assert!(!sash.ready);
+    reply[9] = 0;
+    assert!(sash.receive(&reply).unwrap());
+    assert!(sash.ready && sash.items.is_empty());
+    reply[12] = 1;
+    assert!(sash.receive(&reply).is_err());
+    assert!(sash.items.is_empty());
+
+    // The same zero discriminator occurs on deposit, refresh and withdrawal.
+    let mut row = sash_request(sash.npc, 1, 1).unwrap();
+    row[9] = 0;
+    row[16..20].copy_from_slice(&770975u32.to_le_bytes());
+    row[20..24].copy_from_slice(&1000000u32.to_le_bytes());
+    assert!(sash.receive(&row).unwrap());
+    assert!(sash.receive(&row).is_err());
+    row[8] = 0;
+    assert!(sash.receive(&row).unwrap());
+    assert_eq!(sash.items.len(), 1);
+    assert_eq!(sash.items[0].identity, 770975);
+    let mut remove = sash_request(sash.npc, 2, 770975).unwrap();
+    remove[9] = 0;
+    assert!(sash.receive(&remove).unwrap());
+    assert!(sash.items.is_empty());
+}
+
+#[test]
 fn sash_lists_are_isolated_and_bounded() {
     for n in [3, 6, 9] {
         assert_eq!(sash_capacity(1100000 + n), Some(n as usize));

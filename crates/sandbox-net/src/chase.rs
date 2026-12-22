@@ -23,9 +23,9 @@ pub struct Chase {
     /// Keep attacking at the clip interval once adjacent (Ctrl-click).
     pub repeating: bool,
     pub running: bool,
-    pub durations: [Duration; 4],
+    pub durations: [crate::movement::StepTiming; 4],
     /// Authored attack clip; also the repeat interval.
-    pub attack_clip: Duration,
+    pub attack_clips: [Duration; 4],
     /// An attack has been issued and the repeat machinery owns the hits.
     pub engaged: bool,
     /// Attack reach in cells (Chebyshev); 1 is adjacent. Bows use the item's atk_range.
@@ -43,8 +43,8 @@ impl Chase {
             epoch,
             repeating: false,
             running: false,
-            durations: [Duration::from_millis(600); 4],
-            attack_clip,
+            durations: [Duration::from_millis(600).into(); 4],
+            attack_clips: [attack_clip; 4],
             engaged: false,
             reach: 1,
             goal: None,

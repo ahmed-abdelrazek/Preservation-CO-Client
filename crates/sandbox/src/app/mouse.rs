@@ -75,16 +75,23 @@ impl App {
     fn engage_target(&mut self, target: u32) {
         if let Some(session) = &self.session {
             session.stop();
-            let clip = self
-                .character
-                .duration(Action::Attack)
-                .clamp(Duration::from_millis(100), Duration::from_secs(5));
-            match session.chase(
+            let clips = [
+                Action::Attack,
+                Action::AttackSecond,
+                Action::Spin,
+                Action::AttackFourth,
+            ]
+            .map(|action| {
+                self.character
+                    .duration(action)
+                    .clamp(Duration::from_millis(100), Duration::from_secs(5))
+            });
+            match session.chase_with_clips(
                 target,
                 self.modifiers.control_key(),
                 self.player.running,
-                self.character.step_durations(),
-                clip,
+                self.character.step_timings(),
+                clips,
                 self.world_ui
                     .status
                     .as_ref()
@@ -256,6 +263,12 @@ impl App {
         self.world_ui_command(command, event_loop);
     }
     pub(super) fn left_mouse_input(&mut self, state: ElementState, event_loop: &ActiveEventLoop) {
+        if self.front.page == frontend::Page::World && self.is_ghost() {
+            sandbox_net::trace::line(format_args!(
+                "ghost left={state:?} cursor={:?} focused={}",
+                self.cursor, self.focused
+            ));
+        }
         if state == ElementState::Released {
             self.held = false;
         }

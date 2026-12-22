@@ -52,6 +52,118 @@ fn revive_buttons_keep_normal_cursor() {
     assert!(super::keeps_normal_cursor(Action::ReviveHere));
 }
 
+fn service_snapshot(health: u16) -> sandbox_net::state::Snapshot {
+    let mut state = sandbox_net::state::State::default();
+    state
+        .initialize(sandbox_net::packet::UserInfo {
+            identity: 1_000_001,
+            name: "Hero".into(),
+            mate: String::new(),
+            lookface: 1003,
+            hair: 0,
+            health,
+            level: 1,
+            profession: 10,
+            raw: vec![0; 71],
+        })
+        .unwrap();
+    state.snapshot().unwrap()
+}
+
+#[test]
+fn mall_cancel_discards_quantity_and_confirmation_without_buying() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("data.wdf").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut view = View::load(
+        &mut assets,
+        std::env::temp_dir().join("test-mall-cancel.json"),
+    )
+    .unwrap();
+    let mut hero = service_snapshot(700);
+    hero.attributes.insert(30, 50);
+    view.update(hero);
+    let viewport = [1366., 768.];
+    view.set_viewport(viewport);
+    assert!(view.shop(2888, &mut assets));
+    let point = |view: &View, action| {
+        let (_, rect, _) = view
+            .buttons()
+            .into_iter()
+            .find(|(a, _, _)| *a == action)
+            .unwrap();
+        let [x, y, w, h] = placed_rect(view.panel, view.inventory, view.width, action, rect);
+        [x + w * 0.5, y + h * 0.5]
+    };
+    let click = |view: &mut View, action| {
+        let cursor = point(view, action);
+        view.pointer(cursor, viewport);
+        view.press(cursor, viewport);
+        view.release_at(false)
+    };
+    for confirm in [false, true] {
+        let offer = point(&view, Action::Offer(1088001));
+        assert!(matches!(view.right_click(offer, viewport), Command::None));
+        assert_eq!(view.purchase.as_ref().unwrap().amount(), Some(1));
+        assert!(matches!(
+            click(&mut view, Action::PurchaseMore(2)),
+            Command::None
+        ));
+        if confirm {
+            assert!(matches!(
+                click(&mut view, Action::PurchaseConfirm),
+                Command::None
+            ));
+        }
+        let purchase = view.purchase.as_ref().unwrap();
+        assert_eq!(purchase.amount(), Some(2));
+        assert_eq!(purchase.confirm, confirm);
+        assert!(matches!(
+            click(&mut view, Action::PurchaseCancel),
+            Command::None
+        ));
+        assert!(view.purchase.is_none());
+    }
+}
+
+#[test]
+fn revive_here_press_survives_status_refresh_but_not_pointer_cancellation() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(
+        &mut assets,
+        std::env::temp_dir().join("test-revive-pointer.json"),
+    )
+    .unwrap();
+    let mut ghost = service_snapshot(0);
+    ghost.attributes.insert(26, 0x420);
+    ghost.attributes.insert(18, 60);
+    ghost.revive_started = Some(std::time::Instant::now() - std::time::Duration::from_secs(21));
+    let viewport = [1366., 768.];
+    let here = [1341., 620.];
+    view.set_viewport(viewport);
+    view.update(ghost.clone());
+    assert!(view.contains(here, viewport));
+    view.press(here, viewport);
+    ghost.revision += 1;
+    ghost.attributes.insert(18, 59);
+    view.update(ghost);
+    assert!(matches!(
+        view.release_at(false),
+        Command::Revive { here: true }
+    ));
+    view.press(here, viewport);
+    view.cancel_pointer();
+    assert!(matches!(view.release_at(false), Command::None));
+    view.press(here, viewport);
+    view.pointer([1291., 620.], viewport);
+    assert!(matches!(view.release_at(false), Command::None));
+}
+
 #[test]
 fn shop_repair_keeps_hammer_cursor_active_everywhere_until_cancelled() {
     assert!(View::repair_cursor_active(true, Some(Panel::Shop(2))));

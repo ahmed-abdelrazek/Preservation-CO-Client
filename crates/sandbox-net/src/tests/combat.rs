@@ -78,6 +78,15 @@ fn repeated_attack_deadline_never_bursts_after_a_stall() {
     assert!(repeat.due_with(mid, 0));
     assert!(!repeat.due_with(mid + std::time::Duration::from_millis(399), 0x800000));
     assert!(repeat.due_with(mid + std::time::Duration::from_millis(400), 0x800000));
+    let hit = repeat.last_sent;
+    let at = |ms| hit + std::time::Duration::from_millis(ms);
+    assert!(!repeat.due_with(at(200), 0));
+    assert!(!repeat.due_with(at(400), 0));
+    assert!(repeat.due_with(at(600), 0));
+    assert!(repeat.due_with(at(1000), 0x800000));
+    // A stall spanning expiration must not postpone or duplicate a due attack.
+    assert!(repeat.due_with(at(1450), 0));
+    assert!(!repeat.due_with(at(1450), 0));
 }
 #[test]
 fn hercules_requires_matching_weapon_types_in_both_hands() {

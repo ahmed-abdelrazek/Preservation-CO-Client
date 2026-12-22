@@ -84,6 +84,18 @@ impl View {
             return Err("Unavailable shortcut replaced the selection".into());
         }
         self.hotbar.slots[9] = None;
+        // Dropping the selected spell on the scene cancels targeting.
+        let p = point(self, Action::SkillTray)?;
+        self.pointer(p, viewport);
+        self.press(p, viewport);
+        self.pointer([viewport[0] * 0.5, viewport[1] * 0.5], viewport);
+        if !self.dragging_footer_skill()
+            || !matches!(self.release_at(true), Command::None)
+            || self.selected_skill.is_some()
+            || self.pointer_captured()
+        {
+            return Err("Dropping the aimed skill did not cancel cleanly".into());
+        }
         self.selected_skill = selected;
         self.status = Some(original.clone());
         let open = point(self, Action::Actions)?;
@@ -143,6 +155,9 @@ impl View {
         let mut fixture = original.clone();
         fixture.attributes.insert(0, 1);
         fixture.revision = fixture.revision.wrapping_add(1);
+        // Bindings resolve by type. Only the two controlled stacks should
+        // participate in the use, fallback and exhaustion checks below.
+        fixture.items.retain(|item| item.kind != 1000000);
         for id in [0x7ffe0001_u32, 0x7ffe0002] {
             let mut raw = [0; 44];
             raw[..2].copy_from_slice(&44_u16.to_le_bytes());

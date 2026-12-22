@@ -4,6 +4,28 @@ use super::{
 };
 use crate::weapon_effects::Blend;
 
+#[test]
+fn creature_nameplates_keep_sharp_health_bars_when_magnified() {
+    use super::resources::use_nearest_sampler;
+    for key in [
+        "@actor-label/415153",
+        "@actor-label/999999",
+        "@label",
+        "@label-hover",
+        "@build",
+    ] {
+        assert!(use_nearest_sampler(key), "{key}");
+    }
+    for key in [
+        "@actor-label/1000000",
+        "@actor-label/",
+        "@actor-label/12x",
+        "@npc-label/415153",
+    ] {
+        assert!(!use_nearest_sampler(key), "{key}");
+    }
+}
+
 fn dummy_object(texture: usize, tile: [f32; 2], base: [f32; 2], scene_part: bool) -> WorldObject {
     WorldObject {
         tile,
@@ -58,6 +80,101 @@ fn scene_part_bridge_renders_before_actors_in_its_footprint() {
         .map(|c| c.draws[0].texture)
         .collect();
     assert_eq!(children, [TextureId(1), TextureId(2)]);
+}
+
+#[test]
+fn bridge_seam_keeps_the_crowd_with_the_deck_under_their_feet() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let map = crate::map::Map::load(&mut assets, 1002).unwrap();
+    let deck = |id, x| {
+        let sprite = map
+            .sprites
+            .iter()
+            .find(|s| s.scene_part && s.tile == [x, 548.])
+            .unwrap();
+        assert!(sprite.frame(0., 0).ends_with("bridge06.msk"));
+        dummy_object(id, sprite.tile, sprite.base, true)
+    };
+    let mut objects = vec![deck(1, 159.), deck(0, 152.)];
+    for id in 2..66 {
+        let x = if id % 2 == 0 { 152.49 } else { 152.5 };
+        objects.push(dummy_object(id, [x, 545.], [1., 1.], false));
+    }
+    let ordered = order_world_objects(objects);
+    assert_eq!(ordered.len(), 2);
+    for (i, part) in ordered.iter().enumerate() {
+        assert_eq!(part.draws[0].texture, TextureId(i));
+        let children: Vec<_> = part.children.iter().map(|c| c.draws[0].texture).collect();
+        assert_eq!(
+            children,
+            (2 + i..66).step_by(2).map(TextureId).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn bridge_child_insertion_stops_at_the_first_covering_child() {
+    let ordered = order_world_objects(vec![
+        dummy_object(0, [12., 12.], [5., 5.], true),
+        dummy_object(1, [10., 10.], [1., 1.], false),
+        dummy_object(2, [8., 12.], [1., 1.], false),
+        dummy_object(3, [9., 11.], [2., 1.], false),
+    ]);
+    // All three share a depth sum. Only the last two overlap in X.
+    let children: Vec<_> = ordered[0]
+        .children
+        .iter()
+        .map(|c| c.draws[0].texture)
+        .collect();
+    assert_eq!(children, [1, 3, 2].map(TextureId));
+}
+
+#[test]
+fn crowded_tile_preserves_draw_order_between_rear_and_front_rows() {
+    let mut objects: Vec<_> = (1..129)
+        .map(|id| dummy_object(id, [435., 443.], [1., 1.], false))
+        .collect();
+    objects.push(dummy_object(129, [435., 444.], [1., 1.], false));
+    objects.push(dummy_object(0, [435., 442.], [1., 1.], false));
+    let ordered = order_world_objects(objects);
+    assert_eq!(ordered.len(), 130);
+    for (i, object) in ordered.iter().enumerate() {
+        assert_eq!(object.draws[0].texture, TextureId(i));
+    }
+}
+
+#[test]
+fn overlapping_terrain_attaches_once_to_first_matching_part() {
+    let ordered = order_world_objects(vec![
+        dummy_object(1, [11., 11.], [3., 3.], true),
+        dummy_object(0, [10., 10.], [3., 3.], true),
+        dummy_object(2, [10., 10.], [1., 1.], false),
+    ]);
+    assert_eq!(ordered.len(), 2);
+    assert_eq!(ordered[0].children.len(), 1);
+    assert_eq!(ordered[0].children[0].draws[0].texture, TextureId(2));
+    assert!(ordered[1].children.is_empty());
+}
+
+#[test]
+fn noticeboard_occludes_until_the_actor_crosses_the_cell_boundary() {
+    for (x, expected) in [(435.49, [1, 0]), (435.5, [0, 1])] {
+        let ordered = order_world_objects(vec![
+            dummy_object(0, [435., 446.], [2., 5.], false),
+            dummy_object(1, [x, 443.], [1., 1.], false),
+        ]);
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|o| o.draws[0].texture)
+                .collect::<Vec<_>>(),
+            expected.map(TextureId)
+        );
+    }
 }
 
 #[test]

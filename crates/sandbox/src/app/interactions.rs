@@ -52,19 +52,21 @@ impl App {
             .iter()
             .rev()
             .find_map(|(_, received, event)| {
-                if let sandbox_net::combat::Event::AttackStarted(p) = event
-                    && p.actor == self.npcs.local_identity
-                {
-                    Some(
-                        received.elapsed()
-                            < sandbox_net::combat::attack_duration(
-                                self.character.duration(Action::Attack),
-                                self.npcs.actors.local_flags,
-                            ),
-                    )
-                } else {
-                    None
-                }
+                event.hero_swing(self.npcs.local_identity).map(|p| {
+                    // Server bow repeats have no new movement commitment.
+                    // Otherwise a continuous volley can starve a queued jump.
+                    if p.kind == 25 && p.server_swing {
+                        return false;
+                    }
+                    self.npcs
+                        .actors
+                        .swing_progress(
+                            *received,
+                            self.character.duration(Action::swing(p.swing)),
+                            std::time::Instant::now(),
+                        )
+                        .is_some()
+                })
             })
             .unwrap_or(false)
     }
@@ -286,10 +288,11 @@ impl App {
                     serde_json::json!(status.nobility.as_ref().map(|n| n.raw.len()));
             }
             #[cfg(feature = "dev-checks")]
-            if let Err(error) = self
-                .world_ui
-                .export(&check.output.with_extension("ui"), &self.character)
-            {
+            if let Err(error) = self.world_ui.export(
+                &check.output.with_extension("ui"),
+                &self.character,
+                &mut self.assets,
+            ) {
                 self.error = Some(format!("UI export failed: {error}"));
             }
         }
@@ -333,6 +336,7 @@ impl App {
                 session.set_heal_skills(heal_skills);
             }
             self.npcs.actors.magic = Some(self.world_ui.magic.clone());
+            self.npcs.actors.flying_objects = self.world_ui.flying_objects.clone();
         }
         if self.npcs.actors.status_catalog.is_none() {
             self.npcs.actors.status_catalog = Some(self.world_ui.status_effects.clone());
@@ -385,6 +389,20 @@ impl App {
                     }
                 }
             }
+            let flags = self.local_flags();
+            // The transform and the ghost flag can clear in separate packets.
+            // Synchronize before intake so late hits cannot stop the new life.
+            let pose_flags = if self.is_ghost() {
+                flags | 0x400
+            } else {
+                flags
+            };
+            self.npcs
+                .actors
+                .sync_status(self.npcs.local_identity, pose_flags);
+            if pose_flags & 0x420 != 0 {
+                self.spell_stun_until = None;
+            }
             let hero = self.player.pose();
             // Native passability for knockback flights (0x4b48a6): inside the map and
             // the cell's access word is not 1.
@@ -421,17 +439,6 @@ impl App {
                 self.spell_stun_until =
                     Some(self.spell_stun_until.map_or(until, |prev| prev.max(until)));
             }
-            let flags = self.local_flags();
-            // Form 98/99 and the ghost flag can return to normal in separate
-            // packets. Delay only the presentation, never the server status.
-            let pose_flags = if self.is_ghost() {
-                flags | 0x400
-            } else {
-                flags
-            };
-            self.npcs
-                .actors
-                .sync_status(self.npcs.local_identity, pose_flags);
             self.npcs
                 .actors
                 .sync_nobility(self.world_ui.status.as_ref());
@@ -468,12 +475,18 @@ impl App {
                 || self.world_handoff.is_some())
         {
             self.npcs.poll(&self.asset_root);
+            if self.session.is_some()
+                && let Some(renderer) = &mut self.renderer
+            {
+                self.npcs.actors.ghosts.poll(&self.asset_root, renderer);
+            }
         }
     }
     /// Discards every piece of per-session state so nothing from a finished
     /// connection (queued attacks, jumps, goals, an open dialog, in-flight
     /// loads) can act on the next one.
     pub(super) fn reset_online_session(&mut self) {
+        self.human_look = None;
         self.session = None;
         self.appearance_job = None;
         self.appearance_revision = None;

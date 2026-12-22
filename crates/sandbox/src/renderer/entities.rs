@@ -1,6 +1,26 @@
 use super::*;
 use sandbox_net::ground::Target;
 
+// Measured from the 205800 Twin City recording. These three appearances
+// share a baseline independent of the animated mesh's highest vertex.
+fn npc_name_offset(lookface: u16, kind: u16, top: f32, has_health: bool) -> Option<f32> {
+    (!has_health && top < 0. && kind != 14 && matches!(lookface / 10, 7 | 28 | 174))
+        .then_some(-104.)
+}
+
+#[test]
+fn recorded_npc_names_ignore_pose_height_but_exclude_booths_and_health_bars() {
+    for (look, kind) in [(76, 29), (286, 29), (1746, 2)] {
+        for top in [-101., -103., -105.] {
+            assert_eq!(npc_name_offset(look, kind, top, false), Some(-104.));
+        }
+        assert_eq!(npc_name_offset(look, kind, 0., false), None);
+        assert_eq!(npc_name_offset(look, 14, -100., false), None);
+        assert_eq!(npc_name_offset(look, kind, -100., true), None);
+    }
+    assert_eq!(npc_name_offset(10, 2, -100., false), None);
+}
+
 pub(super) struct GroundPick {
     target: Target,
     origin: [f32; 2],
@@ -150,6 +170,9 @@ impl Renderer {
     ) {
         self.world_cursor = cursor;
         self.hover_npc = npc;
+        if self.hover_actor != actor {
+            sandbox_net::trace::line(format_args!("hover_actor={actor:?} cursor={cursor:?}"));
+        }
         self.hover_actor = actor;
     }
     pub fn set_ground_names(&mut self, names: HashMap<u32, String>) {
@@ -382,7 +405,7 @@ impl Renderer {
                 f32::NEG_INFINITY,
             ];
             let depth_write = model.asb == 5 && model.adb == 6;
-            let facing = if model.fix_dir { 0 } else { npc.lookface % 10 };
+            let facing = scene.npcs.facing(npc, model.fix_dir);
             for (part_index, part) in model.parts.iter().enumerate() {
                 let Some(texture) = self.texture(assets, &part.texture) else {
                     continue;
@@ -512,10 +535,14 @@ impl Renderer {
     ) -> Result<()> {
         let viewport = self.logical();
         let health = npc.display_health(|key| actors.missile_pending(key));
+        let fixed = npc_name_offset(npc.lookface, npc.kind, top, health.is_some());
         let height = if health.is_some() { 34. } else { 18. };
         let health_key;
         let cache_key = if let Some((hp, max)) = health {
             health_key = format!("{name}:{hp}/{max}");
+            health_key.as_str()
+        } else if fixed.is_some() {
+            health_key = format!("fixed:{name}");
             health_key.as_str()
         } else {
             name
@@ -528,9 +555,16 @@ impl Renderer {
             .is_none_or(|previous| previous != cache_key)
         {
             let image = if let Some((hp, max)) = health {
-                crate::labels::actor_name_scaled(name, hp.into(), max, [255, 255, 255], self.scale)?
+                crate::labels::actor_name_scaled(
+                    name,
+                    hp.into(),
+                    max,
+                    [255, 255, 255],
+                    self.scale,
+                    false,
+                )?
             } else {
-                crate::labels::npc_name_scaled(name, self.scale)?
+                crate::labels::npc_name_scaled(name, self.scale, fixed.is_some())?
             };
             self.upload(&label, image);
             self.labels.npc.insert(npc.identity, cache_key.to_owned());
@@ -541,7 +575,7 @@ impl Renderer {
             let vertices = self.push_quad(
                 [
                     ground[0] - 128.0,
-                    ground[1] + if npc.kind == 14 { -88.0 } else { top - height },
+                    ground[1] + fixed.unwrap_or(if npc.kind == 14 { -88.0 } else { top - height }),
                 ],
                 [256.0, height],
                 viewport,

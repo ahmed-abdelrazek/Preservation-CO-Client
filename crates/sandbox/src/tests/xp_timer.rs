@@ -44,7 +44,7 @@ fn extra_time_blocks_count_down_from_the_right_and_pick_their_colour() {
     // Three extra seconds: three red blocks, rightmost first, 35 px apart.
     let (frame, positions) = blocks(3, Duration::ZERO, [1024, 768]).unwrap();
     assert_eq!(frame, 2);
-    assert_eq!(positions, vec![[979., 618.], [944., 618.], [909., 618.]]);
+    assert_eq!(positions, vec![[979., 628.], [944., 628.], [909., 628.]]);
     // One block disappears per whole elapsed second; sub-second time does not count.
     assert_eq!(
         blocks(3, Duration::from_millis(999), [1024, 768])
@@ -56,7 +56,7 @@ fn extra_time_blocks_count_down_from_the_right_and_pick_their_colour() {
     assert_eq!(blocks(3, second(1), [1024, 768]).unwrap().1.len(), 2);
     assert_eq!(
         blocks(3, second(2), [1024, 768]).unwrap().1,
-        vec![[909., 618.]]
+        vec![[909., 628.]]
     );
     assert!(blocks(3, second(3), [1024, 768]).is_none());
     // The frame is chosen by the extra total, not by what remains.
@@ -68,7 +68,7 @@ fn extra_time_blocks_count_down_from_the_right_and_pick_their_colour() {
     // Wider viewports keep the right anchor; tiny ones draw nothing.
     assert_eq!(
         blocks(1, Duration::ZERO, [1366, 900]).unwrap().1,
-        vec![[1251., 750.]]
+        vec![[1251., 760.]]
     );
     assert!(blocks(1, Duration::ZERO, [100, 768]).is_none());
     assert!(blocks(1, Duration::ZERO, [1024, 100]).is_none());

@@ -104,7 +104,8 @@ impl Worker {
                     continue;
                 }
             }
-            if kind == 1010 && packet::word(&bytes, 22)? == 94 {
+            let revive = kind == 1010 && packet::word(&bytes, 22)? == 94;
+            if revive {
                 let id = packet::dword(&bytes, 8)?;
                 let mode = packet::dword(&bytes, 12)?;
                 let standing = super::lock(&self.movement, "Movement")?
@@ -117,6 +118,7 @@ impl Worker {
                         .snapshot()
                         .is_some_and(|s| s.can_revive(id, mode == 1, Instant::now()))
                 {
+                    crate::trace::line(format_args!("1010/94 dropped during revalidation"));
                     continue;
                 }
                 bytes[4..8].copy_from_slice(&self.timestamp().to_le_bytes());
@@ -191,6 +193,9 @@ impl Worker {
                     .replace(Some(Instant::now() + Duration::from_secs(8)));
             }
             self.send(bytes)?;
+            if revive {
+                crate::trace::line(format_args!("1010/94 written"));
+            }
         }
         if self
             .portal_deadline

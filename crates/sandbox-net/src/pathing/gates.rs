@@ -134,7 +134,7 @@ mod tests {
             from: [165, 208],
             cells: vec![[165, 209], [165, 210], [165, 211]],
             running: true,
-            durations: [Duration::from_millis(200); 4],
+            durations: [Duration::from_millis(200).into(); 4],
         })
         .unwrap();
         let now = Instant::now();

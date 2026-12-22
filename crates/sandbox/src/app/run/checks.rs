@@ -20,19 +20,11 @@ fn export(
     mut view: world_ui::View,
     output: PathBuf,
 ) -> Result<()> {
-    let shop_items = view
-        .catalog
-        .shops
-        .get(&3)
-        .map(|s| s.items.clone())
-        .unwrap_or_default();
-    view.catalog.prepare(&mut assets, shop_items);
-    view.catalog.prepare(&mut assets, [480239, 700003, 700013]);
     view.set_viewport([1366.0, 768.0]);
     view.panel = Some(world_ui::Panel::Equipment);
     view.prepare_portrait(&mut assets, &character);
     view.panel = None;
-    view.export(&output, &character)?;
+    view.export(&output, &character, &mut assets)?;
     crate::world_dialog::training::check(&mut assets, &output)?;
     crate::renderer::player_labels::export_titles(&mut assets, &output)?;
 

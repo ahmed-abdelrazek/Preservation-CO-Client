@@ -58,8 +58,10 @@ pub fn request(npc: u32, action: u8, item: u32) -> Result<Vec<u8>> {
 impl Warehouse {
     pub fn receive(&mut self, bytes: &[u8]) -> Result<bool> {
         packet::sized(bytes, 1102, 16)?;
+        // MsgServer dispatches sash requests on type 30 but can reply with
+        // type zero. Match the open container before applying any rows.
         if packet::dword(bytes, 4)? != self.npc
-            || (self.sash_slots.is_some() && bytes[9] != 30)
+            || (self.sash_slots.is_some() && !matches!(bytes[9], 0 | 30))
             || (self.sash_slots.is_none() && bytes[9] == 30)
         {
             return Ok(false);

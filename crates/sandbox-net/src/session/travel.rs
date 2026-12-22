@@ -6,6 +6,16 @@ impl Session {
     pub fn movement(&self) -> Option<crate::movement::Snapshot> {
         self.movement.lock().ok()?.snapshot
     }
+    /// A queued plan can be waiting for its first step even when the actor
+    /// looks stationary. Read both queues in the same lock order as the pump.
+    pub fn idle_movement(&self) -> Option<crate::movement::Snapshot> {
+        let movement = self.movement.lock().ok()?;
+        let snapshot = movement.idle_snapshot()?;
+        if self.intent.lock().ok()?.is_some() || self.paused.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(snapshot)
+    }
     pub fn plan(&self, mut plan: crate::movement::Plan) -> Result<bool> {
         self.end_chase();
         self.cancel_attack();
@@ -29,6 +39,7 @@ impl Session {
                     crate::movement::Plan::Stop { .. } => {}
                     crate::movement::Plan::Route { running, .. } => *running = false,
                     crate::movement::Plan::Jump { .. }
+                    | crate::movement::Plan::Disengage { .. }
                     | crate::movement::Plan::Face { .. }
                     | crate::movement::Plan::Social { .. } => {
                         return Ok(false);
@@ -181,8 +192,7 @@ impl Session {
             return Err("Dead or ghost characters cannot use portals.".into());
         }
         let state = self.movement().ok_or("World is not ready")?;
-        if state.location.x.abs_diff(entrance[0]) > 1 || state.location.y.abs_diff(entrance[1]) > 1
-        {
+        if !crate::portals::in_range([state.location.x, state.location.y], entrance) {
             return Err("Portal entrance is too far away".into());
         }
         self.stop();
@@ -211,6 +221,18 @@ impl Session {
     }
     pub fn world_ready(&self) {
         self.paused.store(false, Ordering::Relaxed);
+    }
+    pub fn stop_player(&self) {
+        if let Some(snapshot) = self.movement()
+            && !matches!(
+                self.plan(crate::movement::Plan::Disengage {
+                    epoch: snapshot.epoch,
+                }),
+                Ok(true)
+            )
+        {
+            self.stop();
+        }
     }
     pub fn stop(&self) {
         if let Some(snapshot) = self.movement() {

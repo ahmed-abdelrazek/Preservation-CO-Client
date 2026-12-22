@@ -23,6 +23,15 @@ impl Flight {
 }
 
 impl Action {
+    pub const fn swing(swing: sandbox_net::combat::Swing) -> Self {
+        use sandbox_net::combat::Swing;
+        match swing {
+            Swing::First => Self::Attack,
+            Swing::Second => Self::AttackSecond,
+            Swing::Third => Self::Spin,
+            Swing::Fourth => Self::AttackFourth,
+        }
+    }
     /// Cool, Lie and Sit finish their transition and retain the final pose.
     pub fn presentation(self, elapsed: f32, duration: f32) -> (Self, Option<f32>) {
         let progress = elapsed.max(0.0) / duration.max(0.001);
@@ -35,7 +44,7 @@ impl Action {
             _ => (self, Some(progress.fract())),
         }
     }
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 51] = [
         Self::Idle,
         Self::WalkLeft,
         Self::WalkRight,
@@ -78,11 +87,29 @@ impl Action {
         Self::FlightAir(Flight::Short),
         Self::FlightLanded(Flight::Short),
         Self::RapidFire,
+        Self::CombatIdle,
+        Self::AttackSecond,
+        Self::AttackFourth,
+        Self::FlyIdle,
+        Self::FlyCombatIdle,
+        Self::FlyMove,
+        Self::FlyAttack,
+        Self::FlyHit,
+        Self::FlyDead,
     ];
 
     pub const fn index(self) -> usize {
         match self {
             Self::Idle => 0,
+            Self::CombatIdle => 42,
+            Self::AttackSecond => 43,
+            Self::AttackFourth => 44,
+            Self::FlyIdle => 45,
+            Self::FlyCombatIdle => 46,
+            Self::FlyMove => 47,
+            Self::FlyAttack => 48,
+            Self::FlyHit => 49,
+            Self::FlyDead => 50,
             Self::WalkLeft => 1,
             Self::WalkRight => 2,
             Self::RunLeft => 3,
@@ -113,6 +140,13 @@ impl Action {
     pub const fn catalog_id(self) -> u32 {
         match self {
             Self::Idle => 100,
+            Self::CombatIdle => 300,
+            Self::FlyIdle => 501,
+            Self::FlyCombatIdle => 502,
+            Self::FlyMove => 510,
+            Self::FlyAttack => 520,
+            Self::FlyHit => 560,
+            Self::FlyDead => 550,
             Self::WalkLeft => 110,
             Self::WalkRight => 111,
             Self::RunLeft => 120,
@@ -120,6 +154,8 @@ impl Action {
             Self::Jump => 130,
             Self::Social(action) => action.id(),
             Self::Attack => 401,
+            Self::AttackSecond => 402,
+            Self::AttackFourth => 404,
             Self::Hurt => 310,
             Self::Dead => 330,
             Self::Corpse => 331,
@@ -144,13 +180,20 @@ impl Action {
     /// an optional variant never prevents a model from loading.
     pub const fn fallback(self) -> Option<Self> {
         match self {
-            Self::DeadFront | Self::DeadLeft | Self::DeadRight | Self::FlightAir(_) => {
-                Some(Self::Dead)
-            }
+            Self::DeadFront
+            | Self::DeadLeft
+            | Self::DeadRight
+            | Self::FlightAir(_)
+            | Self::FlyDead => Some(Self::Dead),
             Self::CorpseFront | Self::CorpseLeft | Self::CorpseRight | Self::FlightLanded(_) => {
                 Some(Self::Corpse)
             }
-            Self::RapidFire => Some(Self::Attack),
+            Self::RapidFire | Self::AttackSecond | Self::AttackFourth => Some(Self::Attack),
+            Self::FlyAttack => Some(Self::Attack),
+            Self::FlyHit => Some(Self::Hit),
+            Self::CombatIdle | Self::FlyIdle | Self::FlyCombatIdle | Self::FlyMove => {
+                Some(Self::Idle)
+            }
             Self::Revive => Some(Self::Idle),
             _ => None,
         }
@@ -168,13 +211,26 @@ impl Action {
     pub const fn is_locomotion(self) -> bool {
         matches!(
             self,
-            Self::WalkLeft | Self::WalkRight | Self::RunLeft | Self::RunRight | Self::Jump
+            Self::WalkLeft
+                | Self::WalkRight
+                | Self::RunLeft
+                | Self::RunRight
+                | Self::Jump
+                | Self::FlyMove
         )
     }
 
     /// Native attack actions 401..404 (swing combo); see `reaction_allowed`.
     pub const fn is_attacking(self) -> bool {
-        matches!(self, Self::Attack | Self::Spin | Self::RapidFire)
+        matches!(
+            self,
+            Self::Attack
+                | Self::AttackSecond
+                | Self::Spin
+                | Self::AttackFourth
+                | Self::RapidFire
+                | Self::FlyAttack
+        )
     }
 }
 
@@ -194,9 +250,8 @@ pub fn reaction_allowed(current: Action, reaction: Action) -> bool {
         Action::Hit | Action::Hurt => {
             !(current.is_locomotion() || current == Action::Hit || current.is_attacking())
         }
-        Action::Pickup | Action::Attack | Action::Spin | Action::Magic | Action::RapidFire => {
-            !current.is_locomotion()
-        }
+        Action::Pickup | Action::Magic => !current.is_locomotion(),
+        action if action.is_attacking() => !current.is_locomotion(),
         _ => true,
     }
 }

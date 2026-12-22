@@ -346,8 +346,15 @@ impl View {
             return Err("Teammate portrait leaked input to the world".into());
         }
         let previous = self.selected_skill;
-        let fixture = [1075, 1000, 1015]
-            .map(|identity| sandbox_net::combat::Skill {
+        let cases = [
+            (1075, Some(777)),
+            (1095, Some(777)),
+            (1005, None),
+            (1000, None),
+            (1015, None),
+        ];
+        let fixture = cases
+            .map(|(identity, _)| sandbox_net::combat::Skill {
                 identity,
                 level: 0,
                 experience: 0,
@@ -355,10 +362,10 @@ impl View {
             })
             .to_vec();
         let old = std::mem::replace(&mut self.status.as_mut().unwrap().skills, fixture);
-        for (skill, expected) in [(1075, Some(777)), (1000, None), (1015, None)] {
+        for (skill, expected) in cases {
             self.selected_skill = Some(skill);
             if self.portrait_target() != expected {
-                return Err("Invalid teammate spell selection".into());
+                return Err(format!("Invalid teammate portrait target for skill {skill}").into());
             }
             if expected.is_some() {
                 self.press(p, viewport);

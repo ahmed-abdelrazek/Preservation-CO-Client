@@ -10,8 +10,7 @@ struct Segment {
     target: [f32; 2],
     elapsed: Duration,
     duration: Duration,
-    peak: f32,
-    jump: bool,
+    arc: Option<JumpArc>,
 }
 #[derive(Clone, Copy)]
 pub struct Pose {
@@ -155,11 +154,12 @@ impl Player {
             return Err("Server movement position is outside the loaded map".into());
         }
         let render_time = now.checked_sub(Duration::from_millis(20)).unwrap_or(now);
-        self.sample_network(snapshot, render_time);
+        self.sample_network(map, snapshot, render_time);
         Ok(())
     }
     fn sample_network(
         &mut self,
+        map: &Map,
         snapshot: sandbox_net::movement::Snapshot,
         now: std::time::Instant,
     ) {
@@ -181,6 +181,7 @@ impl Player {
                     && let Some(next) = current
                 {
                     self.position = next.from.map(f32::from);
+                    self.facing = -(f32::from(next.from_facing) + 1.) * std::f32::consts::FRAC_PI_4;
                 }
                 previous
             }
@@ -203,11 +204,7 @@ impl Player {
             {
                 let progress =
                     elapsed.as_secs_f32() / step.duration.as_secs_f32().max(f32::EPSILON);
-                let peak = if step.kind == Kind::Jump {
-                    jump_motion(from, to, step.duration).peak_screen_pixels
-                } else {
-                    0.0
-                };
+                let arc = (step.kind == Kind::Jump).then(|| JumpArc::on_map(map, from, to));
                 self.action = match step.kind {
                     Kind::Jump => Action::Jump,
                     Kind::Walk {
@@ -228,18 +225,13 @@ impl Player {
                     } => Action::RunRight,
                 };
                 self.position = [0, 1].map(|axis| from[axis] + (to[axis] - from[axis]) * progress);
-                self.height = if step.kind == Kind::Jump && progress < 1.0 {
-                    jump_screen_height(peak, progress)
-                } else {
-                    0.0
-                };
+                self.height = arc.map_or(0., |a| a.screen_height(map, self.position, progress));
                 self.segment = Some(Segment {
                     start: from,
                     target: to,
                     elapsed,
                     duration: step.duration,
-                    peak,
-                    jump: step.kind == Kind::Jump,
+                    arc,
                 });
             }
         } else if let Some(social) = snapshot.social {
@@ -278,7 +270,7 @@ impl Player {
         &mut self,
         map: &Map,
         requested: [i32; 2],
-        animation: std::time::Duration,
+        clip: JumpClip,
     ) -> Result<(), &'static str> {
         if self.segment.is_some() || self.cell() == requested {
             return Ok(());
@@ -288,7 +280,6 @@ impl Player {
         let start = self.cell();
         let target = jump_landing(map, start, requested)?;
         let target = target.map(|v| v as f32);
-        let motion = jump_motion(self.position, target, animation);
         self.facing = jump_facing(self.position, target).unwrap_or(self.facing);
         self.route.clear();
         self.action = Action::Jump;
@@ -297,9 +288,8 @@ impl Player {
             start: self.position,
             target,
             elapsed: Duration::ZERO,
-            duration: motion.duration,
-            peak: motion.peak_screen_pixels,
-            jump: true,
+            duration: clip.timing(self.position, target).duration(0),
+            arc: Some(JumpArc::on_map(map, self.position, target)),
         });
         Ok(())
     }
@@ -310,7 +300,7 @@ impl Player {
                     * std::f32::consts::FRAC_PI_4;
         }
     }
-    pub fn tick(&mut self, dt: f32) {
+    pub fn tick(&mut self, map: &Map, dt: f32) {
         if self.segment.is_none() {
             if let Some(action) = self.pending_social.take() {
                 self.action_instance = self.action_instance.wrapping_add(1);
@@ -349,8 +339,7 @@ impl Player {
                         target,
                         elapsed: Duration::ZERO,
                         duration: self.step_durations[self.action.index() - 1],
-                        peak: 0.0,
-                        jump: false,
+                        arc: None,
                     });
                 } else {
                     self.action = Action::Idle;
@@ -369,14 +358,18 @@ impl Player {
                 segment.start[0] + (segment.target[0] - segment.start[0]) * progress,
                 segment.start[1] + (segment.target[1] - segment.start[1]) * progress,
             ];
-            self.height = if segment.jump {
-                jump_screen_height(segment.peak, progress)
-            } else {
-                0.0
-            };
+            self.height = segment
+                .arc
+                .map_or(0., |arc| arc.screen_height(map, self.position, progress));
             if segment.elapsed >= segment.duration {
                 self.position = segment.target;
                 self.height = 0.0;
+                // 0x4d6669 keeps the tile direction for standby. Only the
+                // airborne draw at 0x4a42e3 uses the projected path angle.
+                if segment.arc.is_some() {
+                    let direction = direction_towards(segment.start, segment.target);
+                    self.facing = -f32::from(direction + 1) * std::f32::consts::FRAC_PI_4;
+                }
                 self.segment = None;
                 self.action = Action::Idle;
             }
@@ -386,26 +379,28 @@ impl Player {
         }
     }
 }
-fn line(start: [i32; 2], end: [i32; 2]) -> Vec<[i32; 2]> {
-    let steps = (end[0] - start[0])
-        .abs()
-        .max((end[1] - start[1]).abs())
-        .max(1);
-    (0..=steps)
-        .map(|i| {
-            [0, 1].map(|axis| {
-                (start[axis] as f32 + (end[axis] - start[axis]) as f32 * i as f32 / steps as f32)
-                    .round() as i32
-            })
-        })
-        .collect()
-}
 pub fn network_route(map: &Map, from: [u16; 2], target: [i32; 2]) -> Option<Vec<[u16; 2]>> {
     sandbox_net::pathing::network_route(from, target, |p| map.walkable(p))
 }
-// StrRes.ini 100022 and 100023, dispatched by Conquer 0x4a64f3.
+// StrRes.ini 100022, 100023 and 100032, dispatched by Conquer 0x4a64f3.
 const TOO_HIGH: &str = "You can't jump that high!";
 const BAD_LANDING: &str = "You can't stop here!";
+const TOO_FAR: &str = "You can't jump that far!";
+
+pub fn check_jump_occupants<'a>(
+    to: [u16; 2],
+    mut actors: impl Iterator<Item = &'a sandbox_net::actors::Actor>,
+) -> Result<[u16; 2], &'static str> {
+    if actors.any(|a| {
+        a.position == to
+            && a.spawn.flags & 0x20 == 0
+            && a.motion != sandbox_net::actors::Motion::Dead
+    }) {
+        return Err(BAD_LANDING);
+    }
+    Ok(to)
+}
+
 pub fn network_jump(map: &Map, from: [u16; 2], target: [i32; 2]) -> Result<[u16; 2], &'static str> {
     let to = jump_landing(map, from.map(i32::from), target)?;
     Ok([
@@ -413,39 +408,37 @@ pub fn network_jump(map: &Map, from: [u16; 2], target: [i32; 2]) -> Result<[u16;
         to[1].try_into().map_err(|_| BAD_LANDING)?,
     ])
 }
-fn jump_landing(map: &Map, start: [i32; 2], requested: [i32; 2]) -> Result<[i32; 2], &'static str> {
-    let origin = start.map(|v| v as f32);
-    let clamped = clamp_jump_target(origin, requested.map(|v| v as f32)).map(|v| v.round() as i32);
+fn jump_landing(map: &Map, start: [i32; 2], to: [i32; 2]) -> Result<[i32; 2], &'static str> {
+    if start == to {
+        return Err(BAD_LANDING);
+    }
+    if !sandbox_net::movement::in_jump_range(start, to) {
+        return Err(TOO_FAR);
+    }
     let cell = |[x, y]: [i32; 2]| map.data.cell(x as u32, y as u32);
     let from = i32::from(cell(start).ok_or(BAD_LANDING)?.elevation);
-    // A wall vetoes the jump. Only an ordinary unsuitable landing can
-    // shorten it. Recheck each candidate because rounding changes the ray.
-    for to in line(start, clamped).into_iter().skip(1).rev() {
-        let landing = cell(to);
-        let height = landing.map_or(from, |c| i32::from(c.elevation));
-        let lower = from.min(height);
-        if height - from > MAX_JUMP_CLIMB
-            || sandbox_net::pathing::crosses_tiles(start, to, |p| {
-                map.gates.blocks(p)
-                    || cell(p).is_some_and(|c| {
-                        let elevation = i32::from(c.elevation);
-                        elevation > from + MAX_JUMP_RISE
-                            || (c.access != 0
-                                && elevation > lower
-                                && (elevation > MAX_JUMP_RISE
-                                    || elevation - lower > MAX_JUMP_CLIMB))
-                    })
-            })
-        {
-            return Err(TOO_HIGH);
-        }
-        if landing.is_some_and(|c| c.access == 0)
-            && cell_distance(origin, to.map(|v| v as f32)) <= MAX_JUMP_DISTANCE
-        {
-            return Ok(to);
-        }
+    // Preserve the wall veto, but never substitute a different landing tile.
+    let landing = cell(to);
+    let height = landing.map_or(from, |c| i32::from(c.elevation));
+    let lower = from.min(height);
+    if height - from > MAX_JUMP_CLIMB
+        || sandbox_net::pathing::crosses_tiles(start, to, |p| {
+            map.gates.blocks(p)
+                || cell(p).is_some_and(|c| {
+                    let elevation = i32::from(c.elevation);
+                    elevation > from + MAX_JUMP_RISE
+                        || (c.access != 0
+                            && elevation > lower
+                            && (elevation > MAX_JUMP_RISE || elevation - lower > MAX_JUMP_CLIMB))
+                })
+        })
+    {
+        return Err(TOO_HIGH);
     }
-    Err(BAD_LANDING)
+    landing
+        .filter(|c| c.access == 0)
+        .map(|_| to)
+        .ok_or(BAD_LANDING)
 }
 #[cfg(test)]
 #[path = "tests/movement.rs"]

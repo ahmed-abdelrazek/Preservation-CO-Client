@@ -23,21 +23,27 @@ impl View {
         }
         Ok(())
     }
-    fn check_booth_controls(&mut self) -> Result<()> {
+    fn click_market_control(&mut self, action: Action) -> Result<Command> {
         let viewport = [self.width as f32, self.height as f32];
+        let (_, rect, _) = self
+            .buttons()
+            .into_iter()
+            .find(|b| b.0 == action)
+            .ok_or_else(|| format!("Missing {action:?}"))?;
+        let [x, y, w, h] = placed_rect(self.panel, self.inventory, self.width, action, rect);
+        let point = [x + w / 2., y + h / 2.];
+        if !self.contains(point, viewport) {
+            return Err(format!("World would intercept {action:?}").into());
+        }
+        self.press(point, viewport);
+        if self.hover != Some(action) {
+            return Err(format!("Hit test {action:?} got {:?}", self.hover).into());
+        }
+        Ok(self.release_at(false))
+    }
+    fn check_booth_controls(&mut self) -> Result<()> {
         let inventory = self.inventory;
-        let click = |v: &mut Self, action: Action| -> Result<Command> {
-            let (_, [x, y, w, h], _) = v
-                .buttons()
-                .into_iter()
-                .find(|b| b.0 == action)
-                .ok_or_else(|| format!("Missing {action:?}"))?;
-            v.press([x + w / 2., y + h / 2.], viewport);
-            if v.hover != Some(action) {
-                return Err(format!("Shop hit test {action:?} got {:?}", v.hover).into());
-            }
-            Ok(v.release_at(false))
-        };
+        let click = Self::click_market_control;
         if self.market_escape().is_some() || !self.close() || self.panel == Some(Panel::Booth) {
             return Err("Escape must hide the shop".into());
         }
@@ -247,6 +253,14 @@ impl View {
             }
             self.release();
             self.handle_social_text("500");
+            let funds = self.click_market_control(Action::TradeConfirm)?;
+            if !matches!(
+                (action, funds),
+                (Action::TradeSilverFocus, Command::ConfirmFunds(500, 0))
+                    | (Action::TradeEmoneyFocus, Command::ConfirmFunds(0, 500))
+            ) {
+                return Err("Trade confirmation used the wrong amount or currency".into());
+            }
             let mut confirmed = self.status.clone().unwrap();
             if action == Action::TradeSilverFocus {
                 confirmed.trade.own_silver = 500;
@@ -427,8 +441,15 @@ impl View {
             img.save(dir.join(format!("synthetic-{label}.png")))?;
         }
         self.social_ui.friend_tab = 3;
-        self.social_ui.friend_info_open = true;
-        self.social_ui.selected_friend = Some(peer);
+        self.social_ui.friend_info_open = false;
+        self.social_ui.selected_friend = None;
+        if !matches!(self.click_market_control(Action::PartnerTimer(peer))?,
+            Command::TradeBuddyAction {identity, action: 7, ..} if identity == peer)
+            || !self.social_ui.friend_info_open
+            || self.social_ui.selected_friend != Some(peer)
+        {
+            return Err("Partner timer did not query the selected player".into());
+        }
         let mut img = RgbaImage::new(475, 460);
         self.draw_partner_panel(&mut img);
         img.save(dir.join("synthetic-partner.png"))?;
@@ -456,11 +477,17 @@ impl View {
         if self.social_ui.trial_page != Some(0) {
             return Err("Missing login review".into());
         }
-        if !matches!(self.market_agree(), Command::Notice(_)) {
+        if !matches!(
+            self.click_market_control(Action::BoothAgree)?,
+            Command::Notice(_)
+        ) {
             return Err("Accepted unreviewed rows".into());
         }
-        self.handle_social_action(Action::TrialCheck(true, peer));
-        if !matches!(self.market_agree(), Command::Notice(_)) {
+        self.click_market_control(Action::TrialCheck(true, peer))?;
+        if !matches!(
+            self.click_market_control(Action::BoothAgree)?,
+            Command::Notice(_)
+        ) {
             return Err("Accepted an unchecked unlock".into());
         }
         let mut img = RgbaImage::new(self.width, 768);
@@ -490,8 +517,12 @@ impl View {
         self.cursor = cursor;
         self.handle_social_action(Action::CancelUnlock(item_id));
         self.cancel_market_dialog();
-        self.handle_social_action(Action::TrialCheck(false, item_id));
-        if !matches!(self.market_agree(), Command::None) || self.social_ui.trial_page.is_some() {
+        self.click_market_control(Action::TrialCheck(false, item_id))?;
+        if !matches!(
+            self.click_market_control(Action::BoothAgree)?,
+            Command::None
+        ) || self.social_ui.trial_page.is_some()
+        {
             return Err("Could not finish trial review".into());
         }
         login.unlocking.clear();
@@ -502,6 +533,16 @@ impl View {
         if self.social_ui.trial_page.is_some() {
             return Err("In-session unlock reopened the login reminder".into());
         }
+        let inspecting = self.inspect_mode;
+        for expected in [!inspecting, inspecting] {
+            if !matches!(self.click_market_control(Action::InspectEquipment)?, Command::ToggleInspect(enabled) if enabled == expected)
+                || self.inspect_mode != expected
+            {
+                return Err("Inspection button did not toggle target selection".into());
+            }
+        }
+        self.cursor = cursor;
+        self.hover = hover;
         self.social_ui = original_ui;
         self.status = original;
         self.panel = original_panel;

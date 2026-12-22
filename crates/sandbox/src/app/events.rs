@@ -197,6 +197,7 @@ impl ApplicationHandler for App {
                         self.world_ui.scroll_help(3 * direction);
                     } else if self.scene_under_cursor()
                         && let Some(renderer) = &mut self.renderer
+                        && !renderer.minimap_contains(self.cursor)
                     {
                         renderer.scroll_zoom(lines);
                     }
@@ -292,7 +293,11 @@ mod tests {
             hotbar_key_index(KeyCode::F10, false, false, |_| false),
             Some(9)
         );
-        // With Ctrl, occupied slots (including F2) trigger; empty slots (including F6 FPS toggle) do not.
+        // Ctrl only activates occupied slots.
+        assert_eq!(
+            hotbar_key_index(KeyCode::F6, true, false, |i| i == 5),
+            Some(5)
+        );
         assert_eq!(
             hotbar_key_index(KeyCode::F2, true, false, |i| i == 1),
             Some(1)

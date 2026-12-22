@@ -92,16 +92,7 @@ impl View {
                         502.0,
                     ],
                 )
-            || self.battle_power
-                && inside(
-                    p,
-                    [
-                        262.0 - (self.width.saturating_sub(1024)) as f32 * 0.5,
-                        95.0,
-                        257.0,
-                        408.0,
-                    ],
-                )
+            || self.battle_power && self.over_power_panel(full)
             || above_footer_hit(p, extra)
             || inside(
                 p,
@@ -125,7 +116,9 @@ impl View {
             Panel::ItemLock => return Some(self.lock_rect()),
             Panel::Furniture => return Some(self.furniture_rect()),
             Panel::Messages => return None,
-            Panel::Settings => return Some([gutter + 327., 237. + dy, 370., 294.]),
+            Panel::Settings => {
+                return Some([gutter + 327., 237. + dy, 370., 294. + DISPLAY_ROWS as f32]);
+            }
             Panel::Shortcuts => return Some([gutter + 312., 239. + dy, 400., 290.]),
             Panel::Warehouse(id) => self.storage_size(id),
             Panel::Embed(_) => (192., 226.),

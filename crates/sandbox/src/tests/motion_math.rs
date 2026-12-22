@@ -1,4 +1,36 @@
 use super::*;
+use std::time::Duration;
+
+#[test]
+fn jump_interval_is_scaled_in_projected_pixels_before_multiplying_frames() {
+    let clip = JumpClip {
+        frames: 25,
+        interval_ms: 33,
+    };
+    let start = [100., 100.];
+    for (target, interval, peak) in [
+        ([101., 100.], 33, 31.),
+        ([110., 110.], 36, 126.),
+        ([110., 90.], 71, 233.),
+        ([116., 104.], 55, 186.),
+    ] {
+        let duration = Duration::from_millis(25 * interval);
+        assert_eq!(clip.timing(start, target).duration(0), duration);
+        assert_eq!(clip.timing(target, start).duration(0), duration);
+        let arc = JumpArc::flat(start, target);
+        assert_eq!(arc.height(0.), 0.);
+        assert_eq!(arc.height(0.5), peak);
+        assert_eq!(arc.height(1.), 0.);
+    }
+    let other = JumpClip {
+        frames: 15,
+        interval_ms: 55,
+    };
+    assert_eq!(
+        other.timing(start, [110., 110.]).duration(0),
+        Duration::from_millis(15 * 59)
+    );
+}
 
 #[test]
 fn direction_math_matches_the_eight_way_wire_order() {
@@ -53,10 +85,4 @@ fn jump_facing_preserves_angles_between_wire_sectors() {
     assert!(between_north_and_east > east);
     assert!(between_north_and_east < north);
     assert!(jump_facing([4.0, 4.0], [4.0, 4.0]).is_none());
-}
-
-#[test]
-fn jump_target_is_clamped_to_sixteen_cells() {
-    let target = clamp_jump_target([10.0, 10.0], [42.0, 10.0]);
-    assert_eq!(target, [26.0, 10.0]);
 }

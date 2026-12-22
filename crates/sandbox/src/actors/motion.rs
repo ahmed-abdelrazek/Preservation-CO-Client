@@ -1,4 +1,212 @@
 use super::*;
+
+const FLY: u64 = 0x0800_0000;
+
+// Native 0x4b7140 moves six pixels per update. Use a fixed presentation
+// tick so a higher display refresh rate cannot accelerate ascent or descent.
+#[derive(Clone, Copy)]
+pub(super) struct Lift {
+    changed: Instant,
+    from: u8,
+    rising: bool,
+    fallen: bool,
+}
+
+impl Lift {
+    fn height(self, now: Instant) -> u8 {
+        let ticks = now.saturating_duration_since(self.changed).as_millis() / 33;
+        let delta = (ticks.min(17) * 6) as u8;
+        if self.rising {
+            (self.from + delta).min(100)
+        } else {
+            self.from.saturating_sub(delta)
+        }
+    }
+
+    pub(super) fn update(old: Option<Self>, flags: u64, now: Instant) -> Option<Self> {
+        if flags & 0x400 != 0 {
+            return None;
+        }
+        // 0x4d687a checks current height, including during descent. Keep
+        // the selected fall through the corpse phase until revival.
+        let fallen = flags & 0x20 != 0;
+        if fallen && old.is_some_and(|lift| lift.fallen) {
+            return old;
+        }
+        let old = old.filter(|lift| !lift.fallen);
+        let rising = !fallen && flags & FLY != 0;
+        let from = old.map_or(0, |lift| lift.height(now));
+        if !rising && from == 0 {
+            return None;
+        }
+        old.filter(|lift| lift.rising == rising && !fallen)
+            .or(Some(Self {
+                changed: now,
+                from,
+                rising,
+                fallen,
+            }))
+    }
+}
+
+// Role view dispatch 0x4a39f2. Remap only after resolving ground movement,
+// swing timing and reactions, without changing the network motion.
+pub(super) fn fly_action(
+    action: Action,
+    flags: u64,
+    body: u32,
+    lift: Option<Lift>,
+    now: Instant,
+) -> Action {
+    if flags & 0x420 != 0 || !(1..=4).contains(&body) {
+        return action;
+    }
+    // Standby (0x4d5660) uses current height even after the Fly bit
+    // clears. Other actions switch back to their ground clips immediately.
+    let elevated_idle = matches!(action, Action::Idle | Action::CombatIdle)
+        && lift.is_some_and(|l| l.height(now) > 0);
+    if flags & FLY == 0 && !elevated_idle {
+        return action;
+    }
+    match action {
+        Action::CombatIdle | Action::FlyCombatIdle => Action::FlyCombatIdle,
+        Action::Hit | Action::FlyHit => Action::FlyHit,
+        a if a.is_attacking() => Action::FlyAttack,
+        a if a.is_locomotion() => Action::FlyMove,
+        _ => Action::FlyIdle,
+    }
+}
+
+impl Scene {
+    pub(super) fn player_fall(&self, identity: u32, model: &Character) -> Fall {
+        let lift = if identity == self.local_identity {
+            self.local_lift
+        } else {
+            self.remote_lifts.get(&identity).copied()
+        };
+        if (1..=4).contains(&model.body_id) && lift.is_some_and(|l| l.fallen) {
+            return Fall {
+                delay: 0.,
+                ..Fall::plain(Action::FlyDead, Action::Corpse)
+            };
+        }
+        self.death_actions(identity)
+    }
+
+    pub(super) fn bow_lift(&self, actor: u32, start: Instant) -> f32 {
+        let lift = if actor == self.local_identity {
+            self.local_lift
+        } else {
+            self.remote_lifts.get(&actor).copied()
+        };
+        lift.map_or(0., |l| f32::from(l.height(start)))
+    }
+
+    pub fn hero_height(&self, model: &Character, now: Instant, ground_motion: f32) -> f32 {
+        lift_height(self.local_lift, model, now, ground_motion)
+    }
+}
+
+#[test]
+fn flight_changes_direction_from_current_height_and_ignores_duplicate_updates() {
+    let start = Instant::now();
+    let at = |ms| start + std::time::Duration::from_millis(ms);
+    let up = Lift::update(None, FLY, start).unwrap();
+    assert_eq!(up.height(at(32)), 0);
+    assert_eq!(up.height(at(33)), 6);
+    let repeated = Lift::update(Some(up), FLY, at(329)).unwrap();
+    assert_eq!(repeated.height(at(330)), 60);
+    assert_eq!(repeated.height(at(561)), 100);
+    let down = Lift::update(Some(up), 0, at(330)).unwrap();
+    assert_eq!(down.height(at(495)), 30);
+    assert_eq!(
+        Lift::update(Some(down), FLY, at(495))
+            .unwrap()
+            .height(at(528)),
+        36
+    );
+    assert!(Lift::update(Some(down), 0, at(660)).is_none());
+    let fall = Lift::update(Some(up), FLY | 0x20, at(600)).unwrap();
+    assert_eq!(fall.height(at(600)), 100);
+    assert_eq!(fall.height(at(633)), 94);
+    assert_eq!(fall.height(at(1161)), 0);
+    assert!(Lift::update(Some(fall), 0x20, at(1200)).unwrap().fallen);
+    assert!(Lift::update(Some(fall), 0x400, at(700)).is_none());
+    assert!(Lift::update(Some(fall), 0, at(700)).is_none());
+    assert!(Lift::update(Some(down), 0x20, at(495)).unwrap().fallen);
+    assert!(Lift::update(Some(down), 0x20, at(660)).is_none());
+}
+
+#[test]
+fn descending_standby_ends_at_the_last_height_step() {
+    let start = Instant::now();
+    let up = Lift::update(None, FLY, start);
+    let expiry = start + std::time::Duration::from_secs(1);
+    let down = Lift::update(up, 0, expiry);
+    let sample = |action, ms| {
+        fly_action(
+            action,
+            0,
+            3,
+            down,
+            expiry + std::time::Duration::from_millis(ms),
+        )
+    };
+    for (idle, hover) in [
+        (Action::Idle, Action::FlyIdle),
+        (Action::CombatIdle, Action::FlyCombatIdle),
+    ] {
+        assert_eq!(sample(idle, 0), hover);
+        assert_eq!(sample(idle, 560), hover);
+        assert_eq!(sample(idle, 561), idle);
+    }
+    for action in [Action::Attack, Action::Hit, Action::Jump, Action::RunLeft] {
+        assert_eq!(sample(action, 33), action);
+    }
+}
+
+#[test]
+fn airborne_role_dispatch_respects_life_and_body() {
+    let now = Instant::now();
+    let fly_action = |action, flags, body| self::fly_action(action, flags, body, None, now);
+    for action in [
+        Action::Attack,
+        Action::AttackSecond,
+        Action::Spin,
+        Action::AttackFourth,
+        Action::RapidFire,
+    ] {
+        assert_eq!(fly_action(action, FLY, 3), Action::FlyAttack);
+        assert_eq!(fly_action(action, FLY | 0x400, 3), action);
+        assert_eq!(fly_action(action, FLY, 99), action);
+        assert_eq!(fly_action(action, 0, 3), action);
+    }
+    assert_eq!(fly_action(Action::Hit, FLY, 1), Action::FlyHit);
+    assert_eq!(fly_action(Action::Hurt, FLY, 1), Action::FlyIdle);
+    assert_eq!(
+        fly_action(Action::CombatIdle, FLY, 4),
+        Action::FlyCombatIdle
+    );
+}
+
+pub(super) fn lift_height(
+    lift: Option<Lift>,
+    model: &Character,
+    now: Instant,
+    ground_motion: f32,
+) -> f32 {
+    if let Some(lift) = lift
+        && (1..=4).contains(&model.body_id)
+    {
+        let height = f32::from(lift.height(now));
+        // 0x4a42e3 suppresses the jump arc only while Fly is set.
+        if lift.rising || lift.fallen {
+            return height;
+        }
+        return ground_motion + height;
+    }
+    ground_motion
+}
 /// Deterministic stand-in for the native `rand(100)` in the severity roll.
 pub(super) fn death_roll(victim: u32, sequence: u64) -> u32 {
     ((u64::from(victim).wrapping_mul(0x9E37_79B1) ^ sequence.wrapping_mul(0x85EB_CA6B)) % 100)
@@ -102,26 +310,38 @@ pub fn death_direction(towards: u8, facing: u8) -> u8 {
         _ => 0,
     }
 }
+// Ground standby (0x4d5660) checks the attack start (0x4d5cf4), not
+// the end of the swing or the most recent hit on its target.
+pub(super) fn combat_idle(
+    model: &Character,
+    attack: Action,
+    start: Instant,
+    now: Instant,
+    flags: u64,
+) -> Option<f32> {
+    let elapsed = now.checked_duration_since(start)?;
+    if !(1..=4).contains(&model.body_id) || elapsed >= sandbox_net::combat::Swing::WINDOW {
+        return None;
+    }
+    let swing = sandbox_net::combat::attack_duration(model.duration(attack), flags);
+    let cycle = model.duration(Action::CombatIdle).as_secs_f32().max(0.001);
+    Some((elapsed.saturating_sub(swing).as_secs_f32() / cycle).fract())
+}
+
 pub fn pose(actor: &Actor, model: &Character, now: Instant, fall: Fall) -> Pose {
     let elapsed = now.saturating_duration_since(actor.changed).as_secs_f32();
     // Native command 27 defaults to a 200ms impact delay, then action
     // 330's finite fall and action 331's grounded corpse phase.
     if actor.motion == Motion::Dead && !actor.is_ghost() {
         let elapsed = (elapsed - fall.delay).max(0.);
-        let duration = model.duration(fall.air).as_secs_f32().max(0.001);
         let (action, progress) = life::fall_sample(fall, elapsed, |a| {
             model.duration(a).as_secs_f32().max(0.001)
         });
-        // A thrown body slides over the whole flight clip (the native role moves from
-        // its cell to the destination while 340/342/344/346/370 plays), then stays.
+        // ActionCtrl changes travel independently of the animation frame clock.
         let position = fall
             .travel
             .map_or(actor.position.map(f32::from), |(from, to)| {
-                let f = (elapsed / duration).clamp(0., 1.);
-                [
-                    from[0] + (to[0] - from[0]) * f,
-                    from[1] + (to[1] - from[1]) * f,
-                ]
+                model.flight_position(fall.air, elapsed, from, to)
             });
         return Pose {
             position,
@@ -161,7 +381,7 @@ pub fn pose(actor: &Actor, model: &Character, now: Instant, fall: Fall) -> Pose 
             true,
         ),
         Motion::Jump => (Action::Jump, true),
-        Motion::Attack(_) => (Action::Attack, false),
+        Motion::Attack(_) => (Action::swing(actor.swing), false),
         Motion::Pickup => (Action::Pickup, false),
         Motion::Dead => (Action::Dead, false),
         Motion::Social(id) => (
@@ -170,22 +390,18 @@ pub fn pose(actor: &Actor, model: &Character, now: Instant, fall: Fall) -> Pose 
         ),
         _ => (Action::Idle, false),
     };
-    let jump = crate::motion_math::jump_motion(
-        actor.from.map(f32::from),
-        actor.position.map(f32::from),
-        model.duration(action),
-    );
-    let base = if actor.motion == Motion::Jump {
-        jump.duration
-    } else {
-        model.duration(action)
-    };
+    let from = actor.from.map(f32::from);
+    let to = actor.position.map(f32::from);
     let duration = match actor.motion {
-        Motion::Walk(_) | Motion::Jump => {
-            sandbox_net::combat::locomotion_duration(base, actor.spawn.flags)
+        Motion::Jump => model
+            .jump_clip()
+            .timing(from, to)
+            .duration(actor.spawn.flags),
+        Motion::Walk(_) => model.step_timing(action).duration(actor.spawn.flags),
+        Motion::Attack(_) => {
+            sandbox_net::combat::attack_duration(model.duration(action), actor.spawn.flags)
         }
-        Motion::Attack(_) => sandbox_net::combat::attack_duration(base, actor.spawn.flags),
-        _ => base,
+        _ => model.duration(action),
     }
     .as_secs_f32()
     .max(0.001);
@@ -198,22 +414,36 @@ pub fn pose(actor: &Actor, model: &Character, now: Instant, fall: Fall) -> Pose 
             f32::from(actor.position[i])
         }
     });
+    let finished =
+        (moving || matches!(actor.motion, Motion::Attack(_) | Motion::Pickup)) && progress >= 1.;
+    let stance = if (finished || action == Action::Idle) && actor.spawn.human() && !actor.is_ghost()
+    {
+        actor.last_swing.and_then(|start| {
+            combat_idle(
+                model,
+                Action::swing(actor.swing),
+                start,
+                now,
+                actor.spawn.flags,
+            )
+        })
+    } else {
+        None
+    };
     Pose {
         position,
-        height: if actor.motion == Motion::Jump {
-            crate::motion_math::jump_screen_height(jump.peak_screen_pixels, progress)
-        } else {
-            0.
-        },
+        height: 0.,
         facing: -(f32::from(actor.facing) + 1.) * std::f32::consts::FRAC_PI_4,
-        action: if (moving || matches!(actor.motion, Motion::Attack(_) | Motion::Pickup))
-            && progress >= 1.
-        {
+        action: if stance.is_some() {
+            Action::CombatIdle
+        } else if finished {
             Action::Idle
         } else {
             action
         },
-        progress: if actor.motion == Motion::Dead {
+        progress: if stance.is_some() || finished {
+            stance
+        } else if actor.motion == Motion::Dead {
             Some(progress)
         } else if matches!(actor.motion, Motion::Attack(_) | Motion::Pickup) {
             Some(progress.min(1.))

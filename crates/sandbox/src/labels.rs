@@ -223,6 +223,30 @@ pub(crate) fn write_sized(
 pub fn player_name_width(name: &str) -> Result<f32> {
     Ok(width_at(font()?.as_ref(), name, FONT_SIZE))
 }
+// A GBK guild name can contain Han characters missing from the English
+// client's default face. Keep the normal player-name font for hover alignment.
+fn guild_font(primary: &Arc<fontdue::Font>, guild: &str) -> Arc<fontdue::Font> {
+    static HAN: CachedFont = OnceLock::new();
+    if !crate::unicode_text::applies(guild)
+        && guild.chars().any(|c| {
+            matches!(c, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}')
+                && primary.lookup_glyph_index(c) == 0
+        })
+        && let Ok(font) = cached_font(&HAN, || {
+            system_font(&[
+                fontdb::Family::Name("Microsoft YaHei"),
+                fontdb::Family::Name("SimSun"),
+                fontdb::Family::Name("Noto Sans CJK SC"),
+                fontdb::Family::Name("WenQuanYi Zen Hei"),
+            ])
+        })
+        && guild.chars().all(|c| font.lookup_glyph_index(c) != 0)
+    {
+        return font;
+    }
+    primary.clone()
+}
+
 pub fn with_guild(
     base: RgbaImage,
     guild: &str,
@@ -232,9 +256,14 @@ pub fn with_guild(
 ) -> Result<RgbaImage> {
     let scale = scale.clamp(1., 4.);
     let size = FONT_SIZE * scale;
-    let font = font()?;
+    let primary = font()?;
+    let font = guild_font(&primary, guild);
     let lift = 16.;
-    let rank = if hover_name.is_some() { "" } else { rank };
+    let rank = if guild.is_empty() || hover_name.is_some() {
+        ""
+    } else {
+        rank
+    };
     let mut image = RgbaImage::new(base.width(), base.height() + px(lift, scale));
     image::imageops::overlay(&mut image, &base, 0, i64::from(px(lift, scale)));
     let separator = if rank.is_empty() { "" } else { " " };
@@ -250,7 +279,7 @@ pub fn with_guild(
             (rank, RANK_COLOUR),
         ],
         [
-            (256. * scale - hover_name.map_or(width, |name| width_at(&font, name, size))) * 0.5,
+            (256. * scale - hover_name.map_or(width, |name| width_at(&primary, name, size))) * 0.5,
             0.,
         ],
         size,
@@ -258,7 +287,12 @@ pub fn with_guild(
     Ok(image)
 }
 
-pub fn hero_label(character: &Character, scale: f32, hover: bool) -> Result<RgbaImage> {
+pub fn hero_label(
+    character: &Character,
+    scale: f32,
+    hover: bool,
+    color: [u8; 3],
+) -> Result<RgbaImage> {
     let scale = scale.clamp(1.0, 4.0);
     let size = FONT_SIZE * scale;
     let font = font()?;
@@ -266,7 +300,7 @@ pub fn hero_label(character: &Character, scale: f32, hover: bool) -> Result<Rgba
     text_sized(
         &mut image,
         &font,
-        &[(&character.name, [255, 255, 255])],
+        &[(&character.name, color)],
         [
             (256.0 * scale - width_at(&font, &character.name, size)) * 0.5,
             0.0,
@@ -347,7 +381,7 @@ pub fn ground_name_scaled(name: &str, scale: f32) -> Result<RgbaImage> {
     );
     Ok(image)
 }
-pub fn npc_name_scaled(name: &str, scale: f32) -> Result<RgbaImage> {
+pub fn npc_name_scaled(name: &str, scale: f32, fixed: bool) -> Result<RgbaImage> {
     let scale = scale.clamp(1.0, 4.0);
     let size = FONT_SIZE * scale;
     let font = font()?;
@@ -355,7 +389,7 @@ pub fn npc_name_scaled(name: &str, scale: f32) -> Result<RgbaImage> {
     text_sized(
         &mut image,
         &font,
-        &[(name, [70, 220, 70])],
+        &[(name, if fixed { [0, 255, 0] } else { [70, 220, 70] })],
         [(256.0 * scale - width_at(&font, name, size)) * 0.5, 0.0],
         size,
     );
@@ -380,12 +414,23 @@ pub fn actor_name_color(
         } else {
             [0, 255, 0]
         }
+    } else {
+        player_name_color(flags, blink_on)
+    }
+}
+
+pub fn name_blink_on(time: f32) -> bool {
+    (time * 5.0) as u32 & 1 == 1
+}
+
+pub fn player_name_color(flags: u64, blink_on: bool) -> [u8; 3] {
+    // Conquer.exe 0x4b5d53 applies blue after choosing the base PK color.
+    if flags & 1 != 0 && blink_on {
+        [0, 0, 255]
     } else if flags & 0x8000 != 0 {
         [0, 0, 0]
     } else if flags & 0x4000 != 0 {
         [255, 0, 0]
-    } else if flags & 1 != 0 && blink_on {
-        [0, 0, 255]
     } else {
         [255, 255, 255]
     }
@@ -396,6 +441,7 @@ pub fn actor_name_scaled(
     maximum: u32,
     color: [u8; 3],
     scale: f32,
+    creature: bool,
 ) -> Result<RgbaImage> {
     let scale = scale.clamp(1.0, 4.0);
     let size = FONT_SIZE * scale;
@@ -408,9 +454,36 @@ pub fn actor_name_scaled(
         [(256. * scale - width_at(&font, name, size)) * 0.5, 0.],
         size,
     );
-    actor_bar(&mut image, health, maximum, scale);
+    if creature {
+        creature_bar(&mut image, health, maximum, scale);
+    } else {
+        actor_bar(&mut image, health, maximum, scale);
+    }
     Ok(image)
 }
+
+fn creature_bar(image: &mut RgbaImage, health: u64, maximum: u32, scale: f32) {
+    if health == 0 {
+        return;
+    }
+    // Conquer 0x4b5a69 truncates before scaling. Bound the fill when the
+    // server exceeds Monster.dat MaxLife (e.g. Cuckoo, 5000 vs 799).
+    let capacity = u64::from(maximum);
+    let filled = if capacity == 0 || health >= capacity {
+        50
+    } else {
+        (health * 50 / capacity) as u32
+    };
+    fill(image, 103..153, 21..25, scale, Rgba([127, 127, 127, 85]));
+    fill(
+        image,
+        103..103 + filled,
+        21..25,
+        scale,
+        Rgba([184, 3, 3, 255]),
+    );
+}
+
 fn actor_bar(image: &mut RgbaImage, health: u64, maximum: u32, scale: f32) {
     // The initial spawn is already an HP observation. No later attribute
     // update is needed to show its bar. Unknown capacities stay unknown;

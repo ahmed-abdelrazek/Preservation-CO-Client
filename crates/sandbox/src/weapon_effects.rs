@@ -104,6 +104,14 @@ impl Catalog {
             let object = number(&format!("EffectId{i}"))?;
             let texture = number(&format!("TextureId{i}"))?;
             let blend = Blend::from_d3d(number(&format!("ASB{i}"))?, number(&format!("ADB{i}"))?);
+            // Texture 3601 has opaque black padding. The early club and
+            // whip entries use 5/6 for the same glow as the additive 029
+            // variants. Keep this compatibility fix local to those layers.
+            let blend = match (name, object, texture, blend) {
+                ("480009" | "480019", 2252, 3601, Blend::Alpha)
+                | ("440009" | "440019", 2242, 3601, Blend::Alpha) => Blend::Additive,
+                _ => blend,
+            };
             let doc = C3Document::parse(
                 &assets.read(
                     self.objects

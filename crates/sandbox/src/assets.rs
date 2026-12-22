@@ -84,7 +84,42 @@ impl Assets {
         self.resolved.insert(name.to_owned(), path.clone());
         Ok(Some(path))
     }
+    pub(crate) fn installed(&mut self, path: &VirtualPath) -> Result<bool> {
+        if self.loose(path.as_str())?.is_some() {
+            return Ok(true);
+        }
+        let id = path_id(path)?;
+        Ok(self
+            .archives
+            .iter()
+            .any(|(_, directory)| directory.get(id).is_some()))
+    }
     pub fn read(&mut self, name: &str) -> Result<Vec<u8>> {
+        // Only the explicitly imported Confiscator files use the sibling folder.
+        // A separate virtual name keeps texture caching isolated from other NPCs.
+        if let Some(file) = name.strip_prefix("compatibility/5721/npc873/") {
+            let max = match file {
+                "npc.ini" => 512,
+                "9990110100.c3" => 191_579,
+                "9990110.dds" => 65_664,
+                _ => return Err("Unknown NPC 873 compatibility file".into()),
+            };
+            let parent = self
+                .root
+                .parent()
+                .filter(|_| self.root.ends_with("5065"))
+                .ok_or("Expected a 5065 installation")?;
+            let path = parent.join(name).canonicalize()?;
+            if !path.starts_with(parent.join("compatibility/5721/npc873")) {
+                return Err("NPC 873 file outside the compatibility directory".into());
+            }
+            let mut bytes = Vec::new();
+            File::open(path)?.take(max + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > max {
+                return Err("Oversized NPC 873 file".into());
+            }
+            return Ok(bytes);
+        }
         let virtual_path = VirtualPath::try_from(name)?;
         if let Some(path) = self.loose(name)? {
             let file = File::open(path)?;

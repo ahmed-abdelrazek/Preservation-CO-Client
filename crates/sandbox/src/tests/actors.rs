@@ -103,12 +103,32 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
             .spell_numbers((0, Instant::now()), &spell(1230))
             .is_empty()
     );
-    let split = scene.spell_sounds(&spell(1161));
-    assert_eq!(split[0], ("cast".into(), 0., None));
-    assert_eq!(split[1].2, Some(0.));
-    assert_eq!(split[2].2, Some(0.15));
+    assert!(scene.spell_sounds(&spell(1161)).is_empty());
     let rapid = scene.spell_numbers((0, Instant::now()), &spell(8000));
     assert_eq!(rapid.len(), 5);
+    assert_eq!(rapid[0].2, 0.8);
+    let mut cast = spell(8000);
+    cast.source_position = Some([1, 0]);
+    cast.position = [0, 1];
+    cast.targets[0].1 = 7;
+    let key = (0, Instant::now());
+    let mut shown = Vec::new();
+    scene.visible_numbers(key, &cast, 1.124, &mut shown);
+    assert!(shown.is_empty());
+    scene.visible_numbers(key, &cast, 1.125, &mut shown);
+    assert_eq!(shown.len(), 1);
+    shown.clear();
+    scene.visible_numbers(key, &cast, 1.73, &mut shown);
+    assert_eq!(
+        shown.iter().map(|n| (n.0, n.1, n.3)).collect::<Vec<_>>(),
+        [
+            (7, 1, Some(0)),
+            (7, 1, Some(1)),
+            (7, 1, Some(2)),
+            (7, 1, Some(3)),
+            (7, 3, Some(4))
+        ]
+    );
     assert!(rapid.iter().all(|n| n.0 == 7));
     scene.events.push((
         1,
@@ -117,10 +137,9 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     ));
     let sounds = scene.spell_sounds(&spell(8000));
     let impacts = scene.visuals();
-    assert_eq!(sounds.len(), 5);
+    assert!(sounds.is_empty());
     assert_eq!(impacts.len(), 5);
     for (i, (id, _, time)) in rapid.iter().enumerate() {
-        assert_eq!(sounds[i], ("bow".to_string(), *time, Some(i as f32 * 0.15)));
         assert_eq!(impacts[i].actor, *id);
         assert_eq!(impacts[i].delay, *time);
     }
@@ -301,6 +320,8 @@ fn interaction(
     value: u32,
 ) -> sandbox_net::combat::Interaction {
     sandbox_net::combat::Interaction {
+        swing: Default::default(),
+        server_swing: false,
         timestamp: 0,
         actor: attacker,
         target: victim,
@@ -342,6 +363,43 @@ fn revival_discards_the_previous_fall_even_with_a_late_kill_batch() {
     assert_eq!(scene.death_actions(1_000_001).air, Action::Dead);
 }
 #[test]
+fn player_kill_keeps_the_same_clip_and_heading_on_both_clients() {
+    let victim = 1_000_001_u32;
+    let killer = 1_000_002_u32;
+    let actor = |id: u32, position: [u16; 2], facing: u8| {
+        let mut raw = [0_u8; 92];
+        raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+        raw[4..8].copy_from_slice(&id.to_le_bytes());
+        raw[8..12].copy_from_slice(&1003_u32.to_le_bytes());
+        raw[52..54].copy_from_slice(&position[0].to_le_bytes());
+        raw[54..56].copy_from_slice(&position[1].to_le_bytes());
+        raw[58] = facing;
+        Actor::new(
+            sandbox_net::actors::Spawn::decode(&raw).unwrap(),
+            Instant::now(),
+        )
+    };
+    let mut local = Scene::default();
+    local.sync_status(victim, 0x20);
+    local.replace(vec![actor(killer, [51, 63], 1)]);
+    let mut observer = Scene::default();
+    observer.sync_status(killer, 0);
+    observer.replace(vec![actor(victim, [50, 64], 5)]);
+    let kill = event_at(1, interaction(killer, victim, 14, 0));
+    local.events.push(kill.clone());
+    observer.events.push(kill);
+    local.intake_deaths([50., 64.], 5, &|_| true);
+    observer.intake_deaths([51., 63.], 1, &|_| true);
+    assert_eq!(local.death_actions(victim), observer.death_actions(victim));
+    assert_eq!(local.death_actions(victim).landed, Action::Corpse);
+    let heading = -6. * std::f32::consts::FRAC_PI_4;
+    assert_eq!(local.death_facing(victim, 0.), heading);
+    assert_eq!(observer.death_facing(victim, 1.), heading);
+    local.sync_status(victim, 0);
+    assert_eq!(local.death_facing(victim, 1.), 1.);
+}
+
+#[test]
 fn kills_fix_their_fall_clips_from_the_positions_known_at_receipt() {
     let mut scene = Scene {
         local_identity: 42,
@@ -370,6 +428,7 @@ fn kills_fix_their_fall_clips_from_the_positions_known_at_receipt() {
         scene.deaths.insert(
             42,
             Death {
+                facing: None,
                 direction,
                 flight: None,
                 delay_ms: 200,
@@ -391,6 +450,7 @@ fn delay_table() -> std::sync::Arc<sandbox_data::action_delay::Table> {
         |key: u64, die: u32| format!("[{key}]\nWoundDelay=50\nBlockDelay=50\nDieDelay={die}\n\n");
     let text = [
         entry(11_000_401, 300),
+        entry(11_000_402, 410),
         entry(31_500_401, 350),
         entry(11_611_401, 330),
     ]
@@ -474,6 +534,10 @@ fn a_spell_is_not_a_swing_and_player_victims_fall_at_once() {
         .events
         .push(event_at(2, interaction(42, 400_001, 2, 5)));
     assert_eq!(scene.die_delay(42, at(10.), at(11.)), 300);
+    let mut second = interaction(42, 400_001, 2, 5);
+    second.swing = sandbox_net::combat::Swing::Second;
+    scene.events.push(event_at(3, second));
+    assert_eq!(scene.die_delay(42, at(10.), at(11.)), 410);
     // A kill of a player (id >= 1,000,000) carries no delay at all.
     let mut scene = Scene {
         local_identity: 1_000_042,
@@ -517,3 +581,241 @@ fn the_last_damaging_hit_on_a_creature_is_remembered_in_order() {
 mod effects;
 #[path = "actors/knockback.rs"]
 mod knockback;
+#[test]
+fn rapid_profiles_prioritize_exact_gear_and_ignore_invalid_rows() {
+    let profiles=FlyingObjects::parse(b"[999999.1050001]\nSimpleObjID=10001\nEffectIndex=NULL\nTargetEffect=NULL\n[500009.999999]\nSimpleObjID=10001\nEffectIndex=generic\n[500009.1050001]\nSimpleObjID=10001\nEffectIndex=exact\n[bad.1050001]\nSimpleObjID=10001\n[500019.1050001]\nSimpleObjID=2\nEffectIndex=invalid\n");
+    assert_eq!(profiles.0.len(), 3);
+    assert_eq!(
+        profiles
+            .lookup(500009, 1050001)
+            .unwrap()
+            .attachment
+            .as_deref(),
+        Some("exact")
+    );
+    assert_eq!(
+        profiles
+            .lookup(500009, 1050002)
+            .unwrap()
+            .attachment
+            .as_deref(),
+        Some("generic")
+    );
+    assert!(
+        profiles
+            .lookup(500019, 1050001)
+            .unwrap()
+            .attachment
+            .is_none()
+    );
+    assert!(profiles.lookup(500019, 0).is_none());
+}
+
+#[test]
+fn rapid_profiles_follow_the_casters_equipment_and_expire_with_the_cast() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DFlyingObj.ini").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let profiles = FlyingObjects::parse(&assets.read("ini/3DFlyingObj.ini").unwrap());
+    assert_eq!(profiles.0.len(), 117);
+    assert_eq!(
+        profiles
+            .lookup(500239, 1050001)
+            .unwrap()
+            .attachment
+            .as_deref(),
+        Some("arrow500229")
+    );
+    assert_eq!(
+        profiles
+            .lookup(500239, 1050020)
+            .unwrap()
+            .attachment
+            .as_deref(),
+        Some("arrow-l1")
+    );
+    let mut scene = Scene {
+        local_identity: 1_000_001,
+        flying_objects: profiles.into(),
+        magic: Some(
+            sandbox_data::magic::Catalog::parse(&assets.read("ini/MagicType.dat").unwrap())
+                .unwrap()
+                .into(),
+        ),
+        ..Default::default()
+    };
+    let now = Instant::now();
+    let spell = |actor| {
+        sandbox_net::combat::Event::Spell(sandbox_net::combat::SpellEffect {
+            actor,
+            source_position: Some([10, 10]),
+            position: [15, 5],
+            skill: 8000,
+            level: 2,
+            targets: vec![(42, 7, 0)],
+            raw: Vec::new(),
+        })
+    };
+    scene.hero_attacker.right = 500239;
+    scene.hero_attacker.left = 1050001;
+    // Ten lift ticks at cast time, then land during the 800 ms windup.
+    scene.local_lift = Lift::update(
+        None,
+        0x0800_0000,
+        now - std::time::Duration::from_millis(330),
+    );
+    scene.events.push((1, now, spell(scene.local_identity)));
+    scene.steer([10., 10.], now);
+    scene.local_lift = None;
+    scene.hero_attacker.right = 500003;
+    scene.steer([10., 10.], now);
+    let visuals = scene.visuals();
+    let model = visuals.iter().find(|v| v.name == "@rapid-arrow").unwrap();
+    let trail = visuals.iter().find(|v| v.name == "arrow500229").unwrap();
+    assert_eq!(model.offset, [25., -124.]);
+    assert_eq!(model.scale, 0.65);
+    assert_eq!(trail.scale, model.scale);
+    assert_eq!(
+        (model.delay, model.offset, model.rotation, model.visible),
+        (trail.delay, trail.offset, trail.rotation, trail.visible)
+    );
+    assert!(!visuals.iter().any(|v| v.name == "hitstar"));
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&1_000_002u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&11003u32.to_le_bytes());
+    let mut remote = Actor::new(sandbox_net::actors::Spawn::decode(&raw).unwrap(), now);
+    remote.spawn.equipment[3] = 500329;
+    remote.spawn.equipment[4] = 1050002;
+    scene.replace(vec![remote]);
+    scene.events = vec![(2, now, spell(1_000_002))];
+    scene.steer([10., 10.], now);
+    assert_eq!(scene.bow_casts.len(), 1);
+    let visuals = scene.visuals();
+    assert!(visuals.iter().any(|v| v.name == "arrow500329"));
+    assert_eq!(visuals.iter().filter(|v| v.name == "hitstar").count(), 4);
+    scene.events.clear();
+    scene.steer([10., 10.], now);
+    assert!(scene.bow_casts.is_empty());
+}
+
+#[test]
+fn bow_origin_uses_signed_integer_offsets_before_lift() {
+    for (target, expected) in [
+        ([51., 64.], [22., -160.]),
+        ([43., 64.], [-22., -181.]),
+        ([51., 68.], [0., -147.]),
+    ] {
+        let flight = ArrowFlight::between([47., 64.], target)
+            .unwrap()
+            .with_height(100.);
+        let mut arrows = Vec::new();
+        flight.append(&mut arrows, 1, Instant::now(), 1, ArrowFlight::LAUNCH, None);
+        assert_eq!(arrows[0].offset, expected);
+    }
+}
+
+#[test]
+fn airborne_arrows_descend_to_the_target_without_delaying_impact() {
+    let flight = ArrowFlight::between([10., 10.], [15., 5.]).unwrap();
+    let impact = flight.impact();
+    let flight = flight.with_height(100.);
+    assert_eq!(flight.impact(), impact);
+    let mut arrows = Vec::new();
+    let middle = (ArrowFlight::LAUNCH + impact) * 0.5;
+    flight.append(&mut arrows, 1, Instant::now(), 1, middle, Some("trail"));
+    assert_eq!(arrows.len(), 2);
+    assert_eq!(arrows[0].offset, arrows[1].offset);
+    let [x, y] = arrows[1].offset;
+    assert!((x - 172.5).abs() < 0.001);
+    assert!((y + 112.).abs() < 0.001);
+    assert!((-160. ..-60.).contains(&y));
+}
+
+#[test]
+fn rapid_arrows_preload_fly_and_expire_at_each_impact() {
+    let mut p = sandbox_net::combat::SpellEffect {
+        actor: 1,
+        source_position: Some([10, 10]),
+        position: [15, 5],
+        skill: 8000,
+        level: 2,
+        targets: vec![(2, 7, 0)],
+        raw: Vec::new(),
+    };
+    let flight = ArrowFlight::new(&p).unwrap();
+    let start = Instant::now();
+    let sample = |age| {
+        let mut arrows = Vec::new();
+        flight.append(&mut arrows, 1, start, 4, age, None);
+        arrows
+    };
+    let pending = sample(0.);
+    assert_eq!(pending.len(), 1);
+    assert!(!pending[0].visible);
+    let launched = sample(0.8);
+    assert_eq!(launched[0].scale, 0.65);
+    assert_eq!(launched[0].offset, [25., -64.]);
+    assert!(launched[0].visible);
+    assert_eq!(launched[0].fixed_position, Some([10., 10.]));
+    let overlap = sample(0.96);
+    assert_eq!(overlap.iter().filter(|v| v.visible).count(), 2);
+    assert!((overlap[0].offset[0] - 281.).abs() < 0.001);
+    assert!((overlap[1].offset[0] - 41.).abs() < 0.001);
+    assert_eq!(sample(flight.impact())[0].delay, 0.8 + 0.15);
+    assert!(sample(1.44).is_empty());
+    p.position = [10, 10];
+    assert!(ArrowFlight::new(&p).is_none());
+    p.source_position = None;
+    assert!(ArrowFlight::new(&p).is_none());
+}
+
+#[test]
+fn supplied_rapid_arrow_draws_along_the_flight_heading() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DFlyingObj.ini").is_file() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let profiles =
+        sandbox_data::ini::SectionCatalog::parse(&assets.read("ini/3DFlyingObj.ini").unwrap());
+    assert!(!profiles.sections().is_empty());
+    assert!(
+        profiles
+            .sections()
+            .iter()
+            .all(|s| s.first("SimpleObjID") == Some("10001"))
+    );
+    let catalog = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures =
+        sandbox_data::ini::IdPathCatalog::parse(&assets.read("ini/3dtexture.ini").unwrap());
+    let effect = crate::character::CoolEffect::load(
+        &mut assets,
+        &catalog,
+        &textures,
+        crate::character::CoolEffect::RAPID_ARROW.into(),
+    )
+    .unwrap();
+    assets.image(&effect.parts[0].texture).unwrap();
+    let flight = ArrowFlight {
+        source: [1., 1.],
+        lift: 0.,
+        delta: [320., 0.],
+        distance: 320.,
+    };
+    let mut arrows = Vec::new();
+    flight.append(&mut arrows, 1, Instant::now(), 1, 0.8, None);
+    let batches = crate::world_effects::Model::sample_oriented(
+        &effect.parts,
+        &effect.particles,
+        0.,
+        true,
+        arrows[0].rotation,
+    );
+    let vertices = &batches[0].vertices;
+    assert!(vertices.iter().any(|(p, _, a)| p[0] < -50. && *a > 0.));
+    assert!(vertices.iter().any(|(p, _, a)| p[0] > 5. && *a > 0.));
+    assert!(vertices.iter().all(|(p, _, _)| p[1].abs() < 20.));
+}

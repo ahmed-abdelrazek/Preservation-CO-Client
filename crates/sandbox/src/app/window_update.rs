@@ -58,8 +58,10 @@ impl App {
         let show_names = self.world_ui.preferences.show_names;
         let portrait = self.world_ui.portrait_rect(viewport);
         let inspected = self.world_ui.remote_portrait(viewport);
+        let vsync = self.world_ui.preferences.frames.vsync;
         let layers = self.world_ui.gpu_layers(&self.character);
         if let Some(renderer) = &mut self.renderer {
+            renderer.set_vsync(vsync);
             renderer.inspected_portrait = inspected;
             renderer.set_hud(layers, world_ui::viewport_rect(viewport), portrait);
             renderer.show_names = show_names;
@@ -75,12 +77,12 @@ impl App {
             audio.update_windows(self.world_ui.audible_windows().with_training(training));
         }
         self.frontend_audio
-            .set_levels(preferences.music, preferences.sound);
+            .set_levels(preferences.music_level(), preferences.sound);
         self.world_audio.update(
             self.map.id,
             self.player.cell().map(|v| v.max(0) as u32),
             self.audio.as_ref().and_then(|a| a.mixer()),
-            preferences.music,
+            preferences.music_level(),
             self.front.page == frontend::Page::World && self.world_ready,
         );
         self.world_audio.update_ambient(
@@ -128,6 +130,10 @@ impl App {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_ground_hover(floor);
             renderer.set_name_hover(hover_npc, world_actor_hover, world_cursor);
+            renderer.hero_power = world_actor_hover
+                .filter(|id| *id < 1_000_000)
+                .and(self.world_ui.status.as_ref())
+                .map(|s| sandbox_net::battle_power::calculate(s).total());
         }
         // The pointer can stay still across camera, animation and spawn updates.
         let object = hover_npc

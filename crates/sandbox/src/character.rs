@@ -20,6 +20,8 @@ pub struct Character {
     pub cool: Option<CoolEffect>,
     pub cool_full: Option<CoolEffect>,
     server_owned: bool,
+    /// When present, the resolved hair or helmet immediately follows the body.
+    pub(crate) has_head_part: bool,
     pub parts: Vec<Part>,
     pub particles: Vec<crate::weapon_effects::ParticleEffect>,
     pub weapons: Vec<WeaponBinding>,
@@ -33,10 +35,25 @@ pub struct Character {
     pub guild_rank: String,
     pub health: u32,
     pub maximum_health: u32,
+    pub monster_power: Option<MonsterPower>,
     /// Monster.dat `ActResCtrl` bit 0 (the bats): such creatures always use the plain
     /// fall. Native 0x4be685 tests bit 0 of record+0x18; that this key is the field is a
     /// hypothesis (the loader's key names are not strings in the executable).
     pub plain_death: bool,
+    flight: flight::Controls,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MonsterPower {
+    pub stars: u32,
+    pub extra_exp: u32,
+}
+impl MonsterPower {
+    pub fn parse(section: &sandbox_data::ini::IniSection) -> Option<Self> {
+        Some(Self {
+            stars: section.first("BattleLev")?.trim().parse().ok()?,
+            extra_exp: section.first("ExtraExp")?.trim().parse().ok()?,
+        })
+    }
 }
 #[derive(Clone)]
 pub struct CoolEffect {
@@ -49,12 +66,56 @@ pub struct CoolEffect {
     pub offset: [f32; 2],
 }
 impl CoolEffect {
+    pub(crate) const RAPID_ARROW: &'static str = "@rapid-arrow";
+
+    // All 117 flying-object profiles in 5065 share simple object 10001.
+    // Unlike an effect from 3DEffect.ini, it carries its own mesh motion.
+    fn rapid_arrow(assets: &mut Assets, textures: &IdPathCatalog) -> Result<Self> {
+        let objects = SectionCatalog::parse(&assets.read("ini/3DSimpleObj.ini")?);
+        let arrow = objects
+            .section("ObjIDType10001")
+            .ok_or("Missing arrow object")?;
+        let meshes = IdPathCatalog::parse(&assets.read("ini/3dobj.ini")?);
+        let id = arrow.first("Part0").ok_or("Missing arrow part")?.parse()?;
+        let path = meshes.get(id).ok_or("Missing arrow mesh")?;
+        let id = arrow
+            .first("Texture0")
+            .ok_or("Missing arrow texture")?
+            .parse()?;
+        let texture = textures.get(id).ok_or("Missing arrow texture path")?;
+        let mut model = C3Document::parse(&assets.read(path.as_str())?)?;
+        if model.meshes.len() != 1 || model.motions.len() != 1 {
+            return Err("Expected a single animated arrow mesh".into());
+        }
+        let part = Part {
+            mesh: model.meshes.remove(0),
+            texture: texture.as_str().to_owned(),
+            local: model.motions.pop(),
+            track: usize::MAX,
+            effect: Some(crate::weapon_effects::Timing {
+                interval_ms: 33.,
+                blend: crate::weapon_effects::Blend::Alpha,
+            }),
+        };
+        Ok(Self {
+            name: Self::RAPID_ARROW.into(),
+            duration: part.effect_duration(),
+            parts: vec![part],
+            particles: Vec::new(),
+            delay: 0.,
+            offset: [0.; 2],
+        })
+    }
+
     pub fn load(
         assets: &mut Assets,
         effects: &crate::weapon_effects::Catalog,
         textures: &IdPathCatalog,
         name: String,
     ) -> Result<Self> {
+        if name == Self::RAPID_ARROW {
+            return Self::rapid_arrow(assets, textures);
+        }
         let (parts, particles) = effects.named(assets, &name, usize::MAX, textures)?;
         let duration = parts
             .iter()
@@ -218,6 +279,7 @@ fn step_frame(progress: f32, count: u32) -> f32 {
 
 mod animation;
 mod assembly;
+mod flight;
 mod loading;
 #[cfg(test)]
 #[path = "tests/character.rs"]

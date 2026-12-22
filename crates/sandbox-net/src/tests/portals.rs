@@ -31,6 +31,7 @@ fn arrival_is_latched_and_reentry_fires_once_between_steps() {
     state.location.x = 11;
     state.step = Some(Step {
         from: [12, 10],
+        from_facing: state.location.facing,
         to: [11, 10],
         kind: Kind::Walk {
             running: true,

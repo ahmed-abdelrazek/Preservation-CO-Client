@@ -149,7 +149,12 @@ impl View {
             crate::labels::write_sized(image, &self.font, label, [tx, ty], 12., [255; 3]);
         }
         if let Some(p) = profile {
-            self.draw_power_number(image, p.battle_power.to_string(), [x, y]);
+            self.draw_power_number(
+                image,
+                &self.inspection_digits,
+                p.battle_power.to_string(),
+                [x, y],
+            );
             self.draw_noble_badge(
                 image,
                 p.rank as u32,

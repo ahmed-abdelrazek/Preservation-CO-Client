@@ -1,4 +1,77 @@
 use super::*;
+
+#[test]
+fn cool_layers_stay_upright_when_the_wearer_turns() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let action = Action::Social(sandbox_net::social::Social::Cool);
+    for profession in [10, 20, 40, 100] {
+        for body in 1..=4 {
+            let role = Character::load_preview(&mut assets, body, profession).unwrap();
+            let mesh = |p, angle| role.vertices(p, 0.85, action, angle, Some(1.));
+            let particles = |p, angle| role.particle_vertices(p, 0.85, action, angle, Some(1.));
+            let turn = -std::f32::consts::FRAC_PI_4;
+            assert_ne!(mesh(&role.parts[0], 0.), mesh(&role.parts[0], turn));
+            for effect in [
+                role.cool.as_ref().unwrap(),
+                role.cool_full.as_ref().unwrap(),
+            ] {
+                assert!(effect.sample(Action::Idle, Some(effect.delay)).is_none());
+                for part in &effect.parts {
+                    assert_eq!(mesh(part, 0.), mesh(part, turn));
+                }
+                for emitter in &effect.particles {
+                    assert_eq!(particles(emitter, 0.), particles(emitter, turn));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn low_super_club_and_whip_glows_do_not_paint_black_padding() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3dtexture.ini").unwrap());
+    for item in [480009, 480019, 480029, 440009, 440019] {
+        let (parts, _) = catalog.parts(&mut assets, item, 1, &textures).unwrap();
+        assert!(!parts.is_empty());
+        for part in parts {
+            assert_eq!(
+                part.effect.unwrap().blend,
+                crate::weapon_effects::Blend::Additive
+            );
+        }
+    }
+    assert!(
+        catalog
+            .parts(&mut assets, 480008, 1, &textures)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+}
+#[test]
+fn ghost_cache_requires_server_confirmation_and_respects_explicit_transforms() {
+    for (look, body) in [(1003, 98), (1004, 98), (2001, 99), (2002, 99)] {
+        assert_eq!(Character::ghost_body(look, 0x20), None);
+        assert_eq!(Character::ghost_body(look, 0x420), Some(body));
+        assert_eq!(
+            Character::ghost_body(body * 10_000_000 + look, 0),
+            Some(body)
+        );
+    }
+    assert_eq!(Character::ghost_body(990_001_003, 0x420), Some(99));
+    assert_eq!(Character::ghost_body(110_001_003, 0x420), None);
+    assert_eq!(Character::ghost_body(u32::MAX, 0x400), None);
+}
 #[test]
 fn completed_foot_and_attachment_tracks_never_wrap_to_the_first_frame() {
     for count in [0, 1, 2, 8, 16, 32, 120, 1024] {
@@ -7,6 +80,131 @@ fn completed_foot_and_attachment_tracks_never_wrap_to_the_first_frame() {
         assert!(step_frame(0.99999, count) < count.max(1) as f32);
     }
 }
+#[test]
+fn transformed_players_and_creatures_keep_distinct_appearances_through_turns() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&400001u32.to_le_bytes());
+    let mut spawn = sandbox_net::actors::Spawn::decode(&raw).unwrap();
+    // The same 273 body can be selected by a monster or a transform.
+    for (id, look, name, body, scale) in [
+        (400001, 900, "Guard1", 900, 1.),
+        (415152, 104, "Pheasant", 104, 0.6),
+        (400002, 273, "WaterLord", 273, 1.),
+        (4983956, 2_730_011_003, "Player", 273, 1.),
+        (4983956, 3_670_011_003, "Player", 367, 1.2),
+        (4983956, 2_420_011_003, "Player", 242, 1.3),
+    ] {
+        spawn.identity = id;
+        spawn.lookface = look;
+        spawn.names = vec![name.into()];
+        if spawn.human() {
+            spawn.hair = 810;
+            spawn.equipment = [0, 111009, 131009, 410009, 0];
+        }
+        let model = Character::load_actor(&mut assets, &spawn).unwrap();
+        assert_eq!(
+            (model.body_id, model.display_scale),
+            (body, scale),
+            "{look}"
+        );
+        assert!(!model.has_head_part);
+        assert!(!model.parts.is_empty());
+        if spawn.human() {
+            assert_eq!(model.parts.len(), 1);
+        }
+        for part in &model.parts {
+            assets.image(&part.texture).unwrap();
+            for action in [
+                Action::Idle,
+                Action::RunLeft,
+                Action::RunRight,
+                Action::Attack,
+                Action::Dead,
+            ] {
+                for direction in 0..8 {
+                    let angle = direction as f32 * std::f32::consts::FRAC_PI_4;
+                    for progress in [0., 0.5, 1.] {
+                        let vertices = model.vertices(part, 0., action, angle, Some(progress));
+                        assert!(!vertices.is_empty(), "{look}");
+                        assert!(
+                            vertices
+                                .iter()
+                                .all(|(p, uv)| p.iter().chain(uv).all(|v| v.is_finite())),
+                            "{look}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn divine_hare_forms_replace_equipment_and_restore_the_human_after_expiry() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    // Run61, skill 1350 at levels 0 and 4. Only the server look changes.
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&4_983_956u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&11_003u32.to_le_bytes());
+    let mut spawn = sandbox_net::actors::Spawn::decode(&raw).unwrap();
+    for (body, scale, helmet, hair) in [(207u32, 1., 0, 810), (267, 1.1, 111_009, 610)] {
+        spawn.hair = hair;
+        spawn.equipment = [0, helmet, 131_009, 0, 0];
+        let human = Character::load_actor(&mut assets, &spawn).unwrap();
+        assert!(human.has_head_part);
+        spawn.lookface = body * 10_000_000 + 11_003;
+        let form = Character::load_actor(&mut assets, &spawn).unwrap();
+        assert_eq!((form.body_id, form.display_scale), (body, scale));
+        assert!(!form.has_head_part);
+        assert_eq!(form.parts.len(), 1);
+        let part = &form.parts[0];
+        assert!(
+            part.texture.ends_with(&format!("{body}000000.dds")),
+            "{}",
+            part.texture
+        );
+        for action in [
+            Action::Idle,
+            Action::RunLeft,
+            Action::RunRight,
+            Action::Jump,
+            Action::Attack,
+            Action::Dead,
+        ] {
+            for progress in [0., 0.5, 1.] {
+                let vertices = form.vertices(part, 0., action, 0., Some(progress));
+                assert!(!vertices.is_empty());
+                assert!(
+                    vertices
+                        .iter()
+                        .all(|(xyz, _)| xyz.iter().all(|v| v.is_finite()))
+                );
+            }
+        }
+        spawn.lookface = 11_003;
+        let restored = Character::load_actor(&mut assets, &spawn).unwrap();
+        assert_eq!((restored.body_id, restored.display_scale), (3, 1.));
+        assert!(restored.has_head_part);
+        let textures = |c: &Character| {
+            c.parts
+                .iter()
+                .map(|p| p.texture.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(textures(&restored), textures(&human));
+    }
+}
+
 #[test]
 fn ghost_transform_lookface_and_flag_pick_native_ghost_bodies() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");

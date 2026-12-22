@@ -1,4 +1,35 @@
 use super::*;
+use sandbox_net::state::SystemNotice;
+
+impl NoticeState {
+    // Live status updates replace the server snapshot. Keep local feedback
+    // independent of those updates, but share the three visible HUD slots.
+    pub(super) fn active<'a>(
+        &'a self,
+        session: &'a [SystemNotice],
+        now: std::time::Instant,
+    ) -> Vec<&'a SystemNotice> {
+        let ttl = std::time::Duration::from_secs(15);
+        // Both sources are bounded to three entries. Refreshed duplicates
+        // can have newer timestamps than later entries in either source.
+        let mut visible: Vec<&SystemNotice> = Vec::with_capacity(6);
+        for notice in session.iter().chain(&self.local) {
+            if now.saturating_duration_since(notice.created) < ttl {
+                if let Some(old) = visible.iter_mut().find(|old| old.text == notice.text) {
+                    if old.created < notice.created {
+                        *old = notice;
+                    }
+                } else {
+                    visible.push(notice);
+                }
+            }
+        }
+        visible.sort_by_key(|n| n.created);
+        visible.drain(..visible.len().saturating_sub(3));
+        visible
+    }
+}
+
 impl View {
     pub(super) fn rect(&self, key: &str) -> [f32; 4] {
         let Some(s) = self.gui.section(key) else {
@@ -197,7 +228,9 @@ impl View {
                 flash_until: None,
             });
         }
-        self.revision = self.revision.wrapping_add(1);
+        if !self.gpu_pointer {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
     pub(super) fn compose_gem_slots(&self) -> usize {
         self.status
@@ -208,18 +241,11 @@ impl View {
         &self,
         now: std::time::Instant,
     ) -> Vec<&sandbox_net::state::SystemNotice> {
-        let ttl = std::time::Duration::from_secs(15);
-        let source = self
+        let session = self
             .status
             .as_ref()
-            .map_or(self.notices.local.as_slice(), |s| {
-                s.system_notices.as_slice()
-            });
-        source
-            .iter()
-            .filter(|n| now.saturating_duration_since(n.created) < ttl)
-            .take(3)
-            .collect()
+            .map_or(&[][..], |s| s.system_notices.as_slice());
+        self.notices.active(session, now)
     }
     pub(super) fn chat_bottom_y(&self) -> f32 {
         (self.height as f32 - 148.0).max(120.0)

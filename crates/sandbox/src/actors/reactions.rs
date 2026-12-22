@@ -5,8 +5,8 @@ impl Scene {
     /// its weapon and its swing action), or 200 ms when no record matches.
     ///
     /// Assumptions: the attacker has already turned to face the victim (the native
-    /// attack command does that), so the relative direction is 0; the swing is action
-    /// 401 unless the attacker's latest action was a spell; the weapon code is the right
+    /// attack command does that), so the relative direction is 0. Missing swing
+    /// history uses 401. The weapon code is the right
     /// hand class, or any two-weapon code when a second weapon is held.
     #[cfg(test)]
     pub(super) fn die_delay(
@@ -42,15 +42,20 @@ impl Scene {
             return DEFAULT_MS;
         };
         // A spell cast is not a melee swing: its action id has no record.
+        let mut action = Action::Attack;
         for (_, _, event) in self.events.iter().rev().filter(|e| e.0 < kill_sequence) {
             match event {
                 sandbox_net::combat::Event::Spell(p) if p.actor == attacker => {
                     return DEFAULT_MS;
                 }
-                sandbox_net::combat::Event::AttackStarted(p) if p.actor == attacker => break,
+                sandbox_net::combat::Event::AttackStarted(p) if p.actor == attacker => {
+                    action = Action::swing(p.swing);
+                    break;
+                }
                 sandbox_net::combat::Event::Interaction(p)
                     if p.actor == attacker && [2, 25].contains(&p.kind) =>
                 {
+                    action = Action::swing(p.swing);
                     break;
                 }
                 _ => {}
@@ -61,9 +66,14 @@ impl Scene {
         let weapon_class = |kind: u32| kind / 1000;
         let dual = facts.right != 0 && (400..600).contains(&weapon_class(facts.left));
         let delays = if dual {
-            table.dual(body, distance, 401)
+            table.dual(body, distance, action.catalog_id())
         } else {
-            table.single(body, distance, weapon_class(facts.right), 401)
+            table.single(
+                body,
+                distance,
+                weapon_class(facts.right),
+                action.catalog_id(),
+            )
         };
         delays.map_or(DEFAULT_MS, |d| d.die)
     }
@@ -84,8 +94,6 @@ impl Scene {
             self.souls.clear();
             self.last_damage.clear();
         }
-        self.souls
-            .retain(|s| s.started.elapsed().as_secs_f32() <= 3.5);
         let mut fresh: Vec<(u64, Instant, sandbox_net::combat::Interaction)> = self
             .events
             .iter()
@@ -138,10 +146,14 @@ impl Scene {
                     victim_pos,
                     killer: p.actor,
                     started: received,
+                    step: 0,
+                    trail: [[0.0; 2]; 13],
+                    arrived: None,
                 });
             }
             // An unknown attacker is native direction -1: the default 330/331 fall.
-            let direction = match (place(self, p.actor), place(self, victim)) {
+            let victim_pose = place(self, victim);
+            let direction = match (place(self, p.actor), victim_pose) {
                 (Some((from, _)), Some((to, facing))) => {
                     death_direction(crate::motion_math::direction_towards(from, to), facing)
                 }
@@ -183,6 +195,7 @@ impl Scene {
             self.deaths.insert(
                 victim,
                 Death {
+                    facing: victim_pose.map(|(_, facing)| facing),
                     direction,
                     flight,
                     delay_ms,
@@ -198,6 +211,14 @@ impl Scene {
             self.last_damage
                 .retain(|id, _| self.records.contains_key(id));
         }
+    }
+    pub(super) fn death_facing(&self, identity: u32, fallback: f32) -> f32 {
+        self.deaths
+            .get(&identity)
+            .and_then(|death| death.facing)
+            .map_or(fallback, |f| {
+                -(f32::from(f) + 1.) * std::f32::consts::FRAC_PI_4
+            })
     }
     /// Fall and corpse clips for `identity`'s received kill (native 0x4d68c6 and
     /// 0x4d6b4e): the direction picks 330/331, 336/337, 332/333 or 334/335, and a
@@ -241,21 +262,23 @@ impl Scene {
         self.steer(position, now);
         self.update_map_pulse(now);
         self.intake_deaths(position, hero_facing, open);
+        self.advance_souls(position, now);
         let identity = self.local_identity;
         self.intake_with(|scene| {
             if hero.is_locomotion() {
                 return hero;
             }
-            let swinging = scene.events.iter().any(|(_, received, event)| {
-                matches!(event, sandbox_net::combat::Event::AttackStarted(p) if p.actor == identity)
-                    && now.saturating_duration_since(*received)
-                        < sandbox_net::combat::attack_duration(
-                            model.duration(Action::Attack),
-                            scene.local_flags,
-                        )
+            let swinging = scene.events.iter().rev().find_map(|(_, received, event)| {
+                event
+                    .hero_swing(identity)
+                    .map(|p| (*received, Action::swing(p.swing)))
             });
-            if swinging {
-                return Action::Attack;
+            if let Some((received, action)) = swinging
+                && scene
+                    .swing_progress(received, model.duration(action), now)
+                    .is_some()
+            {
+                return action;
             }
             match scene.reaction(identity, position, model, now) {
                 Some((active @ (Action::Hit | Action::Hurt), _)) => active,
@@ -317,7 +340,9 @@ impl Scene {
             sandbox_net::combat::locomotion_duration(model.duration(Action::Hit), self.local_flags);
         let mut until = None;
         for (sequence, received, event) in &self.events {
-            if self.suppressed.contains(sequence) {
+            if self.suppressed.contains(sequence)
+                || !self.life.can_react(self.local_flags, *received)
+            {
                 continue;
             }
             if let sandbox_net::combat::Event::Spell(p) = event

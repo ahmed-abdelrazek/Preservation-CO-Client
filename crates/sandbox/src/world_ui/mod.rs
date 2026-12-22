@@ -8,6 +8,7 @@ use sandbox_data::ini::SectionCatalog;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crate::enums::world_ui::DragSource;
+use crate::enums::world_ui::PowerPage;
 pub use crate::enums::world_ui::{Action, Command, Entry, Panel};
 impl Entry {
     const ALL: [Self; 4] = [Self::Help, Self::Mall, Self::Mentor, Self::ItemLock];
@@ -44,9 +45,53 @@ pub struct AutoPathTarget {
     pub radius: u16,
     pub title: String,
 }
+// Conquer 0x455121 gives both 92-pixel tracks 80 pixels of thumb travel.
+const VOLUME_TRAVEL: f32 = 80.0;
+const DISPLAY_ROWS: u32 = 56;
+const FPS_TRACK_X: f32 = 420.;
+const FPS_TRAVEL: f32 = 168.;
+const FPS_CAPS: [u32; 8] = [30, 60, 70, 90, 120, 144, 165, 240];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameSettings {
+    pub vsync: bool,
+    unlimited: bool,
+    index: usize,
+}
+
+impl FrameSettings {
+    fn load(value: &serde_json::Value) -> Self {
+        let saved = value["fps_limit"].as_u64();
+        Self {
+            vsync: value["vsync"].as_bool().unwrap_or(true),
+            unlimited: value["unlimited"].as_bool().unwrap_or(true),
+            index: FPS_CAPS
+                .iter()
+                .position(|&fps| Some(u64::from(fps)) == saved)
+                .unwrap_or_else(|| FPS_CAPS.iter().position(|&fps| fps == 144).unwrap()),
+        }
+    }
+
+    pub fn limit(self) -> Option<u32> {
+        (!self.unlimited).then_some(FPS_CAPS[self.index])
+    }
+
+    fn thumb(self) -> f32 {
+        FPS_TRACK_X + FPS_TRAVEL * self.index as f32 / (FPS_CAPS.len() - 1) as f32
+    }
+
+    fn select(&mut self, x: f32) {
+        let fraction = ((x - FPS_TRACK_X - 6.) / FPS_TRAVEL).clamp(0., 1.);
+        self.index = (fraction * (FPS_CAPS.len() - 1) as f32).round() as usize;
+        self.unlimited = false;
+    }
+}
+
 pub struct Preferences {
+    pub frames: FrameSettings,
     pub bindings: [u8; 5],
     pub music: f32,
+    pub music_enabled: bool,
     pub sound: f32,
     pub show_names: bool,
     pub full_shadow: bool,
@@ -71,7 +116,9 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             bindings: *b"ICEOR",
+            frames: FrameSettings::load(&serde_json::Value::Null),
             music: 1.0,
+            music_enabled: true,
             sound: 1.0,
             show_names: true,
             full_shadow: false,
@@ -80,6 +127,10 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub fn music_level(&self) -> f32 {
+        if self.music_enabled { self.music } else { 0.0 }
+    }
+
     fn validate(&mut self) {
         if self.bindings.iter().any(|b| !b.is_ascii_uppercase())
             || self
@@ -122,6 +173,7 @@ pub struct View {
     /// click; only usable ones also become the active skill (`selected_skill`).
     pub viewed_skill: Option<u16>,
     pub(crate) magic: Arc<sandbox_data::magic::Catalog>,
+    pub(crate) flying_objects: Arc<crate::actors::FlyingObjects>,
     /// Native attacker reaction delays (`ini/ActionDelay.ini`); empty when unreadable.
     pub(crate) action_delay: Arc<sandbox_data::action_delay::Table>,
     pub(crate) status_effects: Arc<sandbox_data::status_effect::Catalog>,
@@ -147,6 +199,7 @@ pub struct View {
     portrait_key: String,
     portrait: Option<RgbaImage>,
     battle_power: bool,
+    power_page: Option<PowerPage>,
     binding_edit: Option<usize>,
     allocation: Option<Allocation>,
     pub catalog: crate::item_catalog::Catalog,
@@ -184,10 +237,12 @@ pub struct View {
     no_jump_forms: std::collections::HashSet<u32>,
     font: Arc<fontdue::Font>,
     number_font: Arc<fontdue::Font>,
-    count_b: [Option<RgbaImage>; 10],
+    status_digits: [Option<RgbaImage>; 10],
+    inspection_digits: [Option<RgbaImage>; 10],
     professions: HashMap<u8, String>,
     pub panel: Option<Panel>,
     pub preferences: Preferences,
+    refresh_hz: Option<u32>,
     prefs_path: PathBuf,
     pub status: Option<sandbox_net::state::Snapshot>,
     pub pressed: Option<Action>,
@@ -212,8 +267,8 @@ struct RenderCache {
 struct NoticeState {
     local: Vec<sandbox_net::state::SystemNotice>,
     sequence: u64,
-    flash_tick: u64,
-    count: usize,
+    rows: Vec<(String, bool, [u8; 3])>,
+    strip: Option<Arc<RgbaImage>>,
     revive_locked: bool,
 }
 struct Drag {
@@ -243,6 +298,7 @@ pub struct SlotFrames {
     pub frames: Vec<RgbaImage>,
 }
 pub struct GpuLayers<'a> {
+    pub notices: Option<&'a Arc<RgbaImage>>,
     pub xp_bar: Option<([f32; 4], usize)>,
     /// Extra-time blocks of the active XP status: art, frame and top-left corners.
     pub xp_blocks: (&'a [RgbaImage], Option<crate::xp_timer::XpBlocks>),
@@ -288,9 +344,9 @@ impl Browse {
     }
 }
 /// The Skills tab opens on the physical-skill category (2); only Taoists
-/// (professions 100..=145, as in `character.rs`) start on magic (0).
+/// (including the Earth branch 152..=155) start on magic (0).
 fn default_skill_category(profession: Option<u8>) -> u8 {
-    if profession.is_some_and(|p| (100..=145).contains(&p)) {
+    if matches!(profession, Some(100..=145 | 152..=155)) {
         0
     } else {
         2

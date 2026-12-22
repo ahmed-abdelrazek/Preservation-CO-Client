@@ -1,6 +1,6 @@
 use super::*;
 impl State {
-    fn team_vitals(&mut self, identity: u32, updates: &[(u32, u64)]) {
+    pub(super) fn team_vitals(&mut self, identity: u32, updates: &[(u32, u64)]) {
         if let Some(m) = self
             .team
             .members
@@ -41,11 +41,12 @@ impl State {
             let limit = match kind {
                 7 | 13 | 23 => u8::MAX as u64,
                 27 => u16::MAX as u64,
+                37 if (*value as i64) >= 0 => i32::MAX as u64,
                 12 => u32::MAX as u64,
                 _ => u64::MAX,
             };
             if *value > limit {
-                return Err("Native appearance attribute outside field width".into());
+                return Err("Native attribute outside field width".into());
             }
         }
         let additions = updates
@@ -59,7 +60,19 @@ impl State {
         }
         self.team_vitals(identity, &updates);
         self.attribute_trailer = trailer;
+        // MsgServer 0x4291f5 sends the same attribute twice. The first
+        // entry grants the share, the second supplies the tooltip's master.
+        if let [(37, share), tail @ ..] = updates.as_slice() {
+            let master = match tail.first() {
+                Some((37, power)) if (*power as i64) > 0 => Some(*power as u32),
+                _ => None,
+            };
+            self.receive_power_share((*share as i64).max(0) as u32, master)?;
+        }
         for (kind, value) in updates {
+            if kind == 37 {
+                continue;
+            }
             if kind == 32 {
                 // Native Conquer.exe 0x4e7f2c case 0x20: 0 starts Online Training,
                 // repeated 3 increments points by 10, 5 removes the status.

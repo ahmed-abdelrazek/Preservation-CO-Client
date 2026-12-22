@@ -34,9 +34,9 @@ pub fn bar(elapsed: Duration, viewport: [u32; 2]) -> Option<([f32; 4], usize)> {
 /// right: the extra time (hero attribute 22, 1017 case 0x16) minus the whole seconds since
 /// activation. The art frame follows the extra total (1 green, 2 blue, 3 red); any other
 /// total draws nothing. Positions are top-left corners; the native y is the screen height
-/// minus 0x8c, raised here by the same 10 px as the bar.
+/// minus 0x8c, as seen in the ranked 1024x768 reference.
 pub fn blocks(extra: u32, since_active: Duration, viewport: [u32; 2]) -> Option<XpBlocks> {
-    const BOTTOM: f32 = 140. + 10.;
+    const BOTTOM: f32 = 140.;
     let frame = match extra {
         1 => 0,
         2 => 1,

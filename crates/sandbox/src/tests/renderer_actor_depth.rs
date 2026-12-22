@@ -92,6 +92,24 @@ fn actor_depth_is_reset_without_disturbing_interleaved_painter_order() {
     assert_eq!(depth_passes(std::iter::empty()), vec![0..0]);
 }
 #[test]
+fn battle_power_digit_mesh_has_no_motion_between_frames() {
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/5065"));
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(root).unwrap();
+    let bytes = assets.read("c3/effect/CountB/Count.c3").unwrap();
+    let model = sandbox_data::c3::C3Document::parse(&bytes).unwrap();
+    assert!(model.particles.is_empty());
+    assert_eq!(model.motions.len(), 1);
+    let motion = &model.motions[0];
+    assert_eq!(
+        (motion.frame_count, motion.keys.len(), motion.morph_count),
+        (2, 2, 0)
+    );
+    assert_eq!(motion.keys[0].bone_matrices, motion.keys[1].bone_matrices);
+}
+#[test]
 fn loads_supplied_count_b_and_ko_emblem_assets() {
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/5065"));
     if !root.is_dir() {

@@ -3,6 +3,19 @@ mod socket_input;
 use sandbox_net::{communication::QueuedBroadcast, friends::MentorEntry, state::mentor::Request};
 impl View {
     pub(super) fn export_social_checks(&mut self, dir: &std::path::Path) -> Result<()> {
+        for (digit, (own, peer)) in self
+            .status_digits
+            .iter()
+            .zip(&self.inspection_digits)
+            .enumerate()
+        {
+            let (Some(own), Some(peer)) = (own, peer) else {
+                return Err(format!("Missing Battle Power digit {digit}").into());
+            };
+            if own.dimensions() != (17, 24) || peer.dimensions() != (17, 24) || own == peer {
+                return Err(format!("Incorrect Status or inspection digit {digit}").into());
+            }
+        }
         let Some(original) = self.status.clone() else {
             return Ok(());
         };
@@ -49,7 +62,113 @@ impl View {
         click(self, Action::Credit)?;
         click(self, Action::BoothPriceCancel)?;
         self.inventory = false;
+        self.panel = Some(Panel::Status);
+        click(self, Action::BattlePower)?;
+        let viewport = [self.width as f32, self.height as f32];
+        for page in [
+            PowerPage::Quality,
+            PowerPage::Sockets,
+            PowerPage::Gems,
+            PowerPage::Upgrades,
+        ] {
+            click(self, Action::PowerDetails(page))?;
+            if self.power_page != Some(page) || !self.contains([790., 515.], viewport) {
+                return Err("Battle power detail page did not capture its background".into());
+            }
+        }
+        click(self, Action::ClosePowerDetails)?;
+        if !self.battle_power || self.power_page.is_some() {
+            return Err("Closing details dismissed the evaluation".into());
+        }
+        let status = self.status.as_mut().ok_or("Missing status")?;
+        let saved = status.nobility.take();
+        let saved_share = status.social.guide.confirmed_share.take();
+        if self
+            .buttons()
+            .iter()
+            .any(|b| b.0 == Action::PowerDetails(PowerPage::Other))
+        {
+            return Err("Bonus details enabled without a bonus".into());
+        }
+        let status = self.status.as_mut().ok_or("Missing status")?;
+        status.nobility = Some(sandbox_net::battle_power::Nobility {
+            identity: status.character.identity,
+            bonus: 12,
+            donation: 0,
+            ranking: 0,
+            raw: Vec::new(),
+        });
+        click(self, Action::PowerDetails(PowerPage::Other))?;
+        let mut preview = RgbaImage::new(self.width, self.height);
+        self.draw_battle_power(&mut preview);
+        preview.save(dir.join("synthetic-battle-power-nobility.png"))?;
+        let status = self.status.as_mut().ok_or("Missing status")?;
+        status.social.guide.confirmed_share = Some(9);
+        if sandbox_net::battle_power::calculate(status).other != 21 {
+            return Err("Combined mentor and nobility subtotal".into());
+        }
+        let mut preview = RgbaImage::new(self.width, self.height);
+        self.draw_battle_power(&mut preview);
+        preview.save(dir.join("synthetic-battle-power-shared.png"))?;
+        if !self.close() || !self.battle_power || self.power_page.is_some() {
+            return Err("Battle power detail Escape routing".into());
+        }
+        click(self, Action::PowerDetails(PowerPage::Other))?;
+        let mut cleared = self.status.clone().ok_or("Missing status")?;
+        cleared.nobility = None;
+        self.update(cleared);
+        if self.power_page != Some(PowerPage::Other) {
+            return Err("Mentor share lost when nobility cleared".into());
+        }
+        let mut cleared = self.status.clone().ok_or("Missing status")?;
+        cleared.social.guide.confirmed_share = None;
+        self.update(cleared);
+        if self.power_page.is_some() {
+            return Err("Removed nobility bonus retained the detail page".into());
+        }
+        let status = self.status.as_mut().ok_or("Missing status")?;
+        status.nobility = saved;
+        status.social.guide.confirmed_share = saved_share;
+        click(self, Action::CloseBattlePower)?;
         self.panel = Some(Panel::Settings);
+        let enabled = self.preferences.music_enabled;
+        let music = self.preferences.music;
+        let sound = self.preferences.sound;
+        self.preferences.music_enabled = true;
+        click(self, Action::MusicSwitch)?;
+        if self.preferences.music_enabled
+            || self.preferences.music_level() != 0.0
+            || self.preferences.music != music
+        {
+            return Err("Music switch did not mute independently of the slider".into());
+        }
+        let viewport = [self.width as f32, self.height as f32];
+        let [x, y, _, h] = placed_rect(
+            self.panel,
+            self.inventory,
+            self.width,
+            Action::Music,
+            self.buttons()
+                .into_iter()
+                .find(|b| b.0 == Action::Music)
+                .ok_or("Missing music slider")?
+                .1,
+        );
+        self.press([x + 80., y + h * 0.5], viewport);
+        if self.preferences.music != 1.0 || self.pressed != Some(Action::Music) {
+            return Err("Music slider maximum position".into());
+        }
+        self.pointer([x + 40., y + h * 0.5], viewport);
+        self.release_at(false);
+        if self.preferences.music_level() != 0.0 {
+            return Err("Slider re-enabled disabled music".into());
+        }
+        click(self, Action::MusicSwitch)?;
+        if self.preferences.music_level() != 0.5 || self.preferences.sound != sound {
+            return Err("Music switch did not restore only music".into());
+        }
+        self.preferences.music_enabled = enabled;
+        self.preferences.music = music;
         let old_shadow = self.preferences.full_shadow;
         click(self, Action::FullShadow)?;
         if !self.preferences.full_shadow {

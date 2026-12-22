@@ -239,11 +239,16 @@ impl MovementAudio {
             if received.elapsed() > std::time::Duration::from_secs(1) {
                 continue;
             }
-            let Some(id) = combat::swing(event, identity) else {
+            let Some(id) = combat::swing(event, identity, actors) else {
                 continue;
             };
+            let action = match event {
+                sandbox_net::combat::Event::AttackStarted(p)
+                | sandbox_net::combat::Event::Interaction(p) => Action::swing(p.swing),
+                _ => Action::Attack,
+            };
             if id == identity {
-                self.play_action(Action::Attack);
+                self.play_action(action);
             } else if remote_played < 4
                 && let Some(actor) = actors.records.get(&id)
                 && let Some(sound) = actors.sound(id)
@@ -251,7 +256,7 @@ impl MovementAudio {
                 let gain =
                     Self::remote_gain(listener_tile, actor.position.map(f32::from), self.volume);
                 if gain > 0.01 {
-                    self.play_prepared_gain(sound, Action::Attack, gain);
+                    self.play_prepared_gain(sound, action, gain);
                     remote_played += 1;
                 }
             }

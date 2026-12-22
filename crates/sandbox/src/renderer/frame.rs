@@ -1,5 +1,42 @@
 use super::*;
+
+fn zoom_vertices(vertices: &mut [Vertex], anchor: [f32; 3], factor: f32) {
+    if factor == 1.0 {
+        return;
+    }
+    for vertex in vertices {
+        for (axis, origin) in anchor.iter().enumerate().take(2) {
+            vertex.position[axis] = origin + (vertex.position[axis] - origin) * factor;
+        }
+    }
+}
+
+#[test]
+fn active_ko_and_fire_leave_the_view_at_double_zoom_without_moving_the_hud() {
+    let viewport = [1024.0, 768.0];
+    let anchor = clip([512.0, 384.0], 0.0, viewport);
+    let mut vertices = [[909.0, 628.0], [880.0, 590.0], [100.0, 638.0]].map(|point| Vertex {
+        position: clip(point, 0.5, viewport),
+        uv: [0.0; 2],
+        brightness: 1.0,
+        opacity: 1.0,
+    });
+    let original = vertices.map(|v| v.position);
+    zoom_vertices(&mut vertices[1..], anchor, 1.0);
+    assert_eq!(vertices.map(|v| v.position), original);
+    zoom_vertices(&mut vertices[1..], anchor, 2.0);
+    assert_eq!(vertices[0].position, original[0]);
+    assert!(vertices[1].position[0] > 1.0);
+    assert!(vertices[2].position[1] < -1.0);
+    assert_eq!(vertices[2].position[2], 0.5);
+}
+
 impl Renderer {
+    pub(super) fn zoom_since(&mut self, start: usize) {
+        let anchor = clip(self.zoom_anchor, 0.0, self.logical());
+        zoom_vertices(&mut self.scratch.arena[start..], anchor, self.zoom.factor());
+    }
+
     pub fn draw(
         &mut self,
         assets: &mut Assets,
@@ -8,6 +45,15 @@ impl Renderer {
         overlay: Option<(&image::RgbaImage, u64, [f32; 4])>,
     ) -> Result<bool> {
         let started = std::time::Instant::now();
+        let mut lifted = *scene.player;
+        lifted.height = scene
+            .npcs
+            .actors
+            .hero_height(scene.character, started, lifted.height);
+        let scene = Scene {
+            player: &lifted,
+            ..scene
+        };
         for _ in 0..2 {
             let texture = self.stream.as_mut().and_then(|stream| stream.poll());
             let Some((path, image)) = texture else {
@@ -249,17 +295,18 @@ impl Renderer {
             }
         }
         let mut hero_draws = Vec::new();
-        let local_ghost = scene.npcs.actors.local_flags & 0x400 != 0
-            || matches!(scene.character.body_id, 98 | 99);
+        // Keep the corpse opaque until the matching model is installed, even on a cold load.
+        let local_ghost = matches!(scene.character.body_id, 98 | 99);
         if !self.full_shadow
             && !local_ghost
             && let Some((shadow_id, shadow)) = self.textures.get_by_name("@shadow")
         {
             let size = [shadow.size[0] * 1.4, shadow.size[1] * 1.4];
-            let vertices = self.push_quad(
+            let vertices = self.push_quad_with(
                 [ground[0] - size[0] * 0.5, ground[1] - size[1] * 0.5],
                 size,
                 viewport,
+                |vertex| vertex.opacity = shadows::simple_opacity(std::time::Duration::ZERO),
             );
             hero_draws.push(Draw {
                 texture: shadow_id,
@@ -279,7 +326,7 @@ impl Renderer {
                         .action
                         .presentation(elapsed, character.duration(player.action).as_secs_f32())
                 });
-        let (action, action_progress, attack_facing) = scene.npcs.actors.hero_combat_pose(
+        let (action, mut action_progress, attack_facing) = scene.npcs.actors.hero_combat_pose(
             base_action,
             base_progress,
             player.position,
@@ -287,7 +334,15 @@ impl Renderer {
             character,
             local_ghost,
             character.health,
-            std::time::Instant::now(),
+            started,
+        );
+        let hero_idle = actor_draws::IdleClock::sample(
+            self.picking.hero_idle,
+            scene.npcs.local_identity,
+            character,
+            action,
+            &mut action_progress,
+            started,
         );
         let cool = character.cool_sample(player.action, player.action_elapsed, player.cool_echo);
         let mut hero_meshes_bounds = [
@@ -416,12 +471,20 @@ impl Renderer {
                     && hero_meshes_bounds[1] <= p[1]
                     && p[1] <= hero_meshes_bounds[3]
             });
+        let color = crate::labels::player_name_color(
+            scene.npcs.actors.local_flags,
+            crate::labels::name_blink_on(time),
+        );
+        if color != self.hero_name_color {
+            self.reset_label();
+            self.hero_name_color = color;
+        }
         let hero_label = if hero_hover { "@label-hover" } else { "@label" };
         let lift = 16.;
         if !self.textures.contains(hero_label) {
             self.upload(
                 hero_label,
-                crate::labels::hero_label(character, self.scale, hero_hover)?,
+                crate::labels::hero_label(character, self.scale, hero_hover, color)?,
             );
         }
         if hero_hover {
@@ -496,13 +559,7 @@ impl Renderer {
             }
         }
         draws.extend(world_overlays);
-        let anchor = clip(ground, 0., viewport);
-        let zoom_factor = self.zoom.factor();
-        for vertex in &mut self.scratch.arena {
-            for (axis, origin) in anchor.iter().enumerate().take(2) {
-                vertex.position[axis] = origin + (vertex.position[axis] - origin) * zoom_factor;
-            }
-        }
+        self.zoom_since(0);
         self.draw_interface(assets, scene, time, overlay, ground, &mut draws)?;
         if let Some(stream) = self.stream.as_mut() {
             let mut remaining = 8;
@@ -552,6 +609,7 @@ impl Renderer {
         let result = self.present(draws);
         if matches!(result, Ok(true)) && !self.warming {
             self.picking.actors = actor_picks;
+            self.picking.hero_idle = hero_idle;
             self.picking.ground = ground_picks;
             self.picking.npcs = npc_picks;
             self.picking.terrain = terrain_picks;

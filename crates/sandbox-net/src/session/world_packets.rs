@@ -42,6 +42,23 @@ impl Worker {
             }
         } else if packet::word(packet, 2)? == 1022 {
             let interaction = crate::combat::Interaction::decode(packet)?;
+            if matches!(interaction.kind, 2 | 25)
+                && character_info
+                    .as_ref()
+                    .is_some_and(|c| c.identity == interaction.actor)
+            {
+                // The interaction coordinates can be the attacker's own tile.
+                let target = super::lock(&self.entities, "Entity state")?
+                    .actor(interaction.target)
+                    .map(|a| a.position);
+                if let Some(target) = target {
+                    super::lock(&self.movement, "Movement")?.face_attack_target(
+                        map,
+                        interaction.actor,
+                        target,
+                    );
+                }
+            }
             if interaction.kind == 8 {
                 let name = super::lock(&self.entities, "Entity state")?
                     .actor(interaction.actor)
@@ -200,7 +217,21 @@ impl Worker {
                 .is_none_or(|c| c.identity != spawn.identity)
             {
                 let guild = spawn.human().then_some(spawn.guild);
-                super::lock(&self.entities, "Entity state")?.spawn(spawn)?;
+                let target = spawn.identity;
+                let changed = {
+                    let mut entities = super::lock(&self.entities, "Entity state")?;
+                    let changed = entities
+                        .actor(target)
+                        .is_some_and(|old| spawn.equipment_changed_from(&old.spawn));
+                    entities.spawn(spawn)?;
+                    changed
+                };
+                // 1014 updates the model, but only a fresh 1010/117 returns
+                // the full item records for the open inspection. Do not
+                // repeat the profile query or interrupt the hero's actions.
+                if changed && !self.paused.load(Ordering::Relaxed) {
+                    self.refresh_inspection(target, map)?;
+                }
                 if let Some(id) = guild
                     && super::lock(&self.state, "Character state")?.request_guild_name(id)
                 {
@@ -353,7 +384,11 @@ impl Worker {
             if action.kind == 27 {
                 super::lock(&self.telemetry, "Telemetry")?.ping(action, Instant::now());
             } else {
-                super::lock(&self.state, "Character state")?.item_action(action)?;
+                let reply = super::lock(&self.state, "Character state")?
+                    .receive_equipment_action(action, self.timestamp())?;
+                if let Some(request) = reply {
+                    self.send(request)?;
+                }
             }
         } else if packet::word(packet, 2)? == 1008 {
             if map == 700
@@ -366,9 +401,9 @@ impl Worker {
             // Initial add/update records only. Observe-other-player records
             // must not become the local character's equipment.
             if [1, 3].contains(&item.mode) {
-                let lookup = super::lock(&self.state, "Character state")?
-                    .receive_owned_item(item.clone())?;
-                if let Some(request) = lookup {
+                let reply = super::lock(&self.state, "Character state")?
+                    .receive_owned_item(item.clone(), self.timestamp())?;
+                if let Some(request) = reply {
                     self.send(request)?;
                 }
                 if item.identity == 0 || item.kind == 0 {

@@ -42,7 +42,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
                 epoch: snapshot.epoch,
                 from,
                 to,
-                duration: Duration::from_millis(900),
+                duration: Duration::from_millis(900).into(),
                 facing: u16::from(sandbox_net::movement::direction(from, to)?),
             }
         } else {
@@ -51,7 +51,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
                 from,
                 cells: vec![to],
                 running: kind == "run",
-                durations: [Duration::from_millis(600); 4],
+                durations: [Duration::from_millis(600).into(); 4],
             }
         };
         if let Err(error) = session.plan(plan) {
@@ -98,7 +98,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
             epoch: snapshot.epoch,
             from,
             to: start,
-            duration: Duration::from_millis(900),
+            duration: Duration::from_millis(900).into(),
             facing: u16::from(sandbox_net::movement::direction(from, start)?),
         };
         session.plan(plan)?;

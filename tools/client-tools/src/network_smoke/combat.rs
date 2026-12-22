@@ -151,7 +151,7 @@ pub fn combat_probe(args: &[OsString]) -> Result<()> {
                 from,
                 cells: vec![cell],
                 running: true,
-                durations: [Duration::from_millis(250); 4],
+                durations: [Duration::from_millis(250).into(); 4],
             })? {
                 sent += 1;
             }

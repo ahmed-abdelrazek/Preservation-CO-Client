@@ -1,4 +1,4 @@
-//! Short-lived two-port relay scoped to one private guest, never a general proxy.
+//! Fixed lab routes for a private guest, the Windows host or a container bridge.
 use crate::Result;
 use sandbox_net::{crypto::AccountCipher, packet};
 use std::{
@@ -12,6 +12,14 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+fn configure_stream(stream: &TcpStream) -> io::Result<()> {
+    // On Windows an accepted socket inherits the listener's nonblocking mode.
+    // Only accept() polls. Each worker waits for its peer between messages.
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_secs(600)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(30)))
+}
+
 fn pump(
     mut input: TcpStream,
     mut output: TcpStream,
@@ -108,7 +116,24 @@ pub fn run(args: &[OsString]) -> Result<()> {
     if !bind.is_private() || !guest.is_private() || bind == guest {
         return Err("Relay needs distinct private bind/guest IPv4 addresses".into());
     }
-    serve(bind, Some(guest), Ipv4Addr::LOCALHOST)
+    serve(
+        bind,
+        Some(guest),
+        Ipv4Addr::LOCALHOST,
+        &[(9958, 19958), (5816, 15816)],
+    )
+}
+const HOST: Ipv4Addr = Ipv4Addr::new(10, 50, 65, 1);
+
+pub fn host_game(args: &[OsString]) -> Result<()> {
+    if !args.is_empty() {
+        return Err("usage: client-tools lab-host-game".into());
+    }
+    serve(HOST, Some(HOST), Ipv4Addr::LOCALHOST, &[(5816, 5816)])
+}
+
+fn accepts(peer: std::net::IpAddr, allowed: Option<Ipv4Addr>) -> bool {
+    allowed.is_none_or(|ip| peer == ip)
 }
 pub fn bridge(args: &[OsString]) -> Result<()> {
     if args.len() != 1 {
@@ -118,18 +143,27 @@ pub fn bridge(args: &[OsString]) -> Result<()> {
     if !backend.is_private() {
         return Err("Private backend required".into());
     }
-    serve(Ipv4Addr::UNSPECIFIED, None, backend)
+    serve(
+        Ipv4Addr::UNSPECIFIED,
+        None,
+        backend,
+        &[(9958, 9958), (5816, 5816)],
+    )
 }
 fn capture_enabled(value: Option<&str>) -> bool {
     value == Some("1")
 }
-fn serve(bind: Ipv4Addr, guest: Option<Ipv4Addr>, target: Ipv4Addr) -> Result<()> {
-    let listeners = [
-        (TcpListener::bind((bind, 9958))?, 9958),
-        (TcpListener::bind((bind, 5816))?, 5816),
-    ];
-    for (l, _) in &listeners {
+fn serve(
+    bind: Ipv4Addr,
+    guest: Option<Ipv4Addr>,
+    target: Ipv4Addr,
+    ports: &[(u16, u16)],
+) -> Result<()> {
+    let mut listeners = Vec::new();
+    for &(port, target_port) in ports {
+        let l = TcpListener::bind((bind, port))?;
         l.set_nonblocking(true)?;
+        listeners.push((l, port, target_port));
     }
     let count = Arc::new(AtomicUsize::new(0));
     let mut capture_index = 0usize;
@@ -138,23 +172,19 @@ fn serve(bind: Ipv4Addr, guest: Option<Ipv4Addr>, target: Ipv4Addr) -> Result<()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos();
     println!(
-        "Private lab relay: {bind} <- {guest:?}; ports 9958/5816; backend={target}; expires in 4 hours"
+        "Private lab relay: {bind} <- {guest:?}; ports {ports:?}; backend={target}; expires in 4 hours"
     );
     while start.elapsed() < Duration::from_secs(14400) {
-        for (listener, port) in &listeners {
+        for (listener, port, target_port) in &listeners {
             match listener.accept() {
-                Ok((client, peer)) if guest.is_none_or(|guest| peer.ip() == guest) => {
+                Ok((client, peer)) if accepts(peer.ip(), guest) => {
                     if count.fetch_add(1, Ordering::SeqCst) >= 16 {
                         count.fetch_sub(1, Ordering::SeqCst);
                         continue;
                     }
                     let count = Arc::clone(&count);
                     let port = *port;
-                    let target_port = if guest.is_some() {
-                        if port == 9958 { 19958 } else { 15816 }
-                    } else {
-                        port
-                    };
+                    let target_port = *target_port;
                     let capture = guest.is_none()
                         && port == 5816
                         && capture_enabled(std::env::var("LAB_CAPTURE_GAME").ok().as_deref())
@@ -170,10 +200,8 @@ fn serve(bind: Ipv4Addr, guest: Option<Ipv4Addr>, target: Ipv4Addr) -> Result<()
                                 Duration::from_secs(5),
                             )?;
                             println!("Relay {port} connected to {target}:{target_port}");
-                            for s in [&client, &backend] {
-                                s.set_read_timeout(Some(Duration::from_secs(600)))?;
-                                s.set_write_timeout(Some(Duration::from_secs(30)))?;
-                            }
+                            configure_stream(&client)?;
+                            configure_stream(&backend)?;
                             let a = client.try_clone()?;
                             let b = backend.try_clone()?;
                             let open_capture =

@@ -205,7 +205,7 @@ pub fn item_probe(args: &[OsString]) -> Result<()> {
                 from: [m.location.x, m.location.y],
                 cells: vec![target],
                 running: false,
-                durations: [Duration::from_millis(600); 4],
+                durations: [Duration::from_millis(600).into(); 4],
             })?;
             thread::sleep(Duration::from_millis(1200));
             session.pickup(drop_target)?;
@@ -358,7 +358,7 @@ pub(super) fn check_interactions(session: &Session) -> Result<()> {
         from: state.destination(),
         cells: vec![[433, 378]],
         running: false,
-        durations: [Duration::from_millis(50); 4],
+        durations: [Duration::from_millis(50).into(); 4],
     })?;
     wait_motion(session, |s| s.sent == 7)?;
     session.answer(page.revision, 7, "sample")?;
@@ -395,7 +395,7 @@ pub(super) fn check_interactions(session: &Session) -> Result<()> {
                     from: [20, 21],
                     cells: vec![[21, 21]],
                     running: false,
-                    durations: [Duration::from_millis(500); 4],
+                    durations: [Duration::from_millis(500).into(); 4],
                 })? {
                     return Err("Movement started before map assets were ready".into());
                 }

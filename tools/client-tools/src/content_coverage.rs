@@ -101,7 +101,7 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         .filter(|p| !p["definitionError"].is_null())
         .count();
     // These observed server appearances have no definition to iterate when missing.
-    let missing_npcs: Vec<_> = [324, 939]
+    let missing_npcs: Vec<_> = [324, 873, 938, 939]
         .into_iter()
         .filter(|id| npcs.section(&format!("NpcType{id}")).is_none())
         .collect();
@@ -118,13 +118,13 @@ pub fn run(args: &[std::ffi::OsString]) -> Result<()> {
         }
     }
     println!(
-        "Server NPC appearances missing {:?}, unresolved Kunlun maps {:?}",
+        "NPC profiles absent from client npc.ini {:?}, unresolved Kunlun maps {:?}",
         missing_npcs,
         missing_maps.keys().collect::<Vec<_>>()
     );
     let report = serde_json::json!({
         "schema":2,
-        "scope":"npc.ini references, Control.Ani bitmaps, observed appearances 324 and 939, Kunlun map availability",
+        "scope":"npc.ini references, Control.Ani bitmaps, client definitions for 324, 873, 938 and 939 before server fallbacks, Kunlun map availability",
         "missingObservedNpcProfiles": missing_npcs, "unresolvedKunlunMaps":missing_maps,
         "laterPatchSubstitution":false,"renderingParityVerified":false,
         "npcProfiles":profiles,"files":files,"failedFiles":failures,"failedDefinitions":definitions

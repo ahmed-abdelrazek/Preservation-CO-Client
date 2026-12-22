@@ -2,6 +2,7 @@
 param(
     [string]$LabPath='private-validation/server-lab/run02',
     [switch]$PrepareOnly,
+    [switch]$HostGameRelay,
     [switch]$Wait
 )
 . (Join-Path $PSScriptRoot 'common.ps1')
@@ -39,6 +40,24 @@ if (-not (Test-Path -LiteralPath $launcher)) {
     throw 'Build the reference hook first with ./scripts/windows/reference-hook.ps1.'
 }
 $launcherArgs=@('--client',$client)
-if ($Wait) { $launcherArgs+='--wait' }
-$game=Start-Process -FilePath $launcher -ArgumentList $launcherArgs -WorkingDirectory $client -WindowStyle Normal -PassThru
-Write-Output "Original Windows client routed via reference-launcher PID $($game.Id) (account 9958 -> 127.0.0.1:9958; game 5816 preserved)."
+if ($Wait -or $HostGameRelay) { $launcherArgs+='--wait' }
+$relay=$null
+try {
+    if ($HostGameRelay) {
+        $tools=Resolve-ProjectPath 'dist/tools/windows-x64/client-tools.exe' -MustExist
+        $relay=Start-Process -FilePath $tools -ArgumentList 'lab-host-game' -WindowStyle Hidden -PassThru
+        if ($relay.WaitForExit(750)) {
+            throw 'Host relay failed. Check that 10.50.65.1 is local, port 5816 is free there and BuildTools is current.'
+        }
+    }
+    $game=Start-Process -FilePath $launcher -ArgumentList $launcherArgs -WorkingDirectory $client -WindowStyle Normal -PassThru
+    Write-Output "Original Windows client routed via reference-launcher PID $($game.Id) (account 9958 -> 127.0.0.1:9958; game 5816 preserved)."
+    if ($HostGameRelay) {
+        while (!$game.WaitForExit(1000)) {
+            if ($relay.HasExited) { throw 'The host game relay stopped or reached its four-hour limit.' }
+        }
+        if ($game.ExitCode -ne 0) { throw "Reference launcher exited with code $($game.ExitCode)." }
+    }
+} finally {
+    if ($relay -and !$relay.HasExited) { Stop-Process -InputObject $relay }
+}

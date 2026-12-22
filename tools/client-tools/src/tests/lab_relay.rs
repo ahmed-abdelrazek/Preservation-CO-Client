@@ -1,5 +1,12 @@
 use super::*;
 #[test]
+fn host_game_rejects_other_peers_and_custom_endpoints() {
+    assert!(accepts(HOST.into(), Some(HOST)));
+    assert!(!accepts(Ipv4Addr::new(10, 50, 65, 2).into(), Some(HOST)));
+    assert!(!accepts(Ipv4Addr::LOCALHOST.into(), Some(HOST)));
+    assert!(host_game(&[OsString::from("10.50.65.2")]).is_err());
+}
+#[test]
 fn capture_is_enabled_only_by_an_explicit_one() {
     assert!(capture_enabled(Some("1")));
     for value in [None, Some("0"), Some(""), Some("false"), Some("true")] {
@@ -20,6 +27,33 @@ fn pair() -> (TcpStream, TcpStream) {
     }
     (client, server)
 }
+#[test]
+fn relay_waits_for_delayed_client_reply_on_inherited_nonblocking_socket() {
+    let (mut client, accepted) = pair();
+    let (backend, mut server) = pair();
+    // Reproduce Windows accept semantics on all test platforms.
+    accepted.set_nonblocking(true).unwrap();
+    configure_stream(&accepted).unwrap();
+    configure_stream(&backend).unwrap();
+    let input = accepted.try_clone().unwrap();
+    let output = backend.try_clone().unwrap();
+    let upload = thread::spawn(move || pump(input, output, None));
+    let download = thread::spawn(move || pump(backend, accepted, None));
+    server.write_all(b"hello").unwrap();
+    let mut greeting = [0; 5];
+    client.read_exact(&mut greeting).unwrap();
+    assert_eq!(&greeting, b"hello");
+    thread::sleep(Duration::from_millis(100));
+    client.write_all(b"reply").unwrap();
+    client.shutdown(Shutdown::Write).unwrap();
+    let mut reply = Vec::new();
+    server.read_to_end(&mut reply).unwrap();
+    assert_eq!(reply, b"reply");
+    server.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(upload.join().unwrap().unwrap(), 5);
+    assert_eq!(download.join().unwrap().unwrap(), 5);
+}
+
 #[test]
 fn account_calendar_prelude_preserves_cipher_redirect_and_existing_clock() {
     for existing in [false, true] {

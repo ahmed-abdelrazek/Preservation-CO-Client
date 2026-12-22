@@ -111,6 +111,7 @@ fn run() -> Result<()> {
         "lab-account" => lab_account::run(&args),
         "lab-relay" => lab_relay::run(&args),
         "lab-port-bridge" => lab_relay::bridge(&args),
+        "lab-host-game" => lab_relay::host_game(&args),
         "lab-login-probe" => lab_account::probe(&args),
         "inspect-server-text" => localization::inspect(&args),
         "export-offline-town" => npc_review::offline_town(&args),
@@ -177,6 +178,7 @@ fn run() -> Result<()> {
                 "  lab-account <private-redirect-ipv4> <admin-account-id>\n",
                 "  lab-relay <private-bind-ipv4> <private-guest-ipv4>\n",
                 "  lab-port-bridge <private-backend-ipv4>\n",
+                "  lab-host-game\n",
                 "  lab-login-probe [reject-password]\n",
                 "\nImports copy files without deleting originals. Runtime workflows use repository-local inputs."
             ));

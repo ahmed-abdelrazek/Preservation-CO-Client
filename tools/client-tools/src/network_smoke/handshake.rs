@@ -241,7 +241,7 @@ pub(super) fn check_movement(session: &Session) -> Result<()> {
         from: [430, 378],
         cells: vec![[431, 378], [432, 378]],
         running: false,
-        durations: [Duration::from_millis(600); 4],
+        durations: [Duration::from_millis(600).into(); 4],
     })? {
         return Err("Initial movement plan rejected".into());
     }
@@ -254,7 +254,7 @@ pub(super) fn check_movement(session: &Session) -> Result<()> {
         from: [430, 378],
         cells: vec![[431, 378]],
         running: true,
-        durations: [Duration::from_millis(200); 4],
+        durations: [Duration::from_millis(200).into(); 4],
     })? {
         return Err("Stale route survived correction".into());
     }
@@ -262,7 +262,7 @@ pub(super) fn check_movement(session: &Session) -> Result<()> {
         epoch: 1,
         from: [430, 378],
         to: [432, 378],
-        duration: Duration::from_millis(500),
+        duration: Duration::from_millis(500).into(),
         facing: 6,
     })?;
     let snapshot = wait_motion(session, |s| s.confirmed == Some([432, 378]))?;
@@ -274,7 +274,7 @@ pub(super) fn check_movement(session: &Session) -> Result<()> {
         from: [432, 378],
         cells: vec![[433, 378], [432, 378], [433, 378], [432, 378]],
         running: true,
-        durations: [Duration::from_millis(200); 4],
+        durations: [Duration::from_millis(200).into(); 4],
     })?;
     wait_motion(session, |s| s.sent == 6)?;
     check_interactions(session)

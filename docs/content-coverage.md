@@ -1,5 +1,22 @@
 # Original content integrity and remaining gaps
 
+## Transform 367 motion family
+
+In the frozen 5065 installation, `ini/TransForm.ini` section 367 specifies
+Look 367 and Scale 120. `ini/armor.ini` entry 367000000 uses mesh 207000000
+and texture 367000000. The texture decodes through the asset reader, but
+`ini/3DMotion.ini` contains no 0367 family, including standby 0367000100.
+The former loader stopped at “Body action missing”.
+
+The rewrite uses 207 motions for this specific mesh when 367 standby is
+absent. The authored 267 variant uses the same mesh and 207 clips.
+This is a compatibility fallback. The original client's response to the
+missing family and a live server selection of 367 remain unverified.
+The server look, size and texture stay distinct. No spell is granted.
+Reproduce with `transformed_players_and_creatures_keep_distinct_appearances_through_turns`
+in the Docker test suite with assets mounted. The test feeds lookface
+3670011003 to the remote model loader alongside 242, 273 and three monsters.
+
 The content audit reads the repository-local 5065 installation without changing
 it. It checks every npc.ini standby/blaze/rest motion, simple-object mesh and
 texture reference, and every bitmap in Control.Ani. C3 files are structurally
@@ -47,9 +64,102 @@ The earlier nine absent Kunlun maps remain unresolved; see the map inventory in
 coverage tasks, not claimed as fixed by a passing parser or interface export.
 
 A native live startup requested appearances 324 and 939 that are absent from
-npc.ini. They are reported and omitted, not replaced with unrelated models.
+the client npc.ini. The content audit reports client omissions before fallbacks.
 The all-definition audit cannot detect server IDs absent from the catalog; these
 runtime observations supplement its zero broken links among existing definitions.
+
+The December 21 offline Twin City export also identifies the four missing
+profiles below. The final digit of each look is direction. None of these
+types has a matching section in the supplied client npc.ini, npcex.ini, NpcX.ini
+or terrainnpc.ini. The baseline names below serve as fallback labels.
+
+| NPC ID | Baseline name | Tile | Look | Missing NpcType |
+| --- | --- | --- | --- | --- |
+| 3955 | AngelQuinlan | 433,373 | 3246 | 324 |
+| 4450 | ZhangChenjun | 413,381 | 8736 | 873 |
+| 336841 | IMHdngBkLftPnts | 423,323 | 9386 | 938 |
+| 336842 | HideRightBook | 424,339 | 9396 | 939 |
+
+The original server's GameServer/ini/npc.ini supplies three exact profiles.
+The client and server 3DSimpleObj.ini agree on the part and texture IDs.
+Profile 324 uses object 6, mesh and texture 9990113 and standby 999113100.
+Profiles 938 and 939 use object 265, mesh and texture 9992650 and standby
+999265100. All three use ASB 5, ADB 6, no attached effect and FixDir 0.
+The Rust fallback resolves those IDs through the installed client catalogs
+only when the client section is absent. Packet 2030 names retain priority.
+This is a compatibility fallback for the catalog mismatch. The frozen
+client and server files are unchanged. Neither catalog defines type 873.
+Without the optional files below the preview retains ZhangChenjun's label.
+
+The December 21 audit resolved 1,143 referenced paths with seven bitmap
+failures and zero malformed NPC definitions. GameMap.dat lists 1712–1720
+with the same paths and tile size 256 in both the English 5065 client and
+the supplied TQServer. Targeted reads failed on both sides. MiniMap.Ani
+lists JPEGs for 1712–1719 and has no 1720 section. All nine candidate
+JPEG paths were absent from loose files and the WDF archives. None of
+the 202 rows in the isolated server's map inventory referenced these
+IDs as a map or map document. The baseline NPC 4450 at (413,381) requests
+look 8736, but both npc.ini catalogs skip from type 872 to 876 in this
+range. An edition difference is possible and unconfirmed. The owner
+accepts these gaps for the supplied installation.
+
+### Market NPC 430
+
+On December 22 the run53 observer entered 1036 at 261,222 via NPC 48353
+and logged missing appearance 34. The server's `cq_npc` row for 430 at
+279,220 has look 340. The client lacked the section, so the online renderer
+skipped the model, label and pick area. The offline name table is empty
+online. No change to [placement](market-npcs.md#evidence-and-limits) was made.
+
+Docker REA 7.2.0 on the [frozen binaries](actors-combat.md) confirmed
+MsgServer.exe 0x482d7c writes packet 2030 with identity at +4, coordinates
+at +8/+10, look at +12 and optional name. GameData.dll 0x100036a6 reads
+the numeric NPC profile, object, motions and effect. The server's
+`GameServer/ini/npc.ini` has `NpcType034`. Both 3DSimpleObj catalogs
+resolve object 212 to mesh 9990060 and texture 9990212. Standby 999006100
+uses free direction and 5/6 blending. The two foot03 entries in
+`3DEffect.ini` reference textures 151 and 152 and expand to 13 mesh layers.
+
+This compatibility profile applies only when the client lacks type 34.
+The packet name takes precedence over the baseline name CtPrcssngBsnssm.
+The asset regression checks both foot03 textures, the base mesh vertices
+and rejection of a malformed client override.
+
+The rebuilt Windows observer in run53 received ID 430 and look 340 at
+279,220. Frame `check53/frames/2644574531.jpg` shows the orange outfit,
+green label clipped by the right edge and blue-white foot effect.
+`check53/market.err` records 13 layers and removal on return to 1038.
+Both files are under the private server lab. No NPC interaction was tested.
+
+### 5721 comparison
+
+With the owner's permission a separate 5721 installation was inspected
+read-only. Its 270-entry GameMap.dat points IDs 1712–1720 at kunlun1.7z
+through kunlun9.7z. None of those packages or DMaps was present. The 200
+map archives contained no matching member. MiniMap.Ani again lists JPEG
+paths for 1712–1719. Neither WDF directory contains the requested paths.
+The entire c3.wdf and data.wdf files have matching SHA-256 digests across
+the two installations.
+
+GameMapEx.ini names 1768 KunLun and 1012 Dreamland. Both IDs use sky.7z,
+whose member is sky.DMap. The loose sky.DMap matches the 5065 client and
+original server file for 1012 byte for byte. This establishes no mapping
+from 1712–1720 to 1012. The 5065 catalog remains unchanged.
+
+The later npc.ini identifies 873 as Confiscator. Baseline NPC 4450 invokes
+action 5005200 for equipment redemption. The later 873 and 16 profiles
+both use object 16 and the same animation references. Both versions
+resolve object 16 to mesh and texture 9990110. Their shared files are
+c3/npc/9990110100.c3 and c3/texture/9990110.dds. The installed 5065
+standby key is 999110100. The original type 873 assignment remains unknown.
+
+The owner approved a private compatibility fallback for this installation.
+Under `assets/compatibility/5721/npc873/`, `npc.ini` contains only the
+later 873 section alongside `9990110100.c3` and `9990110.dds` copied from
+5721. Both binary files match the 5065 archive byte for byte. When 5065
+lacks this profile the client resolves the later standby key 9991100100
+through the equivalent 5065 object 16 animation. The default name stays
+ZhangChenjun and packet names take precedence. Keep these files private.
 
 ## December 18 world rendering and input
 

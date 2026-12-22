@@ -274,13 +274,15 @@ The [orb control evidence](world-ui.md) for Conquer 0x435590 and
 one frame, data/MiniMap/faction.jpg. Control.Ani Button00, Button01
 and Button02 supply the plus, minus and expand states. Window focus
 and pointer capture are local. They have no MsgServer request.
-The client now consumes left presses within the displayed minimap
-and uses its existing logical bounds during held movement. Focus loss,
+The original test build consumed left presses within the displayed minimap.
+The [December 21 correction](world-ui.md#input-over-an-expanded-map)
+limits that capture to the buttons during clicks and held movement. Focus loss,
 cursor departure, modal transitions, hiding the map and releases
 handled by a higher panel discard the pending button press.
 This input safeguard follows the existing HUD focus policy. The
 single-frame map retained its size through both button toggles.
-Whether the original client resizes that profile remains open.
+The [original draw path](world-ui.md#december-21-minimap-controls)
+confirms that both controls preserve the single frame's dimensions.
 
 The private harness called the client's left-button handler and
 delivered focus changes through its window event handler. The captured

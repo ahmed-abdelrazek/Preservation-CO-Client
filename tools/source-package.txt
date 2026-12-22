@@ -47,6 +47,7 @@ docs/images/logo.png
 docs/movement.md
 docs/movement-timing.md
 docs/5065-audit.md
+docs/remaining-phases.md
 docs/tools.md
 docs/rea.md
 docs/agent-workflow.md

@@ -18,8 +18,9 @@ Nearby static NPCs, remote actors/monsters, walking/running/jumping with server
 corrections, NPC dialogs, portal transfers, silver/CP shops, Mall, warehouse,
 inventory/equipment, skills/hotbar, combat/spell presentation and social/trade
 windows are implemented at varying verification stages; full remote-player
-visual parity, complete spell/corpse parity, automatic reconnect and Stage 14
-production security remain pending.
+visual parity, complete spell/corpse parity and Stage 14 production security
+remain pending. An established session that disconnects returns to login
+and requires a new sign-in, as in the original 5065 client.
 Native character registration, continuing local attributes/item updates and the
 bottom HUD/status/settings are implemented. See [world UI](world-ui.md) for
 supported controls and [content coverage](content-coverage.md) for measured gaps.

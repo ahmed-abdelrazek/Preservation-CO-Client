@@ -1,5 +1,642 @@
 # Moving actors and combat
 
+## Airborne archers (December 22)
+
+Docker REA 7.2.0 on the [verified binaries](protocol-packets.md) shows
+Conquer.exe 0x4b6f22 checking role status via 0x4b4c34. Bit 0x08000000
+sets target height +0x238 to 100 via 0x4a5014. Otherwise it sets zero.
+At 0x4b7140–0x4b7180 current height +0x234 approaches the target by six
+pixels per update, clamped at the target. 0x4a500d reads that height.
+0x4d5660 selects airborne standby when elevated. With the bit set,
+0x4a39f2 changes the action before submitting it to the role view.
+
+| Ground action | Airborne clip |
+| --- | --- |
+| Idle 100, default including miss 310 | 501 |
+| Combat standby 300 | 502 |
+| Movement 110, 115, 120, 121, 130 | 510 |
+| Swing 401–404 | 520 |
+| Hit 320 | 560 |
+
+For example, 3dmotion.ini key 0003500520 maps body 3 with bow 500
+to `c3/0003/500/520.c3`. The other four clips use the same directory.
+Rust treats both halves of a walk as movement and uses the swing mapping
+for Rapid Fire. Motion and attack progress retain their existing clocks.
+Only live human bodies 1–4 receive these poses. Death uses the separate
+sequence below. Ghost and transform transitions keep their own handling.
+
+MsgServer sort 6 dispatch runs through 0x470f91, 0x48ce9f, 0x48cf2e
+and 0x490294 with timed status attachment via 0x424141. For Fly 8003,
+the supplied cq_magictype rows require bow 500 and 100 stamina, with
+40/60 seconds at levels 0/1. The data field 4194304 is distinct from
+the observed role bit. Rust uses spawn 1014 and attribute 26 of 1017
+for state and never schedules expiry from the skill definition.
+
+On isolated run92 map 1038, PlayAlpha equipped 500009 and 1050001,
+sat until stamina reached 100 and cast level 0 Fly at second 14.
+Stamina dropped to zero. Both Windows clients reported 0x08000000
+and height 100 at second 15. PlayBeta observed 501 followed by 520
+on kind 25 shots at a WaterLord. At second 55 the mask and height
+were zero and ground swings continued. Private logs and screenshots
+are under `private-validation/ui-review/fps92`. In the follow-up
+run 92c, observer frame `2665080132.jpg` shows the descending arrow
+near (800,150) between the raised archer and the WaterLord. This was
+a single shot. See [bow skill traces](#bow-skill-traces-december-22)
+for the separate spell checks.
+
+The 33 ms presentation tick is a compatibility estimate independent
+of render FPS. The exact native cadence and frame comparisons remain open.
+
+### Standby during descent (December 22)
+
+The original client uses two different checks during landing. Docker
+REA 7.2.0 on Conquer.exe `97ccc3276d46` shows 0x4d5660 checking current
+height +0x234 for standby. At nonzero height it selects 501 or, within
+the 0x4b4b46 combat window, 502. At zero the corresponding actions are
+100 and 300. The separate role-view remap at 0x4a39f2 checks the Fly bit.
+Consequently, once attribute 26 clears that bit, a new shot uses its
+ground clip even if the archer is still descending. Both views now keep
+idle and combat standby elevated until the final height step. The local
+renderer samples action and height at the same instant.
+
+For a jump (130), 0x4a42e3 reads the jump offsets via 0x4a49ff and
+0x4a4d1f only with Fly clear, then adds current height. Rust suppresses
+the jump arc while flying and adds any remaining lift during descent.
+The regression checks a jump at 88 pixels of residual height and both
+standby variants at 560 and 561 ms of a full descent.
+
+Dispatcher 0x4a4082 also routes commands 12 and 13 to 0x4d670c and
+0x4d6760. They set action 540 and target height 100, or action 530 and
+target height zero, respectively. For bodies 1–4, 3dmotion.ini maps
+the bow keys to `c3/000N/500/540.c3` and `c3/000N/500/530.c3`.
+The handlers alone do not establish when either command is posted.
+0x4b6f22 already sets the height target directly from the status.
+Pending evidence of a command source, Rust does not inject these
+clips on a spawn, cast or expiry.
+
+Run96 on the isolated original server used PlayAlpha (bow 500009)
+and PlayBeta on map 1038. PlayAlpha cast level 0 Fly at second 18
+and moved from (47,64) to (48,65). Both Windows traces recorded FlyMove
+and FlyIdle. After natural expiry both recorded FlyIdle at every
+height from 100 to 4 in steps of six and Idle at zero. To reproduce,
+read LOCAL and REMOTE rows in private `ui-review/fps92/attacker96.err`
+and `observer96.err` respectively, starting when flags return from
+8000000 to 0. Keep the first sample at each new height. Combat standby
+and overlapping jump arcs were covered by regression tests only.
+
+### Death while elevated (December 22)
+
+Docker REA 7.2.0 on Conquer.exe `97ccc3276d46` shows 0x4d687a selecting
+death type 6 when current height +0x234 is nonzero. This includes descent
+after Fly clears. At 0x4d69f0 state 0 sets target height +0x238 to zero,
+copies facing +0x138 to +0xa0 and selects action 550. State 3 selects
+331 and advances to state 2, then state 5. Each update sets the movement
+origin and destination to current XY (+0xb4/+0xb8). There is no lateral
+throw. For bow 500 the four human body keys 0001500550 through 0004500550
+in 3dmotion.ini select the corresponding `c3/000N/500/550.c3` files.
+
+The December 22 equipment check found a missing file behind one of
+those keys. The private phase4-109 probe opened bow actions 501, 502,
+510, 520, 530, 540 and 550 on bodies 1–4. Only body 2's 550 was absent.
+Bodies 1, 3 and 4 have 36, 36 and 20 frames for that action. To avoid
+rejecting the entire body on load, the Rust client uses the next
+catalog candidate (body 1, key 0001500550) if the body 2 file is
+absent from both loose files and archives. This compatibility fallback
+does not replace an installed file or hide a malformed clip. Original
+body 2 fall timing remains unknown.
+
+Rust keeps the initial fall choice after the height reaches zero. The
+server still owns death and revival. An observed 1022 kind 14 can mark
+a remote victim dead before attribute 26 changes. Duplicate status updates
+must not restart the descent. Ghost, revival and a new visibility interval
+discard the old fall. The asset regression samples the player and observer
+at the start and after the clip, including a kill followed by dead status.
+
+On isolated run95 map 1038, PlayAlpha cast Fly with bow 500009.
+PlayBeta equipped 500009 and 1050001, selected PK mode 0 and fired at
+second 27. Both Windows render traces showed 0x08000000 with FlyIdle,
+0x20 with FlyDead then Corpse, and 0x420 with the ghost model. Each
+recorded all heights from 100 through 4 in steps of six, then zero.
+FlyDead had 122 local and 125 remote samples. Both switched to Corpse
+at zero height. The private logs are `ui-review/fps92/attacker95.err`
+(victim, LOCAL) and `observer95.err` (shooter, REMOTE). These are Rust
+render samples against the original server, not native frame timings.
+
+## Repeated player attacks (December 22)
+
+Docker REA 7.2.0 on the [verified binaries](protocol-packets.md) shows
+Conquer.exe 0x4d5cf4 storing the current action at role +0x3dc and
+the start tick at +0x3d8. With no prior swing or an elapsed time of
+at least 10,000 ms (0x4b4b46), the next action is 401. Otherwise
+the cycle advances through 402, 403, 404 and back to 401.
+
+At 0x4be685 the kind 2 receiver looks up the attacker and target
+(1022 offsets +8 and +12, kind at +20). For a remote attacker it
+posts command 0x14 through slot +0x5c. For the local attacker it
+checks 0x4b4b91 before posting 401 through 0x4d755b. Command 7
+also uses the cycle via 0x4d59d1. MsgServer 0x476bd8 handles the
+request. Its independent auto-attack path at 0x41d5e2 can deliver
+more results through 0x41e013 without a new request.
+
+The Rust worker records each written attack and each remote player's
+observed attack once. A local kind 2 result after a configured swing
+has finished can start another presentation. It cannot send a request
+or extend the worker's movement lock. A reply during a swing uses the
+current action without restarting it. The worker uses the committed
+clip and speed flags for this check. A delayed reply and a server
+repeat have no unique request ID to distinguish them. The comparison
+does not track every intervening spell animation. Bow results keep
+their separate [projectile timing](#normal-and-scatter-arrow-correction).
+
+For unarmed body 3, `3DMotion.ini` keys 0003000401 through 0003000404
+map to `c3/0003/000/` files 401, 402, 403 and 401 respectively.
+The clips measured 1023, 990, 1023 and 1023 ms. The ordinary chase
+retains its first-clip request interval. Movement gating uses the
+selected clip. The fourth action keeps its own catalog ID even when
+the motion is shared. `ActionSound.ini` supplies `boxing_m01.wav`
+through `boxing_m03.wav` for the first three and no fourth entry.
+Likewise, the [kill delay](#kill-delay-diedelay-december-12) for an adjacent victim uses
+300 ms on the first three swings and the 200 ms fallback on 404.
+
+In the isolated run91 Windows check on map 1038, PlayAlpha pursued
+a passive Pheasant with 60,000 fixture HP while PlayBeta observed.
+The initial fixed-tile probe lost its target when the bird moved.
+The pursuit retry recorded six written cues (401, 402, 403, 404, 401,
+then 401 after a pause) and nine kind 2 results. The observer showed
+401, 402, 403, 404, 401, 402, 403, then 401 and 402. This exposed
+the extra server results before the local repeat fix. See private
+`ui-review/fps91/attacker91b.err` and `observer91b.err`.
+
+After the fix, `attacker91c.err` and `observer91c.err` show the
+first three swings against 415145, a kind 14 death and a new first
+swing against 420928 after the timeout. On the attacker, written
+cue 10 selected 402. Result 11 retained 402 without starting a new
+swing. Result 12 started 403 without another write. Observer samples
+41 and 42 show 402 and 403 at 667 and 758 ms into their respective
+clips. Sample 43 shows combat idle. The logged local selections and
+observer poses agree for this repeat. These muted sessions did not
+test audible playback, airborne actions or the full magic combo policy.
+
+## Unarmed counterattack frames (December 22)
+
+In the [original diagonal recordings](#full-diagonal-flights-observed-on-the-windows-host)
+the observer sees the unarmed player at (73,75) swing toward (74,76).
+In repeat54, frames 2–4 best match hit action 320 at authored frames
+8, 9 and 11 of 17. Frame 5 matches the start of 401. The attack is
+already visible before the hit clip would have finished. Near the
+end of flight54 the Pheasant returns. Frame 336 shows another reaction,
+so the idle comparison ends at frame 327.
+
+Docker REA 7.2.0 on the verified Conquer.exe shows the remote kind 2
+branch of 0x4be685 posting command 0x14 through slot +0x5c. At table
+0x535b88 that slot is 0x4b6b29. Its 0x13–0x1a branch processes queued
+commands, clears the queue and installs the new command via 0x4a3854
+at role +0x124. Dispatcher 0x4a4082 routes 0x14 to 0x4d5cf4. The
+[server's repeat path](#repeated-player-attacks-december-22) sends
+1022 results with actor +8, target +12, kind +20 and value +24.
+Rust now stops an earlier remote physical hit or miss from covering a
+newer swing. For a delayed arrow it compares the estimated impact time
+to the swing start. Later impacts can still play. No combat requests,
+damage, spell stuns or local movement gates change.
+
+### Recorded pose comparison
+
+The private Docker probe `phase4-99/attack.rs` renders the Rust model
+for lookface 11003, unarmed and facing 7. It samples every integer frame
+of 100, 300, 310, 320, 401, 402 and 403. Body 3 maps these keys through
+3dmotion.ini to `c3/0003/000/<action>.c3`. Action 404 shares 401's
+asset and cannot be distinguished by silhouette alone. The first-swing
+rule favors 401 here.
+
+| Original range (inclusive) | Samples | Best matching clip | Mean mask intersection over union |
+| --- | ---: | ---: | ---: |
+| flight54 7–30 | 24 | 401 | 0.743 |
+| repeat54 5–27 | 23 | 401 | 0.663 |
+| flight54 31–233 | 85 | 300 | 0.799 |
+| repeat54 28–140 | 53 | 300 | 0.795 |
+| flight54 234–327 | 36 | 100 | 0.775 |
+
+Use frames 0–50, every third frame thereafter, and all of 229–239.
+Within each saved PNG use columns 94–221 and rows 20–165. Project at
+(159,142) in that PNG, fixed after an initial alignment sweep. Compare
+pixels with R−B > 32 and R−G > 14, requiring rendered alpha ≥ 128.
+Exclude rows 43–54, B−R > 25 and pixels with all channels above 225.
+For capture midpoints below 1200 ms also exclude rows 109–126 and
+columns 147–169 below row 100. Take the highest overlap per image.
+Effects still obscure some frames, especially repeat54 14–18.
+These scores measure pose similarity and cannot establish exact timing.
+
+The installed-asset regression checks the left and right extents of
+the colored upper body in rows 55–108 within two pixels of repeat54
+frame 10, flight54 frames 15 and 27, raised fists at 233 and idle at
+234. The matching Rust frames are 401 at 7, 10 and 26, 300 at 0
+and 100 at 5.
+
+### Two-client check
+
+On isolated run99, PlayBeta at (74,76) struck PlayAlpha at (73,75)
+for 40. PlayBeta's Windows trace last sampled the hit on PlayAlpha
+at age 316 ms, progress 0.564. The next result showed PlayAlpha's
+counterattack at age 6 ms, progress 0.006. A later hit still played
+through a sample at 403 ms, followed by action 402 at age 9 ms.
+Both counterattacks missed. These ages are measured from each local
+event, not from input or the other client's clock. See VIEW sequences
+2–5 in private `ui-review/fps92/observer99.err`.
+
+## Player stance after a swing (December 22)
+
+In the [original flight54 recording](#full-diagonal-flights-observed-on-the-windows-host)
+the unarmed attacker faces the camera at (73,75). He begins with his
+arms down, swings, then stands side-on with raised fists. Frame 233
+(10,519–10,533 ms) still shows the fighting stance. Frame 234
+(10,551–10,575 ms) shows ordinary idle again. Capture time includes
+the lead-in before the swing.
+
+Docker REA 7.2.0 on Conquer.exe `97ccc327` shows dispatcher 0x4a4082
+routing commands 0x14 and 0x16 to 0x4d5cf4. That handler selects
+401–404, enters state 6 and stores timeGetTime at role +0x3d8.
+Standby 0x4d5660 calls 0x4b4b46. When +0x234 is zero and the unsigned
+elapsed time is below 10,000 ms, standby uses action 300. The other
+branch selects 502 instead of 501 and remains outside this ground
+sample. Body 3 without weapons maps key 0003000300 in
+`ini/3dmotion.ini` to `c3/0003/000/300.c3`.
+
+Rust uses the local written attack cue and the observed 1022 kind
+2 or 25 for a remote player. The server still owns the hit, damage
+and death. Kind 14 on the victim leaves the attacker's clock alone.
+For base player forms the renderer selects action 300 during idle
+after the swing. Steps and reactions take priority. A remote step
+preserves the last swing time, while death and a fresh spawn clear
+it. The local cue comes from the bounded combat history and can be
+evicted during heavy activity. The renderer checks expiry each draw.
+The native check occurs on standby selection, so the exact last
+frame may differ. Missing stance clips fall back to idle.
+
+Run90 used two disposable Windows clients on the isolated original
+server at the same map 1038 tiles as flight54. The first attempt saw
+no Pheasant. In the second, PlayAlpha at (73,75) attacked Pheasant
+415134 at (74,76) and PlayBeta watched from (69,80). The observer
+received attack kind 2. In private `ui-review/fps90/observer90b.err`
+the displayed action is attack at 0.540 s, combat idle from the
+1.551 s sample through 9.553 s and ordinary idle at 10.604 s.
+The observer JPEGs in `fps90/frames/` are 2661752433 before the
+attack, 2661757264 during it, 2661761355 with fists raised and
+2661767537 after expiry. Hair, damage and resolution differed from
+flight54. This run verifies the remote stance sequence. Local timing,
+movement, repeat attacks and the subsequent action-zero refresh fix
+are covered by Rust tests.
+
+## Twin City NPC idle timing (December 22)
+
+In the [contact recording](#npc-turns-on-contact-december-22), GhostMaster
+continues to move with a short repeat period while the dialogue is open.
+The period is consistent with standby both before and after the camera
+moves. Conductress and TCCaptain have shorter cycles.
+
+| NPC and facing | StandByMotion | C3 frames | Rust loop | Video frames | Sample rectangle (x, y, width, height) | Observed repeat lags |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| GhostMaster 7 | 999267100 | 31 | 1023 ms | 48–140 | 213,149,26,68 | 31, 62 |
+| GhostMaster 7 | 999267100 | 31 | 1023 ms | 190–391 | 53,197,26,68 | 31, 62, 93 |
+| Conductress 6 | 999006100 | 21 | 693 ms | 190–240 | 116,116,26,57 | 21 |
+| TCCaptain 6 | 999009100 | 20 | 660 ms | 247–360 | 176,55,36,81 | 20, 40, 60 |
+
+For reproduction, decode the first 14 seconds at the original 30 fps
+with FFmpeg's `crop=320:320:224:112` and passthrough timestamps. Number
+the PNGs from 1 as in private `phase4-87/`. Coordinates start at zero
+inside the crop. For each lag compare all frame pairs that far apart
+inside the inclusive range. Average the absolute difference of the RGB
+sums divided by three over the rectangle and pairs. Look for local
+minima. For example, GhostMaster in the second range scores 7.88 at
+lag 16 and 2.79 at lag 31. Comparing two-frame changes instead of raw
+brightness also gives minima at 31 and 62 for that range and 21 for
+Conductress. TCCaptain's changes give nearby minima at 21, 40 and 59.
+The dialogue and nearby actors affect the measurements.
+
+The client catalog maps these `npc.ini` entries through `3dmotion.ini`
+to `c3/npc/<motion>.c3`. None has an exact `Action.dat` interval entry.
+The existing 33 ms fallback agrees with these samples within recording
+precision. The asset regression in `tests/npc.rs` compares projected
+vertices one loop apart at four phases and checks for movement. The
+recording cannot establish the exact native clock, starting phase or
+rest/blaze triggers. No new server action or contact reply is assumed.
+
+## NPC turns on contact (December 22)
+
+The supplied `Screen Recording 2026-12-02 205800.mp4` shows the player
+at (442,447) talking to GhostMaster (437,444) in Twin City. GhostMaster
+faces toward the viewer. At (443,443) later in the clip the visible pose
+still faces the original direction. In the earlier run82 comparison the
+Rust client had used facing 6 directly from lookface 76 without a contact.
+
+Docker REA 7.2.0 on the [verified client and server](protocol-packets.md)
+shows the local turn at Conquer.exe 0x4cbb39. After constructing 2031
+with 0x4e065c and sending via 0x4ba628, the client finds the clicked
+identity at 0x4c95e5. It skips kinds 9, 10, 14 and 21–23. For other
+eligible targets it calls 0x4b47f4 with the player, then sets property
+0x14 on the target's view. 0x4b47b8 reads the NPC tile at +0x23c and
++0x300, calls 0x481caa and adds one modulo eight. This cancels the
+quantizer's final rotation. The signed slope boundaries are −241, −41,
+41 and 241 per hundred. Zero displacement selects direction 4.
+MsgServer 0x482f8e validates the contact and 0x48a06f selects tasks.
+The local turn does not require a 2032 reply or a changed 2030 look.
+
+Rust applies a presentation override only after successful contact
+enqueue. The pose cache uses the displayed facing. Fixed-direction
+models keep direction zero. The authoritative record and pick identity
+remain unchanged. The rewrite retains the turn across unrelated snapshots
+and discards it on a changed record, removal or map reset. The exact
+original reset behavior has not been established.
+
+For a diagnostic comparison, the private `phase4-82/npc84.rs` probe
+sampled eight directions with the standby, rest and blaze C3 tracks
+listed by `npc.ini` for appearances 7, 28 and 174. At 12.5 s GhostMaster's
+standby sample matched direction 7 better than 6, while the other two
+favored 6. Several actions share similar poses. This comparison does
+not identify an action change or justify playing a new clip on contact.
+
+Run86 used a disposable Windows client on the isolated original server.
+At (442,447), contact with UID 968 changed the visible facing from 6
+to 7 and the server supplied the market dialogue. No choice was sent.
+The private `ui-review/fps78/observer86.err` samples retain lookface 76
+before and after contact. To compare captures, sample the supplied clip
+at two frames per second starting at zero. Use frame 4 in `phase4-86/`
+and the JPEGs under `ui-review/fps78/frames/`. Take the mean absolute
+RGB channel difference over x offsets −18…18 and y offsets −80…5 from
+GhostMaster's ground anchor (449,336) in the original and (619,256) in
+Rust. Before contact, 2658738325 scored 58.1. Afterward 2658742404 and
+2658746323 scored 34.8 and 33.2. These measurements include background,
+compression and differences in animation phase.
+
+## Twin City NPC names at the original camera center (December 22)
+
+The supplied `Screen Recording 2026-12-02 205800.mp4` shows the hero at
+(443,443) on map 1002. Decode one second from 12 s at 30 fps without
+resizing. Frames 1, 16 and 30 in private `phase4-82/` show all three
+names. The game occupies 1024×768 inside the VM capture, centered at
+(513,464). Run82 used a disposable Rust observer on the original server
+at the same map coordinates, centered at (683,384) in a 1366×768 window.
+The shift between the two images is (+170,−80). Guard positions, player
+gear, idle frames and fonts differ.
+
+MsgServer 0x482ce2 and 0x482d7c supply [2030 NPC data](protocol-packets.md#nearby-static-npcs-2030).
+Run82 SQL confirmed the coordinates and looks. The look divided by ten
+selects the `ini/npc.ini` section. The units digit gives direction 6.
+
+| Name | UID | Tile | Look | StandByMotion | Original projected ground | Rust projected ground |
+| --- | ---: | --- | ---: | ---: | --- | --- |
+| GhostMaster | 968 | 437,444 | 76 | 999267100 | 289,384 | 459,304 |
+| Conductress | 10080 | 435,440 | 286 | 999006100 | 353,288 | 523,208 |
+| TCCaptain | 2001 | 435,438 | 1746 | 999009100 | 417,256 | 587,176 |
+
+For each projected ground point scan x offsets −31 through 31 and y
+offsets −125 through −88 for G > 100 and G − max(R,B) > 44. The first
+and last selected rows, relative to ground, were as follows.
+
+| Name | Original, all three frames | Rust before, first frame | Rust after, all three frames |
+| --- | --- | --- | --- |
+| GhostMaster | −102…−93 | −118…−110 | −101…−93 |
+| Conductress | −102…−93 | −117…−109 | −101…−93 |
+| TCCaptain | −102…−93 | −118…−107 | −101…−90 |
+
+The private `ui-review/fps78/frames/` captures before the change are
+2657653649, 2657666706 and 2657680565. The updated JPEGs are 2657950538,
+2657963950 and 2657977157. In both clients GhostMaster appears in front
+of the noticeboard. The original recording includes a guard partly
+behind GhostMaster. The Rust guard was elsewhere during the comparison.
+
+The renderer places the 18-pixel label quad at −104 logical pixels and
+uses RGB (0,255,0) for these three appearances. The previous mesh-top
+anchor moved with the idle pose. The glyphs still differ, including the
+descender in TCCaptain. Booth, health-bar and label-only paths keep their
+previous placement. Docker REA 7.2.0 on the hash-checked Conquer.exe
+identified 0x49c592 as a bitmap outline draw and 0x4b64f3 as actor text.
+Neither established a general static NPC placement formula. The offset
+and color are a compatibility adjustment based on the measured frames.
+
+## Player idle entry and recurrence (December 22)
+
+In the original flight54 sequence, use the unarmed body 3 upper torso
+at x=132…185, y=56…107. Compare RGB bytes exactly within each action.
+Collapse consecutive duplicate crops and take the difference between
+the capture midpoints of successive appearances of each identical crop.
+The private Docker probe is `phase4-110/jump.rs`. Occlusion and dropped
+frames prevent matching every pose. To isolate single loops, the table
+reports only intervals within the indicated windows around the authored
+period. This tests consistency with the clip length, not exact frame phase.
+
+| Frames | Action | Authored period | Window | Intervals | Median | Range |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| 31–233 | 300 | 21 × 33 ms | 500–900 ms | 56 | 699 ms | 644–777 ms |
+| 234–327 | 100 | 42 × 33 ms | 1150–1650 ms | 17 | 1432 ms | 1333–1484 ms |
+
+Docker REA 7.2.0 on Conquer.exe `97ccc3276d46` shows 0x4d5660 selecting
+standby, 0x4a39f2 clearing frame +0xd8 and storing the action start at
++0xe0, and 0x4a3d20 advancing from that start using interval +0xe4.
+Previously an ended swing or step could join the global animation clock
+partway through action 100. Rust starts the player's ground idle on its
+first presented frame and retains the clock across subsequent draws of
+the same body and visit. A skipped presentation cannot commit a new
+clock. Effects keep their independent time. The first presented draw
+approximates the original action start. Native half-frame rounding and
+continuous Rust interpolation remain distinct.
+
+The [server attack path](#repeated-player-attacks-december-22) supplies
+1022 kind 2, with no field for this frame number. On disposable run111
+(map 1038), the two Windows probes logged the progress supplied to the
+renderer before presentation. In `ui-review/fps92/*113.err` the normal
+four-clip chase request produced one swing. Relative to each client's
+own preceding PRESENT timestamp, PlayAlpha entered attack at 6.065 s
+and idle at 16.064 s. PlayBeta saw Alpha enter attack at 7.833 s and
+idle at 17.825 s. Both logged idle progress zero. The two captures have
+independent origins. Probe 112 also returned to zero on both clients.
+Probe 111 used a raw request without configuring the repeat clip lengths,
+so its asymmetric repeat animations cannot establish normal input behavior.
+Probe 113 did not exercise multiple repeats. See the earlier repeat test.
+
+## Two players beside the Twin City steps (December 22)
+
+In the [original observer return](dec16-online-transactions.md#original-observer-at-twin-city-re-entry-december-22)
+sample 11, both names are white with dark outlines. The observer's
+guild line overlaps the remote player's shirt. Both figures obscure
+the stone steps and the weapon light appears beside the observer's
+hand. At 285.8 s the separated remote figure has a dark translucent
+shadow with pavement visible beneath it. The nearby gold King title
+crosses the pavement above the observer. This is separate from the
+light on the weapons. No gem activation can be identified in this sample.
+
+The Rust observer at the [noticeboard](#online-twin-city-noticeboard-check-december-22)
+also keeps white names visible over overlapping meshes. The steps and
+noticeboard have different geometry and cameras. A paired crowd capture
+with the same attachment and gem frames is still needed.
+
+## Online Twin City noticeboard check (December 22)
+
+Two Windows Rust clients on the isolated run78 original server used
+map 1002 at 1366×768. PlayBeta stayed at (439,446). PlayAlpha started at
+(436,443), crossed to (428,440) at 10 seconds and returned at 20 seconds.
+The network movement snapshots reached the requested tiles by seconds
+12 and 22. No user accounts or standard server ports were used.
+
+The private evidence is under `private-validation/ui-review/fps78/frames/`.
+Compare these observer captures from the same camera.
+
+* `2656929409.jpg` shows GhostMaster in front of the noticeboard before
+  the second player enters.
+* `2656943731.jpg` shows PlayAlpha between GhostMaster and the board.
+  The two white player names and green NPC name remain visible over
+  the overlapping meshes. A tree partly covers the Pheasant on the left.
+* `2657060980.jpg` shows PlayAlpha on the far side of the board during
+  the capped repeat. The roof and leaves overlap the feet. The second
+  camera in `2656959167.jpg` shows the same destination in the first run.
+
+These are server-backed Rust observations. The supplied original client
+was left alone. An original recording from the same camera is still
+needed for the frame comparison.
+
+### Frame times near the board
+
+The private debug build used muted audio, V-Sync off, a reported 144 Hz
+monitor and separate profiles from normal play. It logged elapsed
+microseconds after successful draws. Each cell gives **observer / walker**
+FPS from intervals between the first and last samples within each window.
+The windows start at walker seconds 6, 10 and 20 and end before seconds
+10, 14 and 25. These include the short walks and time standing at the
+destination. Capture requests at walker seconds 5 and 18 were outside
+the windows. Observer times were aligned approximately using screenshot
+timestamps, with offsets of 29.85, 3.85 and 14 seconds respectively.
+
+| Log suffix and settings | Before walking | Outbound | Return |
+| --- | ---: | ---: | ---: |
+| No suffix, unlimited | 134 / 137 | 79 / 71 | 127 / 118 |
+| 79, 144 cap | 135 / 137 | 132 / 134 | 135 / 136 |
+| 81, 144 cap, no live polling | 106 / 111 | 91 / 95 | 100 / 102 |
+
+In run 79 both windows reached 144 successful draws in individual seconds.
+Slow periods often affected both windows together and changed between
+runs. The walker had 95th-percentile outbound frame intervals of 25.6,
+11.4 and 16.4 ms. In run 81 the observer logged 66.2 and 52.8 ms in
+submit/present near seconds 49.8 and 50.2, after the walker exited.
+These isolated stalls do not explain all the variation. Per-frame logging,
+other host activity and different nearby actor populations limit comparisons.
+The captures measure application throughput, not monitor scanout or VRR.
+
+Exclude run 80. The walker received the character and prepared the CPU
+map, then reported Windows I/O error 997 before world entry. The test
+window was closed. The next staggered login completed. The failed call
+was not identified, so the transport retry policy remains unchanged.
+
+## Scenery and crowded tiles (December 22)
+
+Docker REA 7.2.0 on Conquer.exe (SHA-256
+`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`)
+shows 0x48b224 advancing from index zero with 0x4c2003. A non-terrain
+object goes to the first type-2 part satisfying 0x4908a3. That test
+includes the anchor and excludes the lower edges at x−width and y−height.
+0x49070d inserts before the first child in front. With overlapping X
+footprints it compares Y, with only Y overlap it compares X, and otherwise
+it compares X+Y. Only the outer layer extends the insertion search over
+equal-depth neighbors. The original server supplies positions and map
+identities. These comparisons run locally and change no packet fields.
+
+The renderer rounds each ordering key to a cell once, keeping projected
+vertices continuous. At the Twin City noticeboard (435,446), a moving
+actor at (435.49,443) stays behind the board. At (435.5,443) it sorts on
+the same side as GhostMaster. The half-cell transition is a test of the
+rewrite's conversion to native integer cells, pending a matched video.
+
+The asset regression uses the adjacent 7×9 `bridge06.msk` parts anchored
+at (152,548) and (159,548) on map 1002. It checks stable order for 64
+objects on either side of x=152.5. A separate synthetic case exercises
+overlapping parts. The static scene footprints examined on 1002, 1038,
+1011, 1015 and 1020 had no shared in-bounds cells. Dynamic furniture
+was outside that scan.
+
+The outer insertion now scans the equal-depth run only for the final
+lower bound. In the private `phase4-74/depth76.rs` Docker probe, 5,000
+generated layouts of 32 integer-position objects without terrain parents
+matched the previous ordering. Median times over 15 optimized sorts of
+objects **all on one tile**, excluding input cloning, were as follows.
+
+| Objects | Previous | Updated |
+| ---: | ---: | ---: |
+| 64 | 34 µs | 4 µs |
+| 128 | 355 µs | 18 µs |
+| 256 | 2,254 µs | 59 µs |
+| 512 | 16,629 µs | 189 µs |
+
+These synthetic CPU samples exclude GPU work, network activity, animation
+and presentation. They cannot predict normal gameplay FPS or establish
+visual parity in a live crowd.
+
+## Twin City arrival and appearance samples (December 22)
+
+The supplied `Recording 2026-11-30 041437.mp4` is 30 fps. Decode from
+242 s without frame conversion and number the frames starting at 1.
+Private evidence is in `private-validation/phase4-74/`. Frame 95 still
+shows the previous map. Frame 96 (245.167 s) shows Twin City (440,390),
+the local player with red hair and clothes, and two guard shadows.
+Frame 97 still lacks the guards. Frame 98 shows the guards, including
+their shields, about 67 ms after the first shadows in the recording.
+These are capture samples. The loading time is not a fixed delay.
+
+For a repeatable check at 1026×876, count pixels with R > 110, R−G > 60
+and R−B > 35 in the inclusive rectangles below.
+
+| Frame | Hair (510,350)–(529,367) | Clothing (501,396)–(525,422) | Lower guard (450,489)–(519,599) |
+| --- | ---: | ---: | ---: |
+| 95 | 0 | 0 | 0 |
+| 96 | 174 | 416 | 0 |
+| 97 | 174 | 416 | 0 |
+| 98 | 201 | 507 | 172 |
+
+Following the [simple shadow draw](#character-shadow-opacity), the Rust
+renderer allows live nonhuman creatures with a prepared model to draw
+their simple shadow during texture loading. Only the shadow enters world
+order. The actor cannot be picked and has no label during that interval.
+This generalizes the guard observation. Full shadows require mesh geometry.
+Human actors retain the [first appearance gate](dec16-online-transactions.md#shared-armor-and-different-heads).
+The recording shows a local transfer and cannot establish the timing of
+another player's cold appearance from a second client's perspective.
+
+The asset tests now sample NPC types 1, 2, 7, 605, 992 and 993 from
+`ini/npc.ini` in eight directions at 0, 375 and 1250 ms. Guard1, Pheasant,
+WaterLord and player forms 242, 273 and [367](content-coverage.md#transform-367-motion-family)
+exercise idle, both run halves, attack and dead poses at start, middle
+and end in eight directions. These checks cover texture decoding and
+finite geometry, including fallback clips. They do not compare pixels
+with the original animations.
+
+## Online transformation sample (December 22)
+
+Run61 used two disposable casters on map 1038 and a third online Rust
+observer. For DivineHare 1350 levels 0 and 4, both casters reported stamina
+100 → 0. The initial lookface 11003 became 2070011003 and 2670011003
+after 104 and 106 ms. They reported 11003 again at 40.165 and 80.155 s
+from the cast. The observer saw both models together, gray and orange,
+with a single part each at scales 1.0 and 1.1. The first caster jumped
+from (47,64) to (50,67) and reverted with armor 131009. The second caster's
+expiry was recorded locally. Exact frame alignment with native playback
+remains open.
+
+The frozen MsgServer (SHA-256 prefix `38c676e1`) dispatches sort 19 at
+`0x48cf2e` to `0x492637`, which calls `0x477592` and `0x42483b`.
+`0x416dd7` combines the base look with 10,000,000 times the form ID.
+The two cq_magictype rows use powers 2020/2024 and step_secs 40/80,
+mapping through cq_monstertype to appearances 207/267. Conquer.exe
+(`97ccc327`) extracts the form at `0x4ea441` and applies it at `0x4a4e6f`.
+GameData.dll (`f9201b40`) reads Transform.ini at `0x10002127`.
+Both forms permit jumping, with scales 100/110. Their armor.ini keys
+207000000 and 267000000 share Mesh0 207000000 (`c3/monster/207/100.c3`)
+and use their respective numbered DDS files under `c3/texture`.
+
+The installed-asset regression in `tests/character.rs` reconstructs both
+outfits, applies each server look and restores the original human look.
+It checks the texture, scale and head visibility and samples the first,
+middle and last poses of idle, both run steps, jump, attack and death for
+nonempty finite geometry. This exercises the renderer's pose inputs.
+It does not establish which actions the server permits while transformed
+or whether their timing matches an original recording.
+
 ## Target selection and projectile impact, December 16
 
 Binary hashes are recorded in [the December evidence](inventory-settings-guild.md).
@@ -55,16 +692,35 @@ The existing floor receiver already removes action-2 identities and publishes a
 new ground snapshot to the renderer. Its regression covers add, pickup indication
 and removal. No automatic local floor TTL or query packet was added: that would
 hide server-owned items early when entering an area containing older drops.
-The owner's report of indefinitely retained drops still needs a session capture
-showing whether the live server sends action 2 after its lifetime; this work did
-not log in to the occupied account, drop items, or restart its services.
+The [two-client lifetime check](#two-client-floor-drop-lifetime-check) below
+records a server removal after continuous observation.
 
 Actors now retain dead/fade spawn state and received status 26, render a monotonic
 3.75-second fade, and stop drawing/picking after it reaches zero. Server despawns
 still remove the authoritative record; new live spawns reset the visual clock.
-Names, particles and shadows share the actor fade for consistent disappearance;
-the native shadow has a separate curve, and full shadow/death-variant parity is
-not claimed. Kill alone is not permission to start an invented expiry timer.
+Names and particles follow mesh opacity. Simple shadows use their own curve
+from the same status timestamp. A kill alone does not start either clock.
+
+### Character shadow opacity
+
+Docker REA 7.2.0 on the same frozen binaries confirmed the simple shadow
+draw in Conquer.exe 0x4a42e3. Mode 1 selects frame 0 of `[SimpleShadow]`
+in `ani/common.ani`, mapped to `data/pic/Shadow/simpleShadow.dds`.
+At 0x4a451e–0x4a4551 the client reads the status timestamp at +0x3d4
+and subtracts one alpha unit per 20 whole milliseconds from 255, clamped
+at zero. At 0x4a4607–0x4a4637 it multiplies by the float 0.7 at 0x5358d8
+and converts to an integer for the bitmap draw. Rust uses the truncated
+byte divided by 255. At 3,750 ms the mesh is invisible but the simple
+shadow multiplier is still 47/255. The last nonzero byte disappears at
+5,080 ms if the actor is still present. Full shadows instead use 0.35
+times mesh opacity. Ghosts cast neither shadow.
+
+MsgServer.exe 0x47ae4c stores the ten-second interval and seconds anchor
+at +0x84/+0x88. Its 0x4790f1 removal path broadcasts 1010/132. Removal
+ends drawing immediately even if the shadow still has nonzero alpha.
+No shadow can be picked or keep a despawned actor alive. The tests cover
+fade onset, repeated status, selection through a lingering shadow and
+revive. Pixel-level agreement with the original lighting remains unverified.
 
 XP timing starts on the network-owned ready transition, survives map changes,
 and clears on a fresh initialization. At expiry the worker sends action 93 once
@@ -89,7 +745,77 @@ headless UI replay exited successfully into `private-validation/ui-review/lifecy
 proficiency and midpoint XP-countdown images were visually inspected. Synthetic
 countdowns cover 0/10/19.5 seconds. No live login, XP cast, floor drop, player-data
 mutation, or server restart was performed for this follow-up. Interactive native
-fade/XP timing and the reported long-lived floor-drop session remain unverified.
+XP timing and the original reported session remain unverified. The
+[later corpse check](#two-client-corpse-fade-and-respawn) covers a
+Pheasant in the Rust clients.
+
+### Two-client floor drop lifetime check
+
+🟢 **PASSED** — Two instrumented Rust clients stayed within view of an
+uncollected Pheasant drop on map 1038. The isolated server used a temporary
+spawn and two disposable level 1 characters with raised strength and health.
+Neither client changed maps, picked up the drop or signed out during the
+observation. Both recorded floor ID 2, type 2100097 at (75,75).
+
+| Client | 1101 action 1 at (s) | 1101 action 2 at (s) | Elapsed (s) |
+| --- | ---: | ---: | ---: |
+| Attacker | 97.771 | 280.613 | 182.842 |
+| Observer | 95.685 | 278.527 | 182.842 |
+
+Times use each client's own trace clock. Both ground lists contained the
+item before removal and were empty on two subsequent checks. Neither trace
+contained a pickup action. REA 7.2.0 on the binaries above confirmed that
+client 0x4dcfac reads the action at +18 and calls 0x486ccd with the floor
+ID at +4 for action 2. Server 0x487525 sends that action during removal.
+The measured interval includes server scheduling and packet delivery.
+It does not establish a fixed client timer.
+
+Both traces also showed death (1022), status 26 changing from 0x20 to
+0x820 (1017), then despawn (1010/132) for two Pheasants. The attacker
+received the fade flag 5.881 seconds after each death and the despawn
+packets after 9.858 and 9.942 seconds respectively. These are packet timings.
+
+### Two-client corpse fade and respawn
+
+🟢 **PASSED** — Two disposable level 1 characters with raised strength
+and health took turns killing a Pheasant on map 1038. Both Rust clients
+recorded the following intervals from the server's 1022 death message.
+
+| Victim ID | 1017 flags 0x820 | 1010/132 despawn | Next live ID |
+| --- | ---: | ---: | ---: |
+| 415152 | 5.654 s | 9.803 s | 417552 |
+| 417552 | 5.856 s | 10.300 s | 418274 |
+
+The first capture sequence shows a fallen body with a name, then a
+partially transparent body and name, then clear paving in both views.
+The second corpse was partly obscured by chat. Both clients still
+reported ID 417552 as dead during the fade and later showed 418274
+alive at the same spawn tile. The second kill's loot remained visible.
+The capture harness sampled frames around the packet events. These
+samples do not measure the precise fade duration or establish parity
+with every original death animation.
+
+The paired screenshots and packet traces are in ignored
+`private-validation/server-lab/team43/fade47/{c,d}/`. The first kill
+uses the prefix `a`, the second `b`. Compare `still`, `middle`, `late`
+and `gone` for each sequence.
+
+### Visual check of an uncollected weapon
+
+🟢 **PASSED** — A separate two-client run on map 1038 produced a
+BronzeDagger (type 490004, floor ID 2) at (75,77). After the players
+settled at (69,75) and (75,70), the harness captured both views every
+20 seconds and again after both clients received 1101 action 2.
+The interval from action 1 to action 2 was 182.995 seconds for the
+attacker and 182.996 seconds for the observer. Neither picked it up.
+
+The final pre-removal frames show the dagger and yellow name in both
+views. The post-removal frames show bare paving at the same location
+and both ground lists are empty. The paired captures are in the ignored
+`private-validation/server-lab/team43/visual46/{c,d}/` directories as
+`view6.png` and `removed.png`, alongside each client's packet trace.
+Neither run reproduced indefinite retention. The original reported
+session has no matching trace.
 
 ## Current December 5 follow-up
 
@@ -128,8 +854,8 @@ results. This avoids starting another swing from a delayed hit/kill receipt.
 Animation and ActionSound.ini share those cues. Dying creatures use their own
 body sound bank, with a bounded short cache when death and removal coalesce.
 Native dispatcher 0x4dfe12 and attack handler 0x4d5cf4 distinguish presentation
-from hit results; the latter also cycles 401..404, whose full combo policy remains
-pending. The body-3 club/sword 401 clip has 31 frames at the 33ms fallback interval
+from hit results. See [repeated attacks](#repeated-player-attacks-december-22)
+for the 401–404 cycle. The body-3 club/sword 401 clip has 31 frames at the 33ms fallback interval
 (1.023 seconds). No arbitrary faster repeat timer was added. Facing follows the
 target without requiring approach movement. New locomotion/jumps wait for the
 committed attack's configured authored duration on the worker. Cancellation stops
@@ -181,6 +907,340 @@ treated as a successful spell. No opponents, damage, drops or skill grants are
 generated locally. The working VM/database and repository SQL baseline are not
 used for gameplay experiments.
 
+## Monster Battle Power on hover, December 21
+
+Docker REA 7.2.0, Conquer and MsgServer hashes below rechecked.
+GameData.dll SHA256
+`f9201b407c2b278b4210d2323418e00be058df9ad0f524424814bdccfb09d4d2`
+loads Monster.dat at 0x10002310. BattleLev and ExtraExp occupy +0x6c
+and +0x70 relative to the record copied at 0x10002d4a. Use the section
+matching the spawn name. The existing MsgServer 0x46e2bc / 0x46e39c
+1014 spawn supplies identity and names (table at wire 90). Hover sends
+no request and changes neither server EXP nor damage.
+
+Conquer 0x4b59b4 and 0x4c9abd call the expanded label routine 0x4b64f3.
+The ordinary name path clears the effect at 0x4b7fca. Bit 0x20 excludes
+dead creatures. IDs 400001–499999 exclude names containing StrRes
+100028 (Guard, case-sensitive via 0x4a504b). IDs 500001–599999 have
+no such exclusion. At 0x4b7d4f the local 0x4b78f8 total minus BattleLev
+selects StrRes 100161–100165. Nonnegative differences give white EXP
+text with integer bonus (difference × ExtraExp) / 100. Deficits of
+1–4, 5–9 and 10+ show black damage text with 10%, 5% and 1%.
+Missing or malformed catalog fields suppress the comparison.
+
+Positive BattleLev adds the star count and looping battlelevstar
+(0x4b7fda, 0x4b7fb3, 0x4b7f52). 3DEffect.ini specifies layers 5440
+and 5441, blends 5/6 and 5/2, 33 ms and offset (5,14). 3DEffectObj.ini
+and 3dtexture.ini map them to C3/effect/battlelevstar/1 and 2.
+The rewrite places the comparison above the rendered name using mesh
+bounds. This approximates native role height and font offsets. The
+headless synthetic-monster-power.png exercises all five text variants.
+
+Windows GPU checks at 1366×768 used the OS pointer over the recorded
+Pheasant (412241). With power 270 and catalog values 0/100, the client
+displayed EXP +270% above the name without a star. In a separate synthetic
+copy the same spawn retained its Pheasant model and used WaterLord's name
+to exercise the catalog's 200/100 row. The star changed between frames,
+the line read 200 Star and EXP +70%, and both cleared on pointer exit.
+Opt-in CONQUER_NET_TRACE records hover changes and comparison uploads.
+The separate loopback warm-up at 430,380 had two guards in view and
+power 282. It verified world entry only. Posted cursor messages did not
+reliably sustain hover.
+
+🟢 **PASSED** — The subsequent Windows GPU session on the isolated
+visual20 server at (444,453) used the OS pointer over live Pheasant
+403148. The trace recorded selection at (587,355) and a comparison
+centered at x=587 with top y=273. The label showed EXP +282% above
+the name with no star. The live report confirmed Battle Power 282
+including 12 nobility points. Moving the pointer away cleared the
+selection and label. The client completed 708 frames with no movement
+or grants. See the private monster21-10 report and frames 6 and 11.
+This verifies the zero-star display.
+
+🟢 **PASSED** — A separate disposable server loaded the verified SQL
+baseline into temporary storage. For the hover check only, type 8500
+(WaterLord, lookface 273) was passive with a generator at (440,456)
+on map 1002. The regular generator is on 1212. The test character
+entered at its saved (444,453). The first session selected a Pheasant.
+After WaterLord spawned, the Windows pointer at (459,334) selected
+actor 415153. Battle Power 282 and catalog values 200/100 produced
+200 Star and EXP +82% above the name. The animated star changed across
+frames 4–8 and the star and text cleared in frame 9. The private
+monster21-12 report recorded 715 frames with no movement or grants.
+These checks cover hover presentation. They did not measure EXP awards,
+damage, or natural spawning on map 1212.
+
+🟢 **PASSED** — A fresh disposable database used the same passive
+WaterLord setup and varied the test copy's level between disconnected
+sessions. The prepared server files stayed read-only. At 1366×768 the
+Windows pointer selected actor 415150 in all three runs. Frame 6 of
+each private capture shows the warning above WaterLord. The trace
+records selection clearing when the pointer left.
+
+| Private capture | Test level | Reported Battle Power | Deficit | Displayed damage |
+| --- | ---: | ---: | ---: | ---: |
+| monster21-16 | 44 | 196 | 4 | 10% |
+| monster21-17 | 43 | 195 | 5 | 5% |
+| monster21-18 | 38 | 190 | 10 | 1% |
+
+Each total includes 12 nobility points. The native black warning text
+had less contrast on grass than on paving. The checks sent no movement
+or grants and did not exercise combat.
+
+### WaterLord damage verification
+
+Docker REA 7.2.0 on the hash-checked binaries below confirms the three
+warning bands at client `0x4b7d4f` agree with the supplied MsgServer.
+The ordinary 1022 attack path runs through `0x476bd8`, `0x41e013`
+and `0x452254`. After hit testing at `0x452aa0`, attacker slot
+`+0x16c` (table `0x4d847c`) leads to `0x417996`. Both damage
+paths through `0x452c4d` and `0x472f96` call `0x43baa4`.
+For a player attacking a nonplayer with monster interface `0x1002`
+and a positive field `0x2b`, helper `0x43beb3` subtracts the player's
+power (`0x42842a`, sum of fields `+0x8d8` and `+0x20`) from
+`cq_monstertype.extra_battlelev`. WaterLord row 8500 has 200 here,
+matching the client's Monster.dat BattleLev. The separate
+`extra_damage` field at index `0x2d` belongs to the reverse direction.
+
+A deficit of zero or less leaves damage unchanged. Positive deficits
+of 1–4, 5–9 and 10 or more select 10, 5 and 1 respectively in
+`MulDiv(damage, rate, 100)`. This scales an intermediate amount.
+The ordinary path can still reduce it and floors the result at one.
+The client should continue using server damage for individual hits.
+
+A headless Rust session against an isolated original MsgServer
+(`damage21`, fresh temporary database) attacked passive WaterLord
+415145 in Twin City. Only the test character's level varied between
+logins. The table shows the first positive 1022 kind 2 value per run
+with full effect logging, in run order.
+
+| Level | Battle Power | Rate | Melee hit | Other damage | Target HP before → after |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 44 | 196 | 10% | 320 | 0 | 53653 → 53333 |
+| 43 | 195 | 5% | 146 | 0 | 53333 → 53187 |
+| 38 | 190 | 1% | 30 | 35 (1105 skill 5030) | 53187 → 53122 |
+| 48 | 200 | 100% | 3039 | 0 | 53122 → 50083 |
+
+An earlier equal-power run recorded 2732 melee damage and 6347 HP
+lost before effect logging was enabled. The remainder is unattributed.
+Attack rolls vary, so the exact rates come from the binary analysis.
+The live checks confirm the damage bands and HP accounting.
+
+### WaterLord EXP display and awards
+
+The supplied 5065 client and server disagree on WaterLord's EXP bonus.
+Conquer `0x4b7d4f` uses Monster.dat `BattleLev=200` and `ExtraExp=100`.
+MsgServer uses `cq_monstertype` row 8500 with `extra_battlelev=200`
+and `extra_exp=7000`. Keep the original catalog value for hover text.
+The EXP gauge reads the server's character attribute 5. Never apply
+the hover percentage to that balance.
+
+Docker REA 7.2.0 on the same verified MsgServer found the ordinary
+attack call at `0x4526e1` inside `0x452254`. Helper `0x43bf36` checks
+the player and monster interfaces, then subtracts field `0x2b` from
+the player's `0x42842a` total. A negative difference returns zero.
+Otherwise the helper returns `MulDiv(difference, field_0x2c, 100)`.
+The caller adds this percentage to the equipment contribution from
+`0x4175c6` (slots 1 through 9), applies the combined percentage to
+base EXP, then passes the result through `0x43bfb3` for level and
+status adjustments before calling the attacker's slot `+0x118`.
+
+The private `exp21` headless sessions used a fresh isolated original
+server, passive WaterLord 415153 in Twin City and unchanged equipment.
+The test character's level changed between disconnected sessions.
+Each row uses a single nonlethal 1022 kind 2 hit. The hover column is
+calculated from the client catalog. EXP totals came from live snapshots.
+
+| Level | Power | Hover | Damage | Character EXP before → after | EXP per damage | Relative to power 200 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 48 | 200 | +0% | 3177 | 0 → 4956 | 1.560 | 1.00× |
+| 49 | 201 | +1% | 2976 | 15811 → 23702 | 2.652 | 1.70× |
+| 50 | 202 | +2% | 3375 | 23702 → 36338 | 3.744 | 2.40× |
+
+An intervening skill 5030 hit raised EXP from 4956 to 15811 and was
+excluded from the melee comparison. WaterLord moved out of range
+before a repeat at power 200. These samples corroborate the server
+formula for this row and equipment. Other monsters can have different
+catalog and database values.
+
+### Catalog coverage across server baselines
+
+The December 21 offline audit compared all 477 monster types and
+1,746 generator references per dump with the 418 sections in the
+supplied English Monster.dat (SHA256
+`cb2e8d80c2cf4d7fc545610339b4dde392e63cbaccef48148bb537f225180c44`).
+It used the rewrite's first ASCII case-insensitive section match by
+spawn name. Duplicate matching sections agreed on both power fields.
+Counts are by monster type before hover eligibility checks. A generator
+reference does not establish that an actor was visible in a live session.
+
+| SQL source | Matched types | No section | Matched types with generators | Matched generator references | Matched types with different BattleLev |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `server/baseline` | 358 | 119 | 302 | 1638 | 1 |
+| `baseline-character-ready`, `baseline-market`, `baseline-market-final` and the creation-pair-01 lab, each | 299 | 178 | 295 | 1626 | 0 |
+
+Every matched type had client ExtraExp 100 and server extra_exp 7000,
+including Pheasant. Only WaterLord had positive BattleLev in the client
+catalog. The 59 additional matches in the main baseline came from name
+changes. Per-type generator counts and server power fields were identical
+across the dumps. For ordinary monster identities the case-sensitive
+Guard exclusion leaves 350 matched names by type in the main baseline
+and 294 in each other dump.
+
+Type 3035 has server BattleLev 150 and generators 1150–1155 on maps
+1730–1735. The main baseline names it Cuckoo. Its client section has
+BattleLev 0, so a player below 150 can see an EXP line while the server
+reduces damage. The other dumps name it Guard12, which has no matching
+section and also meets the ordinary Guard exclusion. The [name audit](monster-names.md)
+left the original identity unresolved. The evidence does not establish
+a replacement name or justify changing combat stats.
+
+### Cuckoo threshold check
+
+The isolated `cuckoo21` fixture loaded the main baseline SQL with
+SHA256 `6fe819625ce1649b89674bfc9aea304c6673f469e739fa30f3befe4ab9ac18c5`.
+For the test, type 3035 was passive with restricted sight and slower
+movement. A temporary generator put it beside the character in Twin City.
+The server retained lookface 900, 5000 HP, BattleLev 150 and extra_exp
+7000. Three equipped items moved to inventory in the disposable copy.
+Both headless Rust sessions used the same weapons and equipment.
+
+| Level | Power | Target | 1022 kind 2 damage | HP before → after |
+| ---: | ---: | ---: | ---: | ---: |
+| 57 | 149 | 415153 | 2421 | 5000 → 2579 |
+| 58 | 150 | 415153 | 21099 | 2579 → 0 |
+
+The second attack also produced 1022 kind 14. The reported attack value
+can exceed remaining HP. These independent rolls support the threshold
+at MsgServer `0x43beb3`. They do not establish the exact rate by division.
+
+🟢 **PASSED** — After restoring level 57 in the disconnected test copy,
+the owner logged in with the original Windows 5065 client on the host
+and hovered a respawned Cuckoo. At (444,453) the 1024×768 capture
+shows a white `[Battle Power Bonus: EXP +149%]` line above Cuckoo,
+with no star or low-power warning. The prepared Monster.dat hash matched
+the catalog audit. The private capture is
+`private-validation/server-lab/cuckoo21/hover.png`.
+This confirms the original UI discrepancy on the main baseline.
+The damage samples above came from separate Rust sessions.
+
+### Creature health bar width and color
+
+Docker REA 7.2.0 on the verified Conquer binary traces `0x4b64f3`
+through `0x4b5d53` to `0x4b5a69`. The ordinary creature branch uses
+current HP from `0x4b7cb4` and the maximum from virtual slot `+0x90`.
+The 1014 spawn supplies current HP at wire offset 48. Client `0x4ea441`
+uses the matching Monster.dat MaxLife for capacity. For positive values
+the client draws a centered 50×4 track (ARGB `557F7F7F`) with red fill
+(`FFB80303`) of integer width `50 * HP / MaxLife` before scaling.
+The separate multi-row branch for role type 10 is outside this check.
+
+With 5000 HP and MaxLife 799, the original Cuckoo capture spans
+x=423–734 at y=295–298, consistent with 312 pixels. In the main
+baseline, 349 of 358 name-matched types agree on HP. Four exceed
+the first matching catalog maximum (59, 3035, 7005 and 8317) and
+five fall below it. These are static comparisons of type data.
+
+The rewrite uses the native track, fill and integer truncation for
+ordinary creatures. It deliberately retains the observed HP lower bound
+on capacity and caps the fill at 50 logical pixels to avoid covering
+nearby labels. Unknown capacities keep the existing full living bar.
+Pixel tests cover two scales, zero HP, mismatched and oversized values.
+The Windows GPU replay in `private-validation/rea-bar21/bar.png` used
+a synthetic Cuckoo spawn with 5000 HP at (440,464) in a recorded scene.
+It verifies the bounded fill offline. No server health values changed.
+
+🟢 **PASSED** — Live Windows GPU checks on the isolated Cuckoo server
+at (445,451), map 1002, used level 57 and Battle Power 149. The first
+run showed a fallen Cuckoo without a bar. In the second run the living
+creature had a 50-pixel fill but fractional pose height blended its
+edges, leaving only three fully red rows. The renderer now aligns the
+creature label origin to physical pixels after accounting for scene
+zoom and display scale. Actor positions and picking stay unchanged.
+
+The rebuilt client recorded 711 idle world frames at 1366×768 without
+movement or grants. In private `rea-bar21/live03` captures 13–23,
+Cuckoo's bar spanned x=562–611 and y=265–268 in solid RGB `B80303`.
+Two Pheasant bars also measured 50×4 as their poses changed. This
+checks full bars at default zoom.
+
+### Live creature bars at different scene zoom levels
+
+The temporary partial21 server spawned a passive WaterLord with 30,000
+HP on map 1002. The English client retained MaxLife 60,000. This gave
+a repeatable half-width display without combat. At 200% scene zoom,
+linear texture filtering left a solid red interior of only 48×6 pixels
+in the half bar and 98×6 in the full bar (private zoom02 frame 30).
+Creature nameplates now use nearest-neighbor sampling like the hero
+label. This affects both creature text and its bar, which share one
+texture. Remote players and NPCs retain their previous filtering.
+
+🟢 **PASSED** — The rebuilt Windows client rendered 690 world frames
+at 1366×768 in the isolated session. The table measures contiguous
+RGB `B80303` pixels from `private-validation/rea-bar21/zoom03`.
+
+| Frame | Scene zoom | WaterLord half fill | Pheasant full fill |
+| ---: | ---: | ---: | ---: |
+| 24 | 100% | 25×4 | 50×4 |
+| 28 | 150% | 38×6 | 75×6 |
+| 30 | 200% | 50×8 | 100×8 |
+| 33 | 250% | 63×10 | 125×10 |
+| 36 | 100% | 25×4 | 50×4 |
+
+The check sent wheel messages to the test window. No movement or
+inventory grants occurred. This measures the initial spawn display.
+It did not test HP loss during combat or a monitor DPI change.
+
+### Health changes during live combat
+
+🟢 **PASSED** — A separate Windows GPU run on the disposable hitbar21
+server used WaterLord 415145 with 60,000 HP and the matching catalog
+maximum. A private test build connected on separate loopback ports,
+checked the level 48 fixture's identity, map, position and Battle Power
+200, then sent one normal attack through `Session::attack`. The observer
+logged combat events and HP at label upload. It left the production
+damage calculation and rendering path unchanged.
+
+| Capture | Server event | Floating damage | Displayed HP | Red fill |
+| --- | --- | ---: | ---: | ---: |
+| 12 | Before attack | — | 60,000 | 50×4 |
+| 17 | 1105 skill 5030 | 3,468 | 56,532 | 47×4 |
+| 21 | 1105 skill 5030 | 3,817 | 52,715 | 43×4 |
+| 25 | 1022 kind 2 | 3,329 | 49,386 | 41×4 |
+
+All three visible numbers matched the corresponding target values.
+The three hits accounted for the full 10,614 HP loss. The observed
+widths matched integer division of 50 times remaining HP by 60,000.
+An additional zero-value 1022 kind 2 contributed no damage. The
+private frames and log are in `private-validation/rea-bar21/fight02`.
+This verifies the default zoom at 1366×768. The test did not exercise
+mouse targeting or a killing blow.
+
+### WaterLord killing blow and corpse removal
+
+🟢 **PASSED** — The disposable killbar21 server gave a passive
+WaterLord 2,400 HP while the English catalog retained MaxLife 60,000.
+A private Windows GPU observer issued one normal attack against actor
+415119 from (444,453) in Twin City. The level 48 character had Battle
+Power 200. The server returned 1022 kind 2 with damage 3,131 followed
+by kind 14. HP reached zero and the floating number showed 3,131.
+
+| Time from kind 14 | Server event | Observed presentation |
+| ---: | --- | --- |
+| Before hit | 1014 spawn | Frame 15 shows a 2×4 red fill. |
+| +0.001 s | 1017 flags `0x20` | The bar vanished. The renderer selected DeadLeft (332), then CorpseLeft (333). |
+| +5.869 s | 1017 flags `0x820` | Mesh and name faded. Frame 60 shows the partly transparent corpse with sampled mesh opacity 0.4825. |
+| +9.868 s | 1010 action 132 | The actor was removed. Its mesh had already reached zero opacity. |
+
+The first sampled fade opacity was 0.9821. The first zero sample
+followed 3.724 seconds later, consistent with the 3.75-second fade
+from the status change. Packet times are relative to receipt of the
+death message. The animation samples do not give exact frame boundaries.
+Frames 18 and 25 show no red fill in the WaterLord label region.
+The private log and 116 window crops are in
+`private-validation/rea-bar21/kill01`. The check covers one ordinary
+fall direction. It did not exercise knockback or player revival.
+
 ## Original evidence
 
 REA/rea-agents 7.0.0 inspected the frozen client and supplied server in Docker.
@@ -225,8 +1285,9 @@ death variants and changes direction; 0x4d69f0 handles another special profile.
 The rewrite now uses the ordinary 330 -> 331 sequence with authored durations,
 holds its final pose and rejects late walks on killed actors. Server removal
 still removes the actor. Fade-mask timing is now documented above. Severity-specific
-variants, moving death and complete corpse-removal scheduling remain unverified;
-this is not full death parity.
+variants and moving death were checked further in the December 12 notes
+and the [Pheasant comparison](#pheasant-knockback-comparison). Complete
+corpse-removal scheduling remains unverified.
 Raw dossiers are death-start/flat/finish/flight and monster-death-controller
 logs under private-validation/rea-ui-state.
 
@@ -492,9 +1553,18 @@ standalone sampler. Headless screenshots were inspected for Dragon, Phoenix and
 Tornado geometry; this does not verify final GPU blending, online timing or
 interactive original-client parity.
 All four body variants passed the headless asset check with pickup/hit/cast clips.
-The audit additionally found 20 unresolved role-effect references across three
-names (`tj-s`, `hitlight`, `zf2-e324`); preserve those missing-asset findings rather
-than inventing replacement artwork.
+The December 21 repeat of the [combat audit](tools.md) checked 1,828 effect
+files and 651 skill records. The same 20 references remain unresolved.
+Four Pervade records lack the `tj-s` role effect at +792, twelve Bolt records
+lack `hitlight` at +1120 and four ArrowStorm records lack the
+`sound/zf2-e324` cue at +856. See the [dependency breakdown](dec17-training-siege-services.md).
+The Windows town replay loaded Pheasant and Guard1 with 42 actions each
+and sampled 20 combat effects including Thunder and KOfire01. The three
+standard frames missed all visible output for rainbow, zf2-e250, zf2-e001
+and Thunder. Additional sampling produced a visible preview for each.
+The second replay in `private-validation/ui-review/phase3-town-02` recorded
+37 nontransparent samples across the 20 effects. These are asset checks.
+No replacement artwork or sound was introduced.
 
 Follow-up validation passed 269 workspace tests, Clippy with warnings denied,
 Windows/Linux builds and the MSVC cross-check. The world-UI export checked icon
@@ -555,6 +1625,158 @@ Conclusions (verified for the client; server conclusion limited by unresolved vi
 - Owner request that a hit stop a walk or jump was **not** implemented because the original
   does not do it (owner decision: original wins).
 
+## Cyclone timing during an attack (December 21)
+
+Docker REA 7.2.0 rechecked the frozen 5065 Conquer.exe at `0x4a3891`.
+The three speed flags above share one two-thirds multiplier. On the server,
+MsgServer.exe `0x470f91` → `0x48ce9f` → `0x48cf2e` dispatches sort 6 to
+`0x490294`. Cyclone 1110 level 0 has `step_secs=20` in `cq_magictype`.
+The server controls the timed status (`0x424141`).
+
+The Rust client keeps the attack start and the selected base clip. Both
+the movement lock and pending repeat use current flags, so a speed change
+can shorten or lengthen a pending interval. Completed intervals stay
+complete. This mid-swing rule keeps the client consistent with its pose
+timing. Exact native behavior across a flag transition remains unverified.
+
+Two headless clients connected to an isolated original server on map 1038.
+After natural XP readiness, casting 1110 produced flag `0x800000` for
+19.8 seconds. With a 600 ms test clip and roughly 8 ms polling, the local
+attack lock measured 599 ms before Cyclone, 399 ms during it and 596 ms
+after expiry. This measures client input timing only. Server damage cadence
+and visual animation timing were outside this check.
+
+The renderer, local hit suppression and input fallback also check whether
+the swing had completed when the last speed flag cleared. A change from
+two active speed flags to one keeps the accelerated interval. For a local
+401 or 403 skill received during a swing, the animation uses the preceding
+attack start even on a late frame. The effect packet keeps its own time
+for damage numbers and effects. These are presentation consistency rules.
+Headless tests sample the Phoenix and WideStrike poses at clip boundaries
+and check the final flag transition separately from server hit timing.
+
+A private Windows GPU check sampled seven independent offline scenes using
+body 3 and the repository's 5065 assets. The preview attack clip measured
+957 ms at normal speed and 638 ms with Cyclone. The accelerated poses at
+80, 319 and 574 ms showed the swing advancing. The hero was idle at 638 ms
+and stayed idle when the flag cleared at 797.5 ms. Clearing it during a
+pending swing at 478.5 ms produced the same halfway pose as the normal-speed
+control. The check used synthetic attack timestamps and read the rendered
+frames back from an offscreen target. It does not establish continuous
+playback smoothness, live network timing or the original client's exact
+transition behavior. The corrected captures are in the ignored directory
+`private-validation/server-lab/revive21/poses/final-frame-*.png`.
+
+## Server melee cadence during Cyclone (December 21)
+
+Docker REA 7.2.0 and the isolated test server used the same MsgServer.exe
+(SHA-256 `38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`).
+A 1022 interaction of kind 2 reaches the melee path at `0x477362` from
+`0x476bd8`. The dispatcher and the separate `ProcessAutoAttack` path
+(`0x41d5e2`) call `0x41e013` at `0x477112` and `0x41d614` respectively.
+With an active target, `0x41e013` checks the timer at +0x86c
+against the sum of +0x8b4 and +0x8b8 before calling `0x452254`.
+Timer helper `0x4a5487` advances one interval when due and resets its
+reference time to the current tick when at least two intervals late.
+
+Two headless Rust sessions used adjacent disposable players on map 1038.
+The attacker used the repeat API with a 957 ms test clip and cast level 0
+Cyclone (1110) after natural XP readiness. Both clients logged 1022 results
+by actor and target. The recipient also logged HP. Times below are mean
+intervals between observations within each phase, including zero-damage
+results. The server packets carried timestamp zero, so these are arrival
+times measured on the receiving client.
+
+| Phase | Client swings | Mean swing interval | Received melee results | Mean result interval |
+| --- | ---: | ---: | ---: | ---: |
+| Normal repeat | 15 | 965 ms | 17 | 815 ms |
+| Local repeat cancelled, still adjacent | 0 | — | 344 | 801 ms |
+| Cyclone active for 19.824 s | 31 | 647 ms | 57 | 353 ms |
+| After expiry | 13 | 968 ms | 15 | 781 ms |
+
+Both clients received the same ordered 433 kind-2 damage values for the
+recipient. There were 376 hits for 5 HP each and 57 zeroes. HP fell from
+20,000 to 18,120, exactly matching the sum. The self-targeted kind-21 cast
+carried skill ID 1110 and was excluded from damage. Evidence is in
+`private-validation/server-lab/revive21/cadence/results.txt`.
+
+Local cancellation cleared pending requests while the server continued
+attacking the stationary adjacent target. This check called
+`Session::cancel_attack` directly. It did not test a movement command,
+a target switch or how the original UI signals cancellation. The observed
+arrival rates apply to this fixture. Keep the two-thirds animation rule
+separate from damage and never use these measurements to generate hits.
+
+## Stopping an adjacent melee attack (December 21)
+
+Docker REA 7.2.0 on the frozen 5065 binaries showed Conquer.exe
+`0x4a78af` sending 1022 kind 2 via `0x4be59b`, walk/run 1005 via
+`0x4dcad5`, jump 1010/133 via `0x4c060c` and turn 1010/79 via
+`0x4c0578`. The turn branch (command 11, state 6) sends the actor,
+current coordinates, facing and zero data. MsgServer.exe `0x45d64a`
+case 79 applies the facing at wire offset 20 through virtual slot +0xf0
+and falls through to the broadcast path. The exact internal battle reset
+was not resolved through that virtual call.
+
+Two disposable players on map 1038 remained adjacent throughout the test.
+After one melee request, clearing client chase and sending a local Stop
+plan both left the server battle running. Turning, walking one tile,
+jumping back and running one tile each stopped repeated results. A hit
+could still arrive around the movement update. Two further trials of a
+turn from facing 7 to facing 7 stopped the attack without rotation.
+
+Space uses this observed behavior as a compatibility choice. The original
+Space binding is unverified. After a successful attack write the worker
+records the movement epoch. Explicit disengagement in that epoch queues
+one current-facing turn. A sent step, jump or turn clears the marker.
+Ordinary path stops stay local. The client keeps committed animations and
+continues applying any incoming damage. A sent attack records an attempt,
+so a rejected attack can also lead to one harmless turn on Space.
+
+The two-client melee retest called the Space handler's session method directly.
+After a single attack the observer received one zero-damage result 15 ms
+after stop and then no further results for the rest of the six-second
+window. During repeat, stop preserved the active swing and no more results
+arrived over 7.8 seconds. Neither stop changed HP or facing. Logs are in
+`private-validation/server-lab/revive21/cancel/`.
+
+### Ranged attacks and Space input (December 21)
+
+The original server sold the disposable archer bow 500003 and arrows
+1050001 through Twin City merchants 423 and 5. After equip through 1009/4
+the archer saw slots 4 and 5 with 100 arrows. Two headless sessions on
+map 1038 stayed four tiles apart at (47,64) and (51,64). A single attack
+request produced five 1022 kind-25 results, including one miss. Calling
+`stop_player` left 95 arrows and 19,922 target HP unchanged for 6 seconds.
+A repeating chase produced three more results. Stopping during the swing
+preserved the busy state and left 92 arrows and 19,864 HP unchanged for
+7.8 seconds. The eight results summed to 136 damage. Earlier attempts
+with database-staged items had empty equipment slots and were excluded.
+
+A separate hidden Windows offline test posted Space (VK 0x20, scan 0x39)
+to its own window. The winit key event reached the world keyboard handler
+and cleared held movement, a queued jump, a pending attack and the movement
+goal. This did not exercise physical input or an end-to-end online keypress.
+Private evidence is in `private-validation/server-lab/revive21/bow/`
+(`bowlive.txt` and `key.err`).
+
+In a subsequent visible Windows offline test the owner pressed Space
+in the focused Twin City window and confirmed it closed automatically.
+The private test accepted a non-repeating Space press with winit's
+`is_synthetic` flag clear. It seeded a walkable route, held movement,
+queued jump, pending attack and movement goal before invoking the normal
+keyboard handler. All five cleared. The test exited after logging success
+in `private-validation/server-lab/revive21/physical/check.err`.
+This confirms physical input with staged local state. The online melee
+and bow checks above exercised the session method separately.
+
+Docker REA 7.2.0 on the frozen Conquer.exe identifies the keyboard hook
+at `0x46dec5`. Its shortcut branch excludes virtual keys 0x13 through
+0x24 inclusive. Space therefore falls through to CallNextHookEx at
+`0x46e244`. This establishes the behavior of this hook only. The separate
+DirectInput reader at `0x463944` and the inspected Windows message handlers
+did not establish an original gameplay binding for Space.
+
 ## Active-XP clock: kill extensions (December 12)
 
 REA 7.1.0 (Ghidra 12.2) on Conquer.exe SHA-256 `97ccc327...0a89` (hash verified).
@@ -563,7 +1785,7 @@ analysed for this item; server buff ownership and removal stay authoritative.
 
 | Address | Finding |
 | --- | --- |
-| Client 0x4a9066 (status-flag update, param = new flags) | For 0x40000 (SuperSoldier) or 0x800000 (Tornado/Cyclone) set in the new flags: if not previously set, the kill counter (+0xfec) is zeroed; then start (+0xfe4) = now and anchor (+0xfe0) = extra-seconds(+0xe30)*1000 + now, immediately clamped to `now` when it is not in the past (so the anchor starts at now). When both bits clear, the kill total is shown as a system message. 0x4a8fe4 (action 139) runs only on the transition off. |
+| Client 0x4a9066 (status-flag update, param = new flags) | For 0x40000 (SuperSoldier) or 0x800000 (Tornado/Cyclone) set in the new flags, a newly set bit resets the kill counter (+0xfec). Start (+0xfe4) = now and anchor (+0xfe0) = extra-seconds(+0xe30)*1000 + now, immediately clamped to `now` when it is not in the past. A falling Cyclone bit with a nonzero count sends digits to the HUD. See the December 21 correction below. |
 | Client 0x4a8a52 (HUD draw) | Active bar: remaining = (anchor - now) + 20000 ms over a 20000 ms bar (0x4db4ab); XpBlock icons (35 px apart, one per remaining extra second, +0xe30 = 1..3) are drawn before it. The ready-state bar uses a separate clock (+0xfd0 via 0x4db40c). |
 | Client 0x4a8e8c (hero kill hook) | If status 0x40000: kill counter++, per-creature-type tally, anchor += 800. Else if 0x800000: same with anchor += 1000. Else (no XP buff) only the tally/counter-without-XP path runs and the anchor is untouched. The anchor is then clamped: if `now <= anchor` it is set to `now`. Net effect: each kill refills the bar by 0.8 s / 1.0 s, never beyond a full window. |
 | Client 0x4be685 (1022 receiver), kind 14 branch, call at 0x4beaf5 | Only caller of 0x4a8e8c. Runs when the interaction's actor (wire 8) is the hero and the victim (wire 12) id is in (400000, 500000) or (500000, 600000); passes the victim's creature type and count 1. |
@@ -575,9 +1797,230 @@ original's active indicator is the 3D effect `KOfire01` moving along the bottom 
 which is now rendered (see "Active-XP indicator `KOfire01`" below). Unit test:
 `hero_kills_refill_the_active_xp_bar_by_the_native_amount_and_clamp_at_full`.
 
-Remaining gaps: the extra-seconds source is resolved below; per-creature kill tallies and the system
-message on buff end are not implemented; live timing against a server is unverified;
-whether the server also extends the buff on kills was not analysed.
+Per-creature kill tallies remain unimplemented. The extra-seconds source is resolved below.
+
+### Cyclone expiry and live Windows verification (December 21)
+
+Docker REA 7.2.0 on the frozen Conquer.exe (`97ccc327…0a89`) shows two distinct
+paths in 0x4a9066. The call to 0x4a8fe4 is guarded by a newly set XP bit.
+When Cyclone clears with a positive count, the client formats +0xfec with
+`%d` (0x55c4ac) and calls 0x4dc1c7. That function loads a `CountK%c` effect
+for each decimal digit. For example, `ini/3DEffect.ini` maps CountK1 to
+texture 8023 and `ini/3DTexture.ini` maps 8023 to `c3/effect/CountR/CountR1.dds`.
+The earlier claim that this call posts a system message was incorrect.
+
+Two isolated sessions used the Windows Rust renderer and the supplied MsgServer.exe
+(`38c676e1…8351`). A private test driver waited for natural charge 100 and
+attribute 26 bit `0x10`, then invoked the normal cast path for level 0 Cyclone
+(1110). Both sessions received interaction kind 21 and a self spell result.
+Charge fell to zero and bit `0x800000` replaced the ready bit. Times below are
+sampled client observations relative to each run, in milliseconds.
+
+| Run | Ready | Active | Cleared | Observed display |
+| --- | ---: | ---: | ---: | --- |
+| Town, no hero kill | 293503 | 297624 | 317372 | Green ready bar and XP tray, then moving fire, overhead 00 and red zero |
+| Map 1038, one Pheasant kill | 297002 | 301124 | 321680 | Overhead 01 and red one, then a floating red one above the normal counter |
+
+In the second run the driver requested one attack. MsgServer returned kind 2
+and 1022 kind 14 with hero actor, target 415145 and value 65537. Between
+305205 and 305287 ms the elapsed display clock went from 4109 to 3190 ms,
+consistent with a one-second refill. On status clear the XP count fell from
+one to zero and the normal count rose from zero to one. The observed active
+windows (19.748 and 20.556 seconds) alone cannot establish the server's
+extension rule. Neither run observed attribute 22. Manual selection, Superman
+and side-by-side original-client appearance remain unchecked in these runs.
+Private traces and frames are under `private-validation/rea-bar21/xp-live01`
+and `xp-live02`.
+
+### Superman and the KO leaderboard (December 21)
+
+Docker REA 7.2.0 on the same MsgServer.exe (`38c676e1…8351`) connects
+the leaderboard to the extra seconds shown by the client.
+
+* The server loads up to 100 rows from `cq_superman` ordered by descending
+  `number`. At 0x49e9a4 it looks up the character ID in 24-byte rows and
+  passes the zero-based index to 0x49e443.
+* 0x49e9e4 distributes the character ID and bonus as two 32-bit fields in
+  internal message 0x3f6. The `KERNEL_SUPERMANLIST` branch in 0x407ad4
+  looks up the user and calls 0x42341f at 0x40839a. The setter stores the
+  bonus at user+0x600 and calls 0x4151f4 with attribute 22.
+* In the timed status path at 0x490294, internal values 0x2000 and 0x40000
+  take the extra duration from owner+0x600 (read at 0x490499) before
+  0x424141. Keep these internal values separate from the client's status bits.
+
+| KO rank | Extra seconds | Common.Ani XpBlock art |
+| --- | ---: | --- |
+| 1–3 | 3 | Frame2 red |
+| 4–50 | 2 | Frame1 blue |
+| 51–100 | 1 | Frame0 green |
+
+The Windows observer used level 0 Superman (1025) on map 1038. The unranked
+character received no attribute 22. Natural readiness appeared at 297003 ms,
+status 26 bit `0x40000` at 301314 ms and clear at 321921 ms. The server
+returned kind 21 and a self spell result for 1025. After one attack it returned
+kind 2 and kind 14 with value 65537 for Pheasant 415145. Between 305362 and
+305457 ms the elapsed display clock fell from 4094 to 3389 ms, an 800 ms
+refill including the 95 ms between samples. On clear the single XP kill
+transferred to the normal total. Only the opening frame was saved in
+`private-validation/rea-bar21/xp-live03`, so these observations rely on logs.
+
+The second lab used a temporary score of 1262 above the existing maximum
+of 1261. Its first world snapshot already included attribute 22 = 3, before
+the first charge update. The client reads the server value directly.
+The regression `ranked_superman_keeps_the_block_clock_and_transfers_a_kill_once_on_server_clear`
+also exercises a repeated clear and checks that the rank bonus persists.
+
+In `xp-live04`, the ranked character became ready at 296502 ms and active
+at 300647 ms. The same Pheasant kill registered at 304917 ms. The server
+cleared the status at 324251 ms with attribute 22 still at 3. The observed
+window was 23.604 s versus 20.607 s unranked. Both runs included one kill.
+Frames 26, 29, 32 and 36 showed three, two, one and zero red blocks. Only
+the three-second tier was exercised against the server.
+
+**Earlier layout experiment.** Frame 26 at 1366×768 showed the blocks obscuring
+the red KO suffix. Conquer.exe 0x4a8a52 places the row at screen height
+minus 140, with 35 px between blocks. Its 0x4db83d uses 3D counter effects.
+The first workaround raised the counter 8 px clear of the blocks. The
+original-client comparison below supersedes that workaround.
+
+The interim Windows run (`xp-live05`, 1366×768) showed the full KO suffix
+above three blocks in frame 26 and above two after the first kill in frame 29.
+The server credited four kills, three before the driver's logged attack, so
+this run is separate from the one-kill duration comparison. On status clear
+the normal count became four and the rank bonus remained three.
+
+### Original Windows Superman recording and zoom (December 21)
+
+The original client ran directly on the host with a disposable first-place
+character on map 1038. Private evidence under `private-validation/rea-bar21`
+includes the owner's 53 s recording (`owner-ko21`, 30 fps) and window frames
+(`origko21early` and `origko21`, 1024×768). Approximate recording times:
+
+* 00:05–00:09 — XP tray, Superman selection and a red overhead 00. The
+  normal total before the cast was eight. Early window frames 45 and 50
+  show the tooltip and the blocks behind the lower counter.
+* 00:15–00:27 — three kills, smoke as corpses disappear, and two more
+  kills. Early frame 70 shows the green soul trail near the hero.
+* 00:29–00:33 — zoom enlarged the overhead digits and damage. The KO emblem
+  stayed near its original screen position. The lower counter and fire
+  disappeared from the zoomed view and returned after zooming out.
+* Around 00:39 the red six floated over the normal total of 14. A second
+  XP tray and activation are visible near the end.
+
+REA 7.2.0 on Conquer.exe (`97ccc327…0a89`), 0x4a8a52, draws the blocks
+before 0x4db83d. The Rust HUD now follows that order at height minus 140.
+At 0x4b79b0 the client draws the Common.Ani KO bitmap at two thirds size
+and passes a separate point to 0x4e07be for the digits. The bitmap starts
+four thirds of its scaled width left of the hero and is centered 140 px
+above the standing anchor. The digit point is two scaled emblem widths
+to the right of the bitmap origin. The observed digit center sits about
+11 px above that point. The renderer uses this measured offset and scales
+the digit run about the hero. See
+`ko_zoom_scales_the_digits_around_the_hero_and_keeps_the_emblem_fixed`.
+
+The subsequent Windows Rust run (`xp-live06`, 1366×768, original server)
+used the same rank bonus. Frame 28 shows the block row behind the lower KO
+symbol. Frame 49 shows the first kill at normal zoom. The observer applied
+2× zoom at 309205 ms and frame 62 shows the larger, higher red 01 with
+the emblem still in place. The server cleared the status with normal total
+one. The lower counter and fire still stayed visible at 2× in that build.
+The windows differed in width, and the original recording does not provide
+a numeric zoom factor.
+
+### Scene zoom for the lower active KO counter and fire
+
+In the original recording at roughly 00:29–00:33 the lower counter and
+fire leave the viewport while the enlarged overhead count advances from
+05 to 06. Both lower effects reappear on zoom-out during the same cast.
+Docker REA 7.2.0 on the same frozen Conquer.exe confirms that 0x4db4ec
+passes the fire point through 0x48129c and 0x481b65. The active counter
+uses a separate 3D effect at 0x4db83d. Applying scene magnification to both
+effects around the projected hero is an inference from those paths and
+the recording. Exact intermediate scales and edge clipping are unmeasured.
+
+The renderer now applies the world vertex transform to each of those two
+draw ranges, preserving their draw order. Viewport clipping handles partial
+and full disappearance. The XP blocks, toolbar, and overhead bitmap retain
+their screen positions. Overhead digits already have a separate transform.
+Only presentation changes. MsgServer status 26, the kill count and the
+running fire clock continue independently of zoom. The regression is
+`active_ko_and_fire_leave_the_view_at_double_zoom_without_moving_the_hud`.
+
+Verified in the Windows client against the isolated original server on map
+1038 (`private-validation/rea-bar21/xp-live07`, 1366×768). The test driver
+cast Superman after natural readiness. The server credited one Pheasant
+kill. Frame 52 shows the red one and fire before zoom. At 309203 ms the
+driver set 2× zoom. In frame 62 both lower effects were out of view while
+the overhead 01 enlarged and the footer stayed fixed. After restoring 1×
+at 314245 ms, frame 77 showed the same count and the flame farther right.
+The normal total was one after expiry. The driver used renderer zoom
+commands, so this check did not exercise physical wheel input.
+
+### Monster soul flight and arrival (December 21)
+
+The original Windows reference shows a green tail near the killer
+(`origko21early` frame 70) and a green glow near 00:27 of the owner recording.
+On frozen Conquer.exe (`97ccc327…0a89`), Docker REA 7.2.0 shows 0x491d78
+creating the effect object. Playback 99 at 0x491eeb raises it by
+`floor(100 * elapsed_ms / 1500)` pixels over the victim before homing.
+0x4920a9–0x49212a computes speed from seconds since the rise ended
+(`100 + 300 * seconds`, converted to integer) and passes the time since
+the previous update separately to 0x491a08. The helper advances toward
+the current target and snaps on arrival. The target point gets +50 in Y
+while the effect retains the 100 px lift. Arrival at the hero requests
+`GreenGlow`. The server supplies the 1022 kind 14 attacker and victim
+identities. Flight and glow are presentation only, with no XP grant.
+
+Rust keeps the last 13 positions per soul, advances toward the current
+killer and records arrival once. It uses a 32 ms sampling step and retains
+fractional coordinates between steps. These are approximations to the
+original per-frame integer movement. A delayed update uses the latest
+available target for catch-up. The 32-flight cap, six-second stale cutoff
+and 800 ms glow window bound the work and lifetime. The regression
+`monster_kill_launches_rising_and_homing_soul_then_green_glow` covers
+the rise, turn, trail history, repeated draw time and one-way arrival.
+
+Live Windows verification on map 1038 without an active XP skill
+(`private-validation/rea-bar21/soul-flight01`) recorded 1022 kind 14 for
+the hero killing Pheasant 415145. Frame 14 and the observer at 12869 ms
+show the orb at the top of its rise (offset 0, −100). At 13091 ms the
+head was at (12.2, −74.8) while the oldest sample remained at (0, −89).
+The first observed GreenGlow was at 13345 ms and frame 20 shows the green
+overlay on the hero. The character stood still during this kill. Turning
+toward a moving character is covered by the regression. The nearby actors
+obscured part of the trail, so its exact brightness is unverified.
+
+### Corpse fade and four visibility boundaries (December 21)
+
+Docker REA 7.2.0 on frozen Conquer.exe confirms that 0x482396 returns
+in range only if both absolute tile differences are below 0x13.
+0x488258 checks positive hero coordinates before applying the helper.
+The server's separate removal path is covered at 0x47ae4c and 0x4790f1
+above. The following observations use the Windows Rust client with the
+original server and passive Pheasants in an isolated map 1038 fixture.
+
+The 1022 death for 415145 at (74,70) arrived at trace time 15.516 s.
+Status 26 was 0x20 at 15.520 s and 0x820 at 21.273 s. The observer
+sampled opacity 0.990, 0.429 and zero at 37, 2137 and 3838 ms after fade
+onset. The record remained present at zero opacity until 1010/132 at
+25.252 s. Frames 11, 22 and 26 show the body and name fading while the
+LargeCPCard stays visible. A live replacement at (74,70) had ID 417244.
+
+The driver walked from (75,70) along each axis and back. The table lists
+hero tiles from session snapshots. Each returning creature kept its ID.
+
+| Pheasant | Spawn | Present at 18 | Absent at 19 | Present again |
+| --- | --- | --- | --- | --- |
+| 415146 | (58,70) | (76,70) | (77,70) | (76,70) |
+| 415147 | (75,53) | (75,71) | (75,72) | (75,71) |
+| 415148 | (92,70) | (74,70) | (73,70) | (74,70) |
+| 415149 | (75,87) | (75,69) | (75,68) | (75,69) |
+
+The live boundary crossings used living creatures. The regression
+`fading_creature_leaves_at_nineteen_cells_and_needs_a_new_spawn_to_return`
+also checks a fading creature at a diagonal (18,18) offset, duplicate
+spawn refresh, all four edges and re-entry with a fresh server spawn.
+Private samples and frames are in `private-validation/rea-bar21/range01`.
 
 ## Attack reach (December 12)
 
@@ -649,6 +2092,41 @@ victim's max life, the native random rolls, the 340+ clips and obstacle stops), 
 5/6/7 (their trigger was not found), the per-attacker `DieDelay` (resolved later on
 December 12: see "Kill delay" below), the local hero's revive pose and `bless` effect, monster/NPC death sounds, and
 any live comparison. Corpse removal remains purely server 132.
+
+### Player corpse orientation (December 20)
+
+Docker REA 7.2.0 recheck on Conquer.exe
+`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`
+and MsgServer.exe
+`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`.
+MsgServer 0x476bd8 resolves actor and target in the 32-byte 1022
+interaction (IDs at +8 and +12, kind at +20). Conquer 0x4be685
+handles kind 14 by copying the victim's current facing (role +0xa0)
+into command 27 at +0x14. It also computes the relative fall direction
+via 0x4b53fc. The ordinary 0x4d68c6 action pairs above use that relative
+direction. Both the heading and the clip selection matter.
+
+In the two-client 1038 fixture the victim at (50,64) attacked the player
+at (51,63) before being killed. The observer retained the turn toward
+the target. The local swing temporarily turned the model, then fell back
+to movement facing 0. The two clients rendered different corpse poses.
+On received melee and ranged results (2 and 25), the rewrite now turns
+the local actor toward a known target using the same direction calculation
+as observers. The interaction coordinates can be the attacker's tile.
+This queues no movement or facing packet. Both render paths keep the
+victim's heading captured with the fall through the grounded phase.
+Ghost movement and revival use current facing again.
+
+In the muted Windows rerun, both clients reported facing 5 after the
+victim's attack and at death. Paired GPU captures showed the same
+horizontal corpse with the head to the left. The ghost then walked to
+(48,65) with facing 1 in both sessions. Revival moved the victim to
+6001 (30,76), restored 93 HP and cleared flags. The observer on 1038
+lost sight of the victim. This verifies the scripted melee case against
+the supplied server. It does not establish original-client pixel parity
+or synchronized playback timing. The first ghost capture showed the
+local model still changing appearance while the observer already saw
+the ghost. Later captures showed both ghost models.
 
 ## Projectile spells, playback 2 (December 12)
 
@@ -770,8 +2248,9 @@ pickers directly, without sending gameplay requests.
 In the isolated game18 lab the test character's staged cq_magic
 rows for 10173, 10182 and 10183 did not appear in its learned list
 on either admission. The second run received the control skill 1045.
-The client rejected the unlearned casts locally. Live Rocket reception
-and manual targeting of moving actors during shake remain unverified.
+The client rejected the unlearned casts locally. The December 22 monster
+test below verified live reception. Manual targeting of moving actors
+during shake remains unverified.
 
 ### Moving actor selection
 
@@ -806,7 +2285,9 @@ This tested the picker directly and sent no packets.
 Rechecked the frozen hashes listed in [PK and chat](pk-chat.md). Reused
 Docker REA 7.1.0 for Conquer 0x478bb2 and 0x4c96c1, with a new 7.2.0
 decompilation of 0x4b7885. MagicType.dat record+36 selects ground (4),
-explicit actor (1, including Cure's portrait path), self (2), or fallback.
+explicit actor (1, including Cure), self (2), or fallback.
+Only [eligible sort 6 skills](sash-training-combat.md#team-targeting-and-rapidfire)
+use the team portrait lookup.
 Only fallback adds picker mask 4 when record+24 equals 1 (Thunder, Fire,
 Tornado), or 8 otherwise. Revive and Pray also add mask 2 for fallen roles.
 
@@ -843,8 +2324,8 @@ use playback 0 (2), 1 (460), 2 (39) and 3 (156); **no record uses 98 or 99**.
 | --- | --- |
 | Client 0x491e6e | Playback 0 matches no case and returns 1, so the spell object ends at once with no effect, action or sound. The two such records are 1210 Disguise (sort 19) and 1230 Strike (sort 16). |
 | Client 0x491eeb (playback 99) | Creates one effect from a fixed string at the caster, rises it for 1500 ms, then flies it to the target with the 0x491a08 speed law; on arrival at the hero it plays role effect `GreenGlow`, calls 0x4a8d65(hero, 1) and posts UI message 0x40f. Unreachable from any MagicType record. |
-| Client 0x4a251b (playback 98) | Waits 800 ms plus a delay, then builds an object from a role-data row (names copied from the row, scale from the row) and flies it from the caster to the target position. Unreachable from any MagicType record. |
-| Client 0x4e6e34 (1105 receiver) | Returns before any presentation when record byte +75 has bit 0x10 (only 9000 Intensify, cast action 630). Cast action 800 (8000 RapidFire) posts action 620 on the caster and creates `level + 2` objects 150 ms apart carrying `total / (level + 2)` of the first target's damage, the last holding the remainder; 801 (Scatter) and the rest use action 401 and one object. Playback 3 builds a terrain object (0x492686), the others a role/projectile object (0x491d78) and add every target (0x491e34). |
+| Client 0x4a251b (playback 98) | Waits 800 ms plus a delay, then builds an object from a role-data row (names copied from the row, scale from the row) and flies it from the caster to the target position. RapidFire selects this at runtime. |
+| Client 0x4e6e34 (1105 receiver) | Returns before any presentation when record byte +75 has bit 0x10 (only 9000 Intensify, cast action 630). Cast action 800 (8000 RapidFire) posts action 620 on the caster and creates `level + 2` objects 150 ms apart carrying `total / (level + 2)` of the first target's damage, the last holding the remainder. Action 801 (Scatter) posts 401 and creates one playback-98 arrow per target. Both branches return before generic playback 3 builds a terrain object (0x492686). |
 | Client 0x4921e2 (playback 1) | Uses record+792/856 for the caster, record+1116 as the target-effect delay and record+1580 for the reaction delay; it never reads record+468. |
 | Client 0x4c46fc | The skill-learn update plays the role-data `learn` effect and sound for skill*100+level; it is not the intone effect. |
 
@@ -852,7 +2333,7 @@ Implemented: `shows_presentation` suppresses role effects, the terrain/projectil
 the hit reaction and the cast pose for playback-0 and flag-0x10 records, and
 `volley`/`Scene::spell_numbers` split RapidFire's floating numbers over level+2 hits at
 150 ms. `audit-combat-assets` now reports all 651 records as role 455, terrain 155,
-projectile 39 and none 2, with 98/99 recorded as unreachable. Tests:
+projectile 39 and none 2, with no direct 98/99 records. Tests:
 `playback_zero_and_flagged_records_have_no_presentation` and
 `volleys_split_damage_over_level_plus_two_hits_with_the_remainder_last`.
 
@@ -861,10 +2342,663 @@ projectile 39 and none 2, with 98/99 recorded as unreachable. Tests:
 playback handlers, the 1105 receiver or the learn update reads that field, neither binary
 contains an "Intone" string, and a literal search for the offset found nothing. Where the
 original plays it (likely a hero-side cast-start or server-sent role effect) is unknown, so
-no intone presentation was added. The 150 ms RapidFire spacing assumes the fourth argument
-of 0x4a234f is a millisecond start delay (hypothesis); sub-object visuals other than the
-damage numbers were not reproduced; the 98/99 handlers need a trigger that was not
-found, so they are documented but not implemented. No live comparison was made.
+no intone presentation was added.
+
+### Phase 3.1 bow comparison
+
+December 22, 2026. Times are milliseconds from receipt of the result on
+each client. The table separates scheduled presentation from sampled frames.
+For the follow-up measurements see the [paired sessions](#paired-windows-sessions-on-bowpair22).
+Request kinds come from the rewrite's 1022 builders in
+[combat.rs](../crates/sandbox-net/src/combat.rs). A request alone establishes
+neither a hit nor an HP change.
+
+| Stage | RapidFire level 2 | Scatter level 0 | Normal arrow |
+|---|---|---|---|
+| Request | 1022 kind 21, skill 8000, [47,64] to [51,64] | 1022 kind 21, skill 8001 | 1022 kind 25, bow 500003 and arrows 1050001 in bolt01 |
+| Server result and HP | One 1105 target row for 7, HP 8096 → 8089 | bowpair22 first 1105 row for 10, HP 20000 → 19990 | Five kind-25 results 0, 0, 0, 7, 0, HP 8096 → 8089 |
+| Swing | Native 620 resolves to isolated ground 401 | Cast action 801 selects 401 | Ground bow 401 is the isolated control. Swing timestamps pending |
+| Projectile | Playback 98, four launches at 800, 950, 1100, 1250. mesh22 sampled all four windows | One playback-98 arrow per row, simultaneous launch at 800 | One playback-98 arrow per shot, launch at 800 |
+| First and last impact | Scheduled 874 and 1324 with 150 spacing | Each flight uses its own distance. Four- and eight-tile controls arrive at 874 and 963 | Four-tile control arrives at 874 |
+| Numbers | 1, 1, 1, 4 at 1174, 1324, 1474, 1624 | Full row values 300 after each impact | 300 after impact including misses |
+| Sound | cast22 submitted bow01.wav once, device closed | One remote bow01.wav per cast in flightb | ActionSound 500.401 maps to bow01.wav. Five remote submissions in flightb |
+
+Sources include [playback 98](#rapidfire-and-area-spell-verification-december-22),
+[the isolated swing and corrected target](#rapidfire-draw-scale-and-swing-sound)
+and [bolt22](#ranged-hits-and-spell-number-timing-december-22). The supplied
+MagicType.dat row for (8001, 0) has sort 4, playback 3 at +140, action 801
+at +144, fire-bomb at +1120 and zero delays at +1116 and +1580. The
+earlier implementation incorrectly applied the generic terrain path to
+that record. The native action branch overrides it.
+
+The [actor regression](../crates/sandbox/src/tests/actors/effects.rs)
+`late_rapid_fire_and_scatter_keep_distinct_impact_clocks` first polls
+10 ms after the fourth impact. Only that pulse interrupts movement,
+the stop ends relative to impact, and polling twice gives no second stop.
+At 1630 ms all four digits overlap. The Scatter control uses synthetic
+values 7 and 2 at different distances and checks separate number clocks
+after movement and target loss. It requires the supplied 5065 assets.
+
+[Drawing](../crates/sandbox/src/renderer/combat_draws.rs) skips missing
+remote actors for attached effects and digits. Fixed flight positions
+survive independently. Check re-entry for stale hits, including reuse of
+the same ID while an event is still active. Ghost/revival tests cover a
+different transition.
+
+#### Normal and Scatter arrow correction
+
+Docker REA 7.2.0 confirmed the following callers of Conquer.exe
+`0x4a234f` on the frozen 97ccc3276d46 build.
+
+* The normal shot send paths at 0x4a78af and 0x4dff62 create an arrow
+  after writing 1022 kind 25. The receiver at 0x4be685 has calls at
+  0x4bf322 and 0x4bf3cf and a local suppression branch. The response
+  attaches target +12, value +24 and extra +28 through 0x491e34.
+* In 0x4e6e34, action 801 (0x321) posts 401, then 0x4e72c0 creates an
+  arrow with zero additional delay for each 1105 row. The count is at
+  +16 and the 12-byte rows start at +20. Each receives its own target,
+  value and extra via 0x491e34. This branch returns before 0x492686.
+  RapidFire uses the separate call at 0x4e720f.
+* 0x4a23c8 sets playback 98, ammunition +0x44 and extra delay +0x48.
+  0x4a251b waits 800 ms plus that delay and queues digits on arrival
+  with 300 ms and spread 30. The [mesh and ammunition lookup](#rapidfire-attachments-and-audio)
+  supplies the trail and target effect. Generic Scatter fire-bomb and
+  bow1.wav cues no longer play.
+* Frozen MsgServer.exe 38c676e1db7e handles 1022 kinds 25 and 21 at
+  0x476bd8. Kind 25 reaches 0x477362 with server position validation.
+  The 1105 builders at 0x477506, 0x477592 and 0x47766d supply the spell
+  results. The rewrite keeps HP and inventory updates on the server clock.
+
+The rewrite snapshots visible positions during first presentation and
+uses the existing 1600 px/s estimate and 25 px initial offset with the
+[archer's lift](#airborne-archers-december-22). A missing endpoint yields no invented trajectory.
+Local normal shots start on write. Pairing a result with the last unmatched
+write for that actor and target is a compatibility choice. Subsequent
+server repeats get independent flights. A write alone grants no hit.
+
+The kind 25 local animation previously stopped after the first write
+while subsequent results still launched arrows. Both the worker and
+arrow renderer now look up the last matching normal shot in the event
+history. A result following a result starts another swing and sound
+even if the previous clip has a few frames left. The first reply after
+a write uses that write's swing. This compatibility rule applies to
+hits and misses on the ground and with Fly. Repeats neither send a new
+request nor renew the movement lock or block a queued jump.
+
+On isolated run93c the Windows archer fired at a WaterLord while
+flying, continued through expiry and requested another ground shot.
+The renderer logged the action and normalized progress on every
+attacking frame. From the first write onward, counting the first
+sample and each progress reset gave 31 airborne swings and 21 ground
+swings for 31 and 21 respective kind 25 results, including two misses
+in flight and one on the ground. Two writes paired with their first
+replies and 50 repeats started independent swings. PlayBeta saw 520
+and then ground swings. Some first samples were already partway
+through the clip, so this establishes swing counts, not continuous
+frame delivery. Private traces are in `ui-review/fps92/*93c.err`.
+
+### Bow frame pacing (December 22)
+
+Run94b repeated the run93c sequence with the same instrumented Windows
+executable and no concurrent project builds. Both clients used 1366×768,
+a 144 FPS limit and VSync off. On map 1038 the archer at (47,64) equipped
+500009 and 1050001, cast Fly at second 18 and requested normal attacks
+at seconds 27 and 68. The observer stood at (51,64). The first attempt
+on run94 had no matching target at second 27 and only 11 ground results,
+so it is excluded from this comparison.
+
+| Run and view | Intervals | Median ms | p99 ms | Max ms | Over 50 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 93c archer | 5372 | 7.95 | 45.86 | 748.69 | 27 |
+| 94b archer | 6728 | 7.02 | 32.67 | 82.02 | 3 |
+| 93c observer | 6621 | 6.96 | 37.62 | 235.83 | 28 |
+| 94b observer | 7265 | 6.96 | 17.29 | 57.79 | 1 |
+
+For each private `ui-review/fps92/{attacker,observer}{93c,94b}.err`,
+subtract consecutive PRESENT microsecond timestamps with both endpoints
+inside seconds 27–79. Sort the differences and take the nearest integer
+index to 0.50 or 0.99 times the count, starting at index zero. These are
+client frame intervals. The trace does not measure monitor scanout.
+
+Run94b logged 52 results and 52 animation starts. There were 31 at
+height 100, one at height 10 during descent (event 36, a miss using
+AttackFourth after status removal) and 20 at ground level. The latest
+first rendered sample of any swing was 3.97% through the clip versus
+57.30% on run93c. The remaining archer gaps over 50 ms began at 30.264,
+39.009 and 57.004 seconds. None coincided with a screenshot request.
+The earlier run overlapped Docker verification. Other machine load and
+cache state were uncontrolled, so these two runs cannot attribute stalls
+to a specific process or establish sustained 144 FPS.
+
+Remote normal shots and Scatter start on receipt. The local timing origin
+therefore differs from receipt in the table above.
+
+**Corrected online run.** In bowframes22, PlayAlpha at [47,67] used
+500003 and 1050001 against PlayBeta at [55,64] and two WaterLords.
+Both clients received Scatter rows 1/10/1 then 1/9/1. Each cast showed
+three distinct flight paths with no generic spell cues. Normal kind 25
+then returned 20, 19, 19, 19, 20 on both clients. HP fell from 19724
+to 19608. The remote side submitted seven bow01.wav swings in total.
+The probes disabled keyboard and mouse input and kept audio output closed.
+The attacker and observer JPEGs `flighta-frames/2605839108.jpg` and
+`flightb-frames/2605839124.jpg` show the Scatter launch.
+`flighta-frames/2605850705.jpg` shows a normal arrow between the players.
+Exact release timing relative to original-client frames and audible onset
+remain unmeasured.
+
+#### Paired GPU captures on bowframes22
+
+December 22, 2026. Two Windows GNU debug probes from the 8fec1c5 working
+tree used the client's game-only screenshot path at 1366×768. The frozen
+7,780-file baseline matched de4f88225d9a and the SQL-first preparation
+verified 1,173 base files. The isolated map 1038 fixture used PlayAlpha
+at [47,64], PlayBeta at [51,64] and two passive type 8500 WaterLords
+at [52,62] and [52,66]. Raw logs and JPEGs are under
+`private-validation/server-lab/bowframes22`. Suffix a denotes the archer,
+b the target. Ages below are sampled at redraw before rendering. File
+names reflect asynchronous saves. Both audio devices stayed closed.
+
+**Before the arrow correction.** The archer waited until both monsters and the
+player appeared in the session snapshot. Both clients received a single
+8001 result with rows (415150, 1), (4983957, 9), (415151, 1) in that
+order. The target's HP changed from 20000 to 19991. The next login
+showed both monster IDs with 59999 HP, down from 60000. Both clients
+queued three spell cues. A second attempt 25 ms after the first was
+rejected locally during recovery. There was no second 1105 result.
+
+| Private frame | Sample age | What the image shows |
+|---|---|---|
+| tripa-frames/2605018964.jpg | 270 ms | Archer in bow pose, orange impact over PlayBeta and all three digits |
+| tripb-frames/2605019048.jpg | 257 ms | Yellow local 9 and two pale ones. No matching orange burst in this sample |
+| tripa-frames/2605024247.jpg | 489 ms | Normal shot for 19, with both WaterLords visible |
+
+The monster models are absent from both early Scatter frames even though
+their digits are visible. The cast followed their first appearance in
+the archer snapshot immediately. Asset readiness and the differing burst
+need a repeat with the models already visible. These images establish
+neither the first visible frame nor original-client parity.
+
+**Leaving range.** Both clients then saw seven kind-25 results, three
+19s and four 20s, leaving 19854 HP. RapidFire dealt 41 once. PlayBeta
+jumped to [66,64], 19 tiles from PlayAlpha. The attacker no longer had
+the target at result age 224 ms. The number queue contained 10, 10, 10,
+11 at 1651 ms but none reached the remote digit draw path. The attacker
+frame `tripa-frames/2605072219.jpg` shows neither PlayBeta nor its digits.
+The first attempted return did not move PlayBeta. The next login confirmed
+[66,64] and 19813 HP.
+
+**Same-scene return before the correction.** In `return`, additional
+movement and Scatter inputs occurred outside the scheduled probe steps.
+Use only the isolated RapidFire interval for the range observation.
+With PlayAlpha at [47,67], PlayBeta moved from [55,64] to [66,64].
+The attacker lost ID 4983957 at result age 219 ms. The target was still
+stunned after landing at 1255 ms and requested a step back at 2065 ms.
+At age 2272 ms on the attacker, the same ID was back at [65,64].
+Four aging tens reached the draw path there. HP fell once, 19764 → 19724.
+The [Phase 3 follow-up](#phase-3-paired-checks) addresses this stale queue.
+
+### Phase 3 paired checks
+
+December 22, 2026. The disposable SQL-first lab `phase3all22` used the
+verified 5065 inputs and five new characters. These are headless Windows
+sessions against the supplied server. Times below are elapsed milliseconds
+in each probe, sampled after processing packets. The private lab directory
+contains the setup, drivers and logs. No shared character was used.
+
+**Arrows.** In the frozen Conquer.exe, playback 98 at 0x4a251b resolves
+both roles via 0x4c95e5 at arrival before calling 0x4d47b6 with delay 300
+and spread 30. A missing target cannot receive that queued number. The
+rewrite now tracks the beginning of continuous visibility through movement
+and spawn refreshes. A returning target skips older arrow hits, target
+effects and digits. This is a target-side correction. The regression uses
+the four-tile control above, returning at 1100 ms (last two arrows only)
+and 2272 ms (none). The earlier GPU capture used a different distance.
+Repeat the bowframes22 crossing to compare the corrected frames. Original
+audio onset and synchronized release frames still need a reference recording.
+
+**Repeat and chase.** In `chase.txt` the attacker started at [47,64] on
+1038. The target ran from x=51 to 54 during pursuit. On the restricted
+walk grid the attacker reached x=53. Both saw eight 20-point hits, HP
+492 → 332. Stopping at 23011 left five seconds without another hit.
+In `town.txt` three repeat writes at 11136, 12067 and 13036 preceded
+the target moving to x=56 at 13511. No more writes appeared until an
+explicit new chase reached x=55 (write 19847). The 957 ms clip was a
+probe input. This run used unarmed attacks. Use the separate progress21
+weapon evidence and the Cyclone, passive swing and stall regressions below
+when comparing a filmed weapon run.
+
+**XP.** In `xp.txt` the ranked warrior had attribute 22 = 3 and the
+unranked Trojan had no 22. Both received each other's 1105. Both counters
+stayed zero across both cycles. Cyclone's ready flag arrived while charge
+still read 90 both times, before the 100 update.
+
+| Skill | Ready | Active | Cleared | Duration |
+| --- | ---: | ---: | ---: | ---: |
+| Superman 1025 | 294179 | 294261 | 316755 | 22494 |
+| Cyclone 1110 | 297251 | 297417 | 316850 | 19433 |
+| Superman 1025 | 594016 | 594097 | 616780 | 22683 |
+| Cyclone 1110 | 597327 | 597570 | 616780 | 19210 |
+
+The owner's 53 s recording (owner-ko21, contact samples about 2 s apart)
+shows normal 8, tray, red 00, 02, 03, 05, 06, floating 6 over 14, normal
+14, green tray, then red 00 and 01. Align these transitions with ready
+0x10, active 0x40000, kill 1022 kind 14 and server clear. The recording
+has no matching packet clock. The six-kill regression checks 4800 ms
+of refill, one transfer, a fresh empty cycle and an immediate server clear.
+Interruption is synthetic. Rank announcements and icon coordinates still
+need a synchronized recording.
+
+**Death.** In `rapid.txt` the four-tile RapidFire 8000/2 request at 62502
+returned one 1105 for 41 and 1022 kind 14 value 7 on both clients at
+62603. HP 5 → 0 and flags 32 preceded all scheduled impacts. Ghost flags
+1056 and look 980011003 appeared at 65597. Early revival and melee and
+spell targeting failed locally. Revive Here at 88719 restored look 11003,
+flags 0 and HP 492. The next login retained 492. In `town.txt` both saw
+death at 35302 and ghost at 38331. Early revival failed again. Town
+revival returned the victim to 1002 [438,398] with 492 HP. The attacker
+remained on 1038. SQL confirmed both locations after logout. The volley
+ends before legal revival, so the overlapping pulse case uses the ghost
+and revival regression. No safe boss fixture was identified in this run.
+
+**Healing.** In `injured.txt` an intentionally excessive resource request
+and an immediate retry failed locally. The intervening Thunder produced
+kind 21 and cost one mana without a damage result. Potion 1000000 changed
+HP 332 → 402 at 6811. Cure 1005 on the team member ID returned 1105 power
+20 to both clients at 14870, HP 422 and caster MP 479. The next login
+confirmed both values and Cure EXP 20. SQL agreed on the caster, one
+remaining potion, unequipped bow 500003 and arrows 1050001. No weapon
+proficiency rows were present. See progress21 for positive saved gains.
+This exercises the session request after target selection. The follow-up
+below covers the UI handler.
+
+### Phase 3 Windows GPU follow-up
+
+December 22, 2026. The isolated `p3run22` lab used a fresh SQL import,
+1,173 verified base files, map 1038 and five disposable characters. Private
+Windows observer code, logs and captures are under
+`private-validation/server-lab/p3finish22`. Letters a–e identify PlayAlpha
+through PlayEpsilon. Times are milliseconds from each window's own world
+handoff. Compare events by ID and skill across windows. The windows did
+not start simultaneously. Screenshot requests can coalesce.
+
+#### RapidFire crossing
+
+Repeat with a at [47,64], b at [55,64], bow 500003, arrows 1050001,
+level 2 RapidFire and full stamina. After 1105, b jumps to [66,64],
+then steps to [65,64] after the hit interruption. In `crossa.err` the
+target was present at result age 88, absent at 118 through 2127 and
+present again at 2177. The four aged tens computed while absent had
+no visible recipient. At 2177, 2208, 2236, 2263 and 2294 the attacker's
+visible number list was empty. The target retained its own four tens at
+2207 and 2259. HP changed once from 20000 to 19960 and matched SQL after
+logout. This reproduces the earlier failure on the corrected GPU path.
+The returning actor was outside the camera in the saved attacker frame.
+The per-frame actor and number trace establishes the result. These runs
+used a closed audio device and cannot establish audible onset.
+
+For a synchronized audio comparison, use the first swing after ten idle
+seconds and align to the 401 action. The supplied `sound/bow01.wav`
+contains 2,864 mono PCM16 samples at 11,025 Hz. Starting at its data
+chunk, the first absolute sample at least 328 (1% full scale) is index
+266, 24.13 ms into the file. Index 487 reaches 3,277 at 44.17 ms.
+These are waveform landmarks for matching a recording. Neither measures
+when the mixer started or when a player heard the shot.
+
+#### Team casts and buffed death
+
+In `raide.err` the observer selected learned skills, placed the logical
+cursor and called the normal right-click handler at 1366×768. This used
+the renderer picker and HUD routing without sending global mouse input.
+PlayDelta was at [51,69] and PlayEpsilon at [47,69].
+
+| Input | Caster input | Caster 1105 | Target 1105 | Result |
+| --- | ---: | ---: | ---: | --- |
+| Cure 1005 at [794,350] | 9636 | 9794 | 11857 | Actor 4983959, power 20, HP 5 → 25 |
+| Invisibility 1075 at [1343,214] | 14232 | 14282 | 16346 | Portrait 4983959, flags 0x400000 |
+| Stigma 1095 at [1343,214] | 18218 | 18404 | 20409 | Same portrait, flags 0x400200 |
+
+After team dismissal, both views saw two hits of 20. The first cleared
+Invisibility and left Stigma with 5 HP. The second produced kind 14
+at 24900 on e and 26976 on d. The following are first sampled states.
+
+| State | Victim d | Attacker e | Flags |
+| --- | ---: | ---: | --- |
+| Stigma only | 26226 | 24104 | 0x200 |
+| Dead, no buffs | 27133 | 25038 | 0x20 |
+| Ghost | 30173 | 28032 | 0x420 |
+| Human again | 54069 | 52192 | 0 |
+
+Revive Here was requested at 54028 on d. Its HP returned to 492.
+The observer saw look 11003 → 980011003 → 11003. Compare zero-based
+frames d6/17/24/34 and e8/14/23/32 in the sorted raid captures. Both
+show the red foot effect, falling body, translucent ghost and restored
+human without the effect. SQL confirmed HP 492 and caster MP 90.
+This was player combat. No boss was substituted for the player.
+
+The socket-free `--check-world-ui` replay with
+`private-validation/protocol/native-actors-town-01.json` passed. It
+checks portrait acceptance for 1075 and 1095, exclusion for Cure,
+Thunder and the self-only control, captured presses, a covering panel
+and recovery. The hotbar check drags the selected Thunder icon to the
+floor and requires no command, no selection and no pointer capture.
+The copied fixture isolates its two potion stacks from existing potions
+of the same type. A secondary level-one Redux snapshot passed those
+checks but stopped later at the Mall quantity dialog.
+
+#### Scored XP and stalls
+
+PlayEpsilon had a disposable first-place score of 1262 and attribute
+22 = 3. In `raide.err` the 1025 request at 296916 was followed by
+1105 and flag 0x40000 at 297045. Kind 14 for Pheasant 415147 at
+299265 carried 65537. Both views saw that result. The active count
+became one and transferred to normal on clear at 321341. No new
+rank announcement was established by this one-kill run.
+
+Compare original `origko21early/frame-244352-50.png` at 1024×768 with
+`raide-frames/2608594658.jpg` at 1366×768. Both show overhead red
+digits centered approximately 28 px right and 151 px above the screen
+center and a separate lower-right counter over the fire strip. The
+original frame shows 00, the later Rust sample 01. These samples support
+the placement comparison at normal zoom. They have different kill counts
+and independent clocks.
+
+In `raidc.err` Cyclone was active from 295796 to 316162. The render
+thread slept 1150 ms starting at 301474. Two attack events appeared
+in the same later frame at 303414, aged 1506 and 727 ms. Subtracting
+the ages gives starts 301908 and 302687, 779 ms apart. The next start
+was 303557. The worker continued during the render stall. These are
+client attack starts, distinct from server auto-attack results.
+The first fixture's SQL sword was absent from the next login's item
+list and only unarmed proficiency advanced. It cannot verify Phoenix.
+
+**Server-issued sword retry.** For the repeat, the logged-out disposable
+PlayGamma was restaged at [47,64] with 5000 silver. Buy sword 420013
+through NPC 423 and equip in slot 4. The earlier manually inserted 420003
+row remained in SQL but never appeared in the admitted inventory. Do not
+use that row as evidence of a second equipped item.
+
+In `retryc.err` the observer selected FastBlade 1045 at 9504 and checked
+the selection at 11504. It had already cleared. The observer did not
+find an active drag. No 1045 cast start, interaction or spell result
+followed. Only the separate Thunder UI replay proves explicit drag
+cancellation. Repeat with an eligible learned ground skill and verify
+that selection remains active until the pointer crosses the drag threshold.
+
+Cyclone was first sampled active at 295730 and clear at 315796. The
+attack against WaterLord 415146 started at 298275. Both observers saw
+Phoenix 5030 results, including two at 298406 and 298603 on c before
+the next attack start at 299086. The attacker observed 12 Phoenix
+results during Cyclone. The 1150 ms render stall began at 300980.
+The surrounding attack starts were 300742, 301571 and 302409 (829 and
+838 ms apart). Review sorted retryc frames 8–11 and 13–17 for the
+swing, effects and recovery. The sampled frames and event starts show
+no extra write for the pair of procs. The clip-boundary regression
+checks pose continuity between sampled frames. One further Phoenix
+result arrived at 319030. After logout the next login and SQL both
+showed Phoenix EXP 13 and level 12 Sword EXP 16.
+
+**Interruption.** In `retrye.err`, 1025 was active at 297197. Kind 14
+on 420607 at 299179 carried 65537. The observer exited at 303562 with
+flag 0x40000 and one XP kill. The fresh login in `read4.log` showed
+flags 0, no active clock, both counts zero, attribute 22 still 3.
+SQL retained the prior score of 1262. This tests a session exit while
+active. No score change or new rank message was observed.
+
+#### Paired Windows sessions on bowpair22
+
+These historical observations predate the normal and Scatter arrow correction.
+
+On December 22 two instrumented Windows GNU debug clients from the
+8fec1c5 working tree joined a fresh SQL-first Docker lab on map 1038.
+The frozen manifest matched 7,780 files (de4f88225d9a) and preparation
+verified 1,173 server files. The backend used the isolated punishment-off
+profile. Private traces are under `private-validation/server-lab/bowpair22`.
+Suffix a is PlayAlpha at [47,64], b is PlayBeta at [51,64], the target
+and second observer. Each probe sampled presentation state at redraw,
+with audio output closed. Frame ages below are relative to each client's
+own event clock. They do not measure rendered pixels or sound onset.
+
+In `one` the archer bought and equipped 500003 and 1050001. Both skills
+were learned. The first RapidFire request failed the local stamina check.
+The server definitions require 100 stamina and three arrows for 8000/2
+and zero stamina and two arrows for 8001/0.
+
+| Request | Attacker and target observations | Target HP |
+|---|---|---|
+| Scatter at 20518 ms on a | Both saw kind 21 and one 1105 row for 10. Neither had a digit at age 83 ms. First sampled digit at 106 ms on a and 102 ms on b. Both queued one spell cue. | 20000 → 19990 |
+| Normal attack at 25505 ms on a | Both saw six kind-25 values in order, 0, 19, 20, 20, 19, 19. The target logged six remote bow01.wav submissions including the miss. | 19990 → 19893 |
+| Scatter at 32511 ms on a | Both saw another 1105 row for 10 and one spell cue each. | 19893 → 19883 |
+
+The next sign-in confirmed 19883. This is single-target Scatter coverage.
+The two-row timing check remains synthetic. The normal arrow probe sampled
+results and audio dispatch, leaving flight, contact and digit onset open.
+
+Subsequent probes waited for reported stamina 100 before casting RapidFire.
+Each run started with a fresh login. The probes sampled the arrow positions
+and number queue separately from the final draw.
+
+* **Delayed redraw** (`late`). Both received one 1105 row for 41. HP fell
+  from 19883 to 19842. The attacker sampled four flights and first saw
+  digits 10, 10, 10 and 11 at ages 1178, 1330, 1487 and 1632 ms. The
+  target paused its redraw thread for 500 ms starting at age 858 ms.
+  Its first post-pause number sample already held two tens aged 186 and
+  36 ms. That trace line carries the pre-pause timestamp. The third and
+  fourth digits first appeared at ages 1482 and 1641 ms. Only the first
+  flight was sampled on the stalled side. The target logged one remote
+  bow01.wav submission. Both sides queued zero generic spell sounds.
+* **Target exit** (`leave`). Both received 40. The target exited at age
+  878 ms with HP 19842 → 19802. The attacker first reported the target
+  absent at age 1167 ms, between the second and third scheduled impacts.
+  The last arrow still had positions at attacker times 64576 and 64615 ms
+  after removal at 64501 ms. The number queue retained four tens at age
+  1690 ms. This does not establish that digits were drawn without a target.
+  The next login confirmed 19802. A fresh login cannot test ID reuse in
+  a still-active scene.
+* **Caster disengagement** (`stop`). PlayAlpha called `stop_player` at
+  result age 868 ms. Both clients still sampled all four tens at ages
+  1638 and 1630 ms respectively. HP fell once from 19802 to 19762.
+  This covers disengagement after acceptance. It leaves cancellation
+  before the server result untested.
+
+Both lab containers were stopped after the probes exited. Prepare a new
+fixture for repeats. The private startup script imports the disposable
+character rows on launch and is unsuitable for a persistent restart.
+
+### RapidFire and area spell verification (December 22)
+
+Docker REA against the frozen Conquer.exe (SHA-256 prefix `97ccc3276d46`)
+confirms that 0x4e6e34 sends action 800 through 0x4a234f and 0x4a23c8.
+The latter writes 0x62 (98) at +0x20 and the fourth argument at +0x48.
+0x491e6e dispatches 0x4a251b, which waits 800 ms plus 150 ms per zero-based
+arrow index, launches on a subsequent update and resets the clock at +0x1c.
+0x4a274f calls 0x491a08 with speed 1600 px/s and zero acceleration.
+On arrival 0x4d47b6 receives 300 ms and spread 30. Ordinary spells retain
+100 ms and spread 10. No playback 99 trigger was verified here.
+
+The rewrite estimates flight time from the cast tiles, subtracting the
+25 px launch offset. Native frame rounding remains unverified.
+
+#### Arrow origin at creation
+
+Docker REA 7.2.0 on the verified Conquer.exe shows 0x4a23c8 reading
+both role tiles through virtual slot +0x14 and projecting them with
+0x481226. For a projected tile difference (x,y), let d be the integer
+part of its length, at least one. The target is (x,y−60) relative to
+the source tile. The arrow starts at (trunc(25x/d), trunc(25(y−60)/d)
+−60−h), where h is the caster's current height from 0x4a500d. Only
+the caster contributes lift. The delay at +0x48 is used later by
+0x4a251b. The launch coordinates are already stored at +0xc/+0x10.
+
+Rust snapshots caster lift alongside equipment when processing the
+shot, before the windup. The arrow mesh and trail share the corrected
+heading and converge on the same attachment. This preserves the
+existing tile-based impact time. For (47,64) to (51,64) with 100 px
+of lift, the initial offset is (22,−160) and the endpoint is (128,4).
+Regression coverage includes negative offsets, a vertical trajectory
+and a Rapid Fire caster landing before the first arrow leaves.
+
+#### Bow skill traces (December 22)
+
+On run97, before correcting the origin, both Windows clients recorded
+action 520 and three Scatter paths while PlayAlpha was flying at
+(47,64). The two 1105 results for 8001/0 each listed WaterLord 415145
+for 1, PlayBeta 4983957 for 11 and WaterLord 415146 for 1. PlayBeta's
+HP went from 20000 to 19989 and 19978. Regular Fly 8003/0 consumed
+100 stamina. Two Rapid Fire attempts at zero stamina failed the local
+resource check. After landing and sitting to recover, 8000/2 returned
+44 for PlayBeta, lowering HP to 19934. The clients sampled four
+release delays of 800, 950, 1100 and 1250 ms. Private traces are in
+`ui-review/fps92/{attacker,observer}97.err`. These record render inputs
+and server results, not screen pixels.
+
+After the origin change, run98c used XP Fly 8002/0 on the original
+server. The archer waited for XP-ready, equipped 500009 and 1050001
+and selected PK mode 0. XP Fly left stamina at 100. Both Windows
+clients sampled action 520 at height 100 for both skills. Scatter
+returned three rows for 1, 11 and 1 on the same identities as run97.
+At ages 804, 809 and 812 ms the archer sampled the three paths near
+(32,−162), (28,−151) and (0,−133) relative to the projected source.
+Rapid Fire at second 303 consumed 100 stamina and returned 43 for
+PlayBeta. Target HP went from 20000 to 19989 and then 19946.
+
+Private traces `ui-review/fps92/{attacker,observer}98c.err` record
+SPELL 8000 followed by ARROW samples at all four delay values on
+both clients (24 and 23 samples respectively). For each offset (x,y),
+the expected line is y = −160 + (x−22) × 164/106. The last samples
+were near (116,−15) before impact. Earlier run98 lacked ammunition
+and run98b missed the PK-mode change. Neither returned the Rapid Fire
+damage row. A successful request alone does not establish a hit.
+Each arrow keeps a deterministic horizontal offset throughout its lifetime.
+
+For each arrow 0x4e6e34 passes the caster's +0x70 value to 0x4a234f.
+At launch 0x4a251b queries RoleData slot +0x38 using the saved value
+and caster +0x6c. It passes the result's +4 object ID to 0x4a2d25,
+gets heading from 0x491a82 and updates screen positions through 0x4a2bb2.
+All 117 supplied `ini/3DFlyingObj.ini` entries use SimpleObjID 10001,
+including the fallback `999999.1050001` with FlyingSound `bow`.
+`3DSimpleObj.ini` maps this to part 952350000 and texture 50000.
+`3dobj.ini` and `3dtexture.ini` resolve `c3/mesh/952350000.c3` and
+`c3/texture/50000.dds`. The asset worker prepares this common model
+during windup. Its Line01 mesh points along negative Y after the embedded
+motion is applied. The renderer compensates for isometric projection
+when orienting it and uses a nominal 33 ms motion interval.
+The equipment lookup and the limits of the sound evidence are described below.
+
+In the isolated mesh22 run, the Windows observer recorded the model loaded
+in all four level-2 flight windows. A captured frame at 11,979 ms shows the
+third arrow between PlayAlpha and the target. The 1105 event arrived at
+approximately 10,848 ms and the server reduced HP from 8096 to 8089.
+The supplied-mesh regression samples the projected tip and shaft after
+the embedded motion, including its 180-degree turn at frame zero.
+
+#### RapidFire attachments and audio
+
+Docker REA 7.2.0 on GameData.dll (SHA-256
+`f9201b407c2b278b4210d2323418e00be058df9ad0f524424814bdccfb09d4d2`)
+identified RoleDataQuery at 0x10001000 and the +0x38 entry of the table
+at 0x100120e0. The parser at 0x1000526a reads SimpleObjID, EffectIndex,
+FlyingSound, HitSound and TargetEffect at +4, +8, +72, +136 and +200.
+The query at 0x10005084 tries bow.ammunition, 999999.ammunition and
+bow.999999 in order. For missing equipment the rewrite keeps the plain
+mesh and the existing MagicType impact fallback. This avoids picking
+an unrelated table entry when the actor is unavailable.
+
+Conquer.exe 0x4a251b copies +8 and +200. It creates the simple object
+through 0x4a2d25 and 0x4a2cf3, attaches the non-NULL EffectIndex through
+0x4a2bed (object slot +0x40) and submits TargetEffect on arrival. The
+rewrite snapshots the visible equipment at first processing of the
+event. Native code saves the ammunition when creating the arrow and
+queries the caster's bow at launch. Swapping equipment mid-volley may
+therefore differ. No server inventory or damage changes are involved.
+For 500239.1050001 the trail is `arrow500229` with no impact effect.
+For 500329.1050002 the trail is `arrow500329` with `hitstar` on impact.
+All 27 distinct non-NULL attachments loaded from the supplied assets.
+
+In the isolated lab PlayAlpha purchased bow 500009 from
+merchant 423 (temporary shop listing) and arrows 1050001 from merchant
+5, then equipped both through the server. Directly staging inventory rows
+had yielded an empty bag and was excluded. The level-2 cast returned
+7 damage, reducing HP from 8096 to 8089. The observer recorded matching
+loaded arrow and `arrow500009` positions across all four flight windows
+and no `hitstar` for this ammunition. The 11,203 ms capture shows the red
+attachment. This checks the rewrite against the original server. The
+original client's exact trail orientation and timing remain unmeasured.
+
+102 profiles list FlyingSound `bow`, 15 specify NULL and all 117 have
+NULL HitSound. The supplied `sound/bow.wav` exists. None of the traced
+playback-98 calls established a read of +72 or +136 for audio, and
+ActionSound.ini has no action 620 entry. All six RapidFire levels have
+an empty +856 and `sound/bow2.wav` at MagicType +1184. Playback 98
+bypasses that ordinary spell path.
+
+#### RapidFire draw scale and swing sound
+
+Docker REA 7.2.0, hashes rechecked for Conquer.exe and GameData.dll above,
+Role3D.dll `439322c2c2fce198a87917aa4db5b8d0ea81ec791a03adabf8b69ca0c9d69db6`
+and RoleView.dll `bc675ae6f15b2723063a15f8c924e806a7426211081c11094516f5942cec3fc9`.
+The MsgServer 1105 result and first-target damage split are unchanged.
+
+Conquer 0x4a251b passes 1 to 0x4a2d25. At 0x4a2cf3 this becomes
+the +0x2c flag. Draw method 0x4a2c03 selects 0x3f266666 (0.65) for
+that flag, passes the heading to slot +0x1c and advances the frame via
+slot +0x38 using elapsed milliseconds divided by 33. The imported
+Role3D Simple3DObjCreate (0x10006240) creates the object whose methods
+0x100055a0 and 0x100055c0 store rotation and uniform scale. 0x10005600
+scales then rotates the model. Slot +0x40 (0x10006070) attaches the
+effect to the same object. The rewrite scales the arrow mesh and attached
+effect together without scaling screen travel or the impact effect.
+
+0x4e6e34 posts 620 via 0x4d755b. Command 7 follows 0x4a4082 to
+0x4d59d1, where 0x4b4b5f includes 620 in the attack cycle. After
+10,000 ms without a swing (0x4b4b46) the effective action at +0xd4
+is 401. In a chain the original advances 401 through 404. The ground
+action update 0x4a39f2 passes +0xd4 and a visibility check to the role
+view at +0x3ec, slot +8. RoleView 0x10002289 uses RoleData slot +0x14
+when sound is enabled and the action is not idle. GameData 0x10001f42
+loads ActionSound.ini. 0x100020c3 tries body.weapon.action followed by
+body.999.action. All four player bodies have 500.401 mapped to
+`sound/bow01.wav`. The rewrite uses the existing isolated swing path
+once per received cast, with no per-arrow MagicType hit sounds. Full
+combo progression, airborne remapping, and exact native audio timing
+remain outside this check.
+
+The cast22 Windows observer logged one remote submission of
+`sound/bow01.wav` at gain 0.63158 with zero queued spell cues for a
+level-2 RapidFire from [47, 64] to [51, 64]. All four flight windows
+had matching mesh and trail coordinates with the attachment at 0.65.
+The server reported 7 damage and HP fell from 8096 to 8089. The observer
+kept its audio device closed. A separate regression decoded the clip.
+The initial admission without a damage result was excluded.
+
+In an isolated Windows client session against MsgServer.exe (`38c676e1db7e`,
+0x48cf2e dispatch to 0x48d10f for sort 1 and 0x48f3a3 for sort 5),
+two Fire Circle casts (1120) each returned three 1105 results. Both WaterLords
+took 1 and the player took 7 each time. The observer showed all three values,
+HP fell from 8096 to 8082 and caster mana fell from 2000 to 1700.
+The server omitted Rocket83 from the learned list, so this run did not
+verify shake or dimming. A level 2 RapidFire (8000) at full stamina returned
+one target with 7 damage and reduced HP to 8075. The client splits that
+single result for display only. These runs used the rewritten client.
+
+On a repeat, 1105 words +8/+10 decoded as [3219, 76] for a caster at
+[47, 64] and target at [51, 64]. Using those words as the destination
+produced a spurious 71 s flight. For 8000 the entity event now snapshots
+the first target's tile at receipt, preserving the original raw bytes.
+An unknown target falls back to the source tile for zero travel time.
+With the correction, a fresh Windows session at the same tiles received
+7 damage and HP changed from 8096 to 8089. The observer scheduled the
+first impact at 0.874 s, then numbers 1, 1, 1 and 4 at 1.174, 1.324,
+1.474 and 1.624 s. The captured frames show the staggered yellow digits,
+partly overlapping the name and health bar. Frame-by-frame timing
+comparison with Conquer.exe remains open.
+
+The isolated server had level-zero sort-5 definitions for all three
+Rocket skills but no monster assigned those spell IDs. In a temporary
+database a Bandit at [55, 64] was configured to cast 10183. The unmodified
+server sent 1105 with one point of damage to the player at [51, 64].
+The Windows observer recorded the initial [8, 0] camera displacement,
+a [0, -8] sample, shade 34 during and after shake, then [0, 0] and
+shade 255 by 6.43 s. This verifies a configured encounter only.
 
 ## Knockback death flights (December 12)
 
@@ -892,12 +3026,314 @@ flight clips with authored durations.
 
 Hypotheses and gaps: that the +0x18 flag is Monster.dat `ActResCtrl` bit 0 (the loader's key
 names are not strings in the executable; correlated only by the bats being the 90 flagged
-creatures); the deterministic substitute for `rand(100)`; that the body slides linearly over
-the whole flight clip; the kill delay (resolved: see "Kill delay" below);
+creatures); the deterministic substitute for `rand(100)`; the kill delay
+(resolved under "Kill delay" below);
 spell kills (they do not update the stored last damage in the native code either, so they
 use the previous melee hit or 0); kind-25 shots do not update it in this implementation
-(not located in the native kind-25 path); hero deaths stay type 1. No live or visual
-comparison was made.
+(not located in the native kind-25 path); hero deaths stay type 1.
+
+### Pheasant knockback comparison
+
+🟢 **PASSED** — The two [server-backed captures](#two-client-corpse-fade-and-respawn)
+show 80 damage each. The asset loader resolves Pheasant to 33 maximum HP,
+scale 0.6 and no plain-death override. An 80-point hit gives 242% after
+integer division. For a frontal hit without a packet override, this selects
+type 3 and a six-tile backward flight. Docker REA 7.2.0 confirmed the
+dispatcher at 0x4a4082, death handlers 0x4d687a and 0x4d6b4e, relative
+direction at 0x4b53fc and cell check at 0x4b48a6 on the frozen client.
+The original map 1038 file `map/map/faction.DMap` has access word zero
+and height zero along both six-tile paths.
+
+| Attacker | Victim | Predicted landing | Projected anchor in attacker's 1024×768 frame |
+| --- | --- | --- | --- |
+| (75,70) | (74,70) | (68,70) | (288,272) |
+| (73,75) | (74,76) | (80,82) | (512,608) |
+
+The bodies in `d/astill.png` and `c/bstill.png` agree with these projections.
+Chat partly covers the second body. Coordinates are inferred from the
+static rules and the captured views. The authoritative position remains
+the victim's tile.
+
+For the unarmed body-3 swing, `ActionDelay.ini` section 13000401 gives
+300 ms. The `3DMotion.ini` entries 0104000340 and 0104000341 map to
+`c3/monster/104N/340.c3` and `341.c3`. The rewrite loads 41 frames at
+33 ms for each. With local assets, the regression
+`pheasant_knockback_matches_recorded_landings` exercises hit and
+death events, samples flight at 1,652 ms and landed pose at 1,654 ms,
+and checks the held position at 5 seconds. Both paths use the original map
+and a neutral death value. A separate plan on that map starts at (45,64)
+and stops at (43,64) before blocked (42,64), selecting short action 370.
+
+### Eight-tile knockback and wall collision
+
+🟢 **PASSED** — Two Windows GPU sessions against the isolated flight21
+server on map 1038 used a disposable unarmed level 130 attacker and
+passive Pheasants. Each 1022 kind 2 reported 19,800 damage against
+33 HP. Kind 14 carried value 1. Both hits therefore selected type 4.
+The observer recorded the displayed pose separately from the actor's
+server tile at 1366×768.
+
+| Capture | Actor | Attacker | Victim and facing | Animation | Rendered landing | Travel |
+| --- | ---: | --- | --- | --- | --- | ---: |
+| flight01 | 415119 | (75,70) | (74,70), 7 | Back 340 → 341 | (66,62) | 8 tiles |
+| flight02 | 415120 | (46,64) | (45,64), 3 | Forward 346 → 347 | (43,62) | 2 tiles |
+
+The second path stops before blocked (42,61). The short clip 370
+only substitutes for a backward flight. Both actors retained their
+original server tiles through landing and fade. Server action 132
+removed them 9.252 and 9.421 seconds after death, respectively.
+The second session observed a new living Pheasant 418057 at (45,64).
+
+The asset-backed regression above also covers both type 4 routes.
+Private logs and window crops are under `private-validation/rea-bar21/`.
+The first landing is at the upper edge of the crop, so its exact
+coordinates come from the recorded render pose. These sessions verify
+the Rust presentation against the server and the static 5065 rules.
+
+### Knockback travel speed
+
+Docker REA 7.2.0 on the frozen 5065 files traced Conquer.exe 0x4a3d20
+(lookup at 0x4a3df1–0x4a3e07) to RoleView.dll property 30 at 0x100021ec
+and GameData.dll 0x1000492e. GameData.dll 0x1000470f reads
+`ini/ActionCtrl.ini`. For unarmed monsters the lookup tries the body motion
+key then body 999 with the same clip. Pheasant 104 uses `0999000340`.
+The generic entries for 340/342/344/346/370 pair time percentages
+20/23/35/70/100 with movement percentages 2/15/40/90/100. Bodies
+148/188/348/548/748 instead use 10/13/25/35/100 for time.
+
+The client selects the first time anchor beyond the elapsed whole percent,
+truncates anchor times to milliseconds, rounds local progress to the nearest
+percent and truncates the interpolated movement percentage. At 677 ms of
+the 1,353 ms clip this yields 61% travel. The pose clock advances independently.
+The rewrite falls back to linear travel for missing or invalid controls.
+This affects only presentation after the 1022 kind 14 death.
+
+### Knockback pixel offsets
+
+Docker REA 7.2.0 on Conquer.exe (`97ccc327`) shows the offsets at
+0x4a3edc–0x4a3f08 multiplied by the integer movement percent and 0.01
+(0x5358b8). Without a curve, 0x4a3f1e–0x4a3f66 uses elapsed milliseconds
+divided by clip duration. Both paths convert each signed screen displacement
+separately before adding the starting pixel. At 0x4ebd3e the two calls to
+_ftol truncate the value and the value plus 0.5 (0x5351d8). The larger
+integer wins. For example, at 40% a displacement of +192 becomes +77
+and −192 becomes −76. Completed controlled travel copies the destination
+at 0x4a3f0a.
+
+Rust now projects the tile delta, converts signed pixel offsets and maps
+them back to fractional tiles shared by the model and shadow. The test
+`pheasant_knockback_matches_recorded_landings` checks four paths at
+2%, 15%, 40%, 61% and 90%, plus the delay and landed positions. These
+are calculated samples from the native algorithm. The timings of the
+individual original video frames are independent.
+
+### Original Windows host observation, December 21
+
+The original 5065 client observed a disposable Rust attacker and a Pheasant
+on the isolated original server. The attacker used a private test build.
+Only the original client's window was recorded. Frame numbers and start/end
+times in milliseconds are in ignored `private-validation/server-lab/host49/`.
+
+* In `wall53hit`, the attacker stood at (46,64) and the Pheasant at (45,64).
+  Frame 31 (1,824–1,860 ms) shows the first visible 80. The level-up effect
+  partly obscures the flight. Frames 46 (2,729–2,770 ms) and 50 onward show
+  the body resting beside the wall. With the observer at (51,65), the projected
+  anchor for (43,64) is (288,240) in the 1024×768 window, consistent with
+  the visible body. The region saved for this run starts at (160,100).
+  The anchor is inferred from the terrain and camera, not a server position.
+* In `openhit52`, the attacker at (44,63) hit the same spawn location.
+  Frame 46 shows 80 damage. By frame 62 the body has moved down the screen
+  along the expected diagonal. Capture ended during flight. A later diagonal
+  trial after leveling showed a fall in place and cannot establish the same
+  flight timing.
+
+The wall observation supports stopping before (42,64). The roughly 0.9 s
+between visible damage and a resting pose includes rendering and effect timing.
+It does not measure the exact clip duration, identify the action number or
+verify every interpolation point.
+
+### Full diagonal flights observed on the Windows host
+
+Two further original-client recordings on December 21 captured the whole
+flight on map 1038. The disposable unarmed attacker at (73,75) hit the
+Pheasant at (74,76) for 80 each time. The observer at (69,80) saw the
+flight clear of chat. In the 1024×768 window the predicted map anchors
+are (800,400) and (800,592) for the spawn and the six-tile landing at
+(80,82). The images show the bird moving straight down. The final pose
+has a vertical discrepancy measured below. These are projected anchors inferred from the map,
+not coordinates sent by the server for a moving corpse.
+
+The ignored `private-validation/server-lab/host49/` directory holds the
+`flight54` and `repeat54` PNG sequences and matching text files. Each row
+gives the zero-based frame number and the start and end of the window
+capture in milliseconds. The saved region starts at (642,226). To find
+the resting pose, compare the 87×85 pixel region starting at (112,274)
+within each crop against the same region in frame 80 of that run.
+The first identical frame stayed identical through frame 130 in both runs.
+
+| Run | First frame without the Pheasant name | First identical resting frame | Elapsed between capture starts |
+| --- | --- | --- | --- |
+| flight54 | 7 (368–387 ms) | 44 (1,885–1,902 ms) | 1,517 ms |
+| repeat54 | 5 (297–326 ms) | 41 (1,924–1,946 ms) | 1,627 ms |
+
+The previous frames still show the name and differ from the resting
+pose at the respective boundaries. The name disappears before the damage
+number becomes legible. Neither marker timestamps receipt of the death
+packet. The observed intervals include sampling and rendering effects and
+cannot isolate the 300 ms delay from the 1,353 ms clip. Keep the authored
+timing in the regression. These observations establish the direction
+and approximate duration. The exact landing tile remains unverified.
+
+### Diagonal Pheasant frame comparison, December 22
+
+The two original sequences agree on the late poses. Coordinates below are
+inclusive pixel rows in the saved crop. Within x=90..197, y=256..397,
+exclude pixels identical to frame 0 of the same run, then select R−B > 14
+and G > B. This keeps the brown body and left wing clear of the gold pile
+and the adjacent guard. The mask deliberately excludes the right wingtip.
+
+| flight54 frame | repeat54 frame | First to last selected row |
+| ---: | ---: | ---: |
+| 35 | 34 | 268–328 |
+| 38 | 36 | 277–349 |
+| 39 | 37 | 279–351 |
+| 40 | 38 | 280–352 |
+| 42 | 39 | 281–354 |
+| 44 | 41 | 285–357 |
+
+Using the existing diagonal case in `pheasant_knockback_matches_recorded_landings`,
+the Rust actor at 1,700 ms is in action 341, facing 3. The assumed crop
+anchor is (158,366). Adding the projected body vertices gives x=103.5..212.4,
+y=315.6..390.7. The midpoint of those vertical bounds is about 32 pixels
+below the original color mask midpoint. Pixels and mesh bounds differ at
+transparent edges. The agreement in height (73 visible rows versus a
+75.1-pixel mesh span) alone cannot prove the cause of the offset.
+
+REA 7.2.0 on the hash-checked Conquer.exe confirms the inclusive comparison
+at 0x4d6c2a–0x4d6c2d. After the successful last test, 0x4d6c31 uses the
+incremented counter minus one. 0x4d6c68 calls 0x481226, which projects
+each (+1,+1) step as 32 pixels downward. The base faction.DMap and the
+composed map both have access 0 through (80,82). Keep the six-cell rule.
+The inverse at 0x4811ae subtracts the same map offsets (+0x44, +0x48).
+Its two doubles at 0x534f60 and 0x534f68 are 1/64 and 1/32. It converts
+Y/32 + X/64 and Y/32 − X/64 using 0x4ebd3e. At the exact projected
+centers both inputs are integral, so round-tripping the assumed endpoints
+cannot account for the lost row. This does not prove the role was centered.
+The 1022 death result supplies no corpse landing tile. A synchronized capture
+of the original role's position at impact, the observer camera and the
+landing is needed to separate an origin difference from a travel difference.
+
+#### Shadow measurement
+
+The shadow also ends about one diagonal step above the predicted location.
+Compare frame 0 with frame 80 of each run in x=142..174. For each row,
+use frame 0 as background and frame 80 as foreground at the landing.
+Reverse the frames at the spawn. Keep foreground pixels with |R−G| ≤ 7
+and B ≥ G where background G > 60. Average max(0, 1 − foreground G /
+background G) across the retained pixels and discard rows with fewer than
+five samples. The following rounded values sample the shadow flanks clear
+of the center of the mesh.
+
+| Center row | Rows sampled (center ± 6) | flight54 | repeat54 |
+| --- | --- | --- | --- |
+| 174, spawn | 168, 180 | 18%, 13% | 25%, 12% |
+| 334, five steps | 328, 340 | 18%, 18% | 18%, 18% |
+| 366, six steps | 360, 372 | 0%, 0% | 0%, 0% |
+
+The two faction.DMap files in the installation and prepared run02 client
+have SHA-256 `8df017f9fe7d26e1a0d6d93d75e910638f6f0f7cbf9ad75a20f73c950ce8d355`.
+REA 7.2.0 confirms 0x481390 indexes a bounded row-major array with
+16-byte cells. 0x482297 calls 0x482200 to follow +8 links to the last
+layer before reading access at +2. Neither the runtime layers nor the
+impact coordinates are in the PNGs. A different wing pose alone would
+not shift the shadow. Retain the native limit pending a synchronized
+observation of the last collision check.
+
+### Pheasant shadow during flight (December 22)
+
+The shorter path is visible before the landing. Using the recorded
+capture start times and the [authored travel curve](#knockback-travel-speed),
+I fitted the flight start separately for each distance. I tried every
+integer start time from 300 to 850 ms in each recording and minimized
+mean absolute vertical error in pixels. These are estimates of the
+animation start in the recording. They do not timestamp a packet.
+
+| Run and frames | Five steps (160 px), start and error | Six steps (192 px), start and error |
+| --- | --- | --- |
+| flight54 20–43 | 502 ms, 3.75 px | 620 ms, 15.96 px |
+| repeat54 19–40 | 534 ms, 3.86 px | 642 ms, 17.55 px |
+
+To reproduce the samples, use frame 0 as the background and the
+[shadow measurement](#shadow-measurement) color and darkening rules.
+Use columns 141–152 and 164–175 to avoid the body center. Test center
+rows 213–379 inclusive. For each, average darkening over all retained
+pixels within nine rows either side, requiring at least 90 pixels.
+Take the first maximum and subtract spawn row 174. The selected frames
+all exceed 10% darkening and precede the first identical resting pose.
+The mask is sensitive to overlap with the wings. Repeating the fit
+through frame 33 only still favors five steps in both recordings
+(5.43 vs 9.86 px and 4.40 vs 12.40 px).
+
+The frozen Conquer.exe (`97ccc327`) uses two starting positions.
+Docker REA 7.2.0 shows 0x4d6bd7–0x4d6bec copying screen position
++0xb4/+0xb8 to the interpolation origin +0xc4/+0xc8. The call at
+0x4d6bf7 reads the tile for the collision loop. The four tables with
+0x4a3d20 at slot +0x48 (0x535930, 0x535b88, 0x535c88, 0x536510)
+all point slot +0x14 to 0x4abb1e. That function reads the same role's
++0x23c and +0x300 via 0x4cc66f. The attacker tile is not an argument.
+
+`pheasant_knockback_matches_recorded_landings` now loads map 1038 with
+the online scenery layers. With (80,82) open, the trajectory still
+covers six cells. A separate test case denies only that last cell and
+checks five intermediate offsets, the landing at (79,81) and the
+unchanged server tile (74,76). This reproduces the displacement under
+a hypothetical obstruction. The original role fields and the result
+of 0x4b48a6 at impact remain unknown. No gameplay rule changed.
+
+### Pheasant wing poses (December 22)
+
+The bird in the two diagonal recordings matches the backward flight
+at facing 3. The private `phase4-89/poses.rs` comparison used the
+[shadow samples](#pheasant-shadow-during-flight-december-22) above plus
+the first resting frame in each run, 48 images in total. For each
+image it compared every integer pose of each flight track with the
+heading held at 7, using the facing implied by 0x4d6b4e. The mean
+of each image's best silhouette intersection over union was 0.828 for
+backward, 0.522 for forward and 0.354 for either side (rounded).
+The two first resting images scored 0.879 and 0.880 against the
+first pose of 341. The final air poses also fit those images.
+
+`ini/3dmotion.ini` maps 0104000340 and 0104000370 to the same
+`c3/monster/104N/340.c3`. Both 0104000341 and 0104000371 use
+`341.c3`. The short and normal backward clips tied exactly. A visual
+comparison cannot determine the short-flight branch or transition time.
+
+The comparison used the changed brown pixels (R−B > 14 and G > B)
+from x=94…197 relative to frame 0 of each run. Ignore pixels with
+x < 146 and y < 245 to exclude the gold. Center the software render
+at x=158 and the estimated shadow row. Allow ±2 pixels horizontally
+and ±12 vertically, comparing alpha ≥ 128 in a 150-row window starting
+100 pixels above the shifted anchor.
+
+The regression uses the unshifted shadow rows below. Measure the
+leftmost selected column relative to 158, then average y relative to
+the shadow over the first six selected columns of the bounding box.
+Use the final shadow center of 334 for the resting frame.
+
+| flight54 image | Shadow row | Rust clip and frame | Wing x | Mean y |
+| ---: | ---: | --- | ---: | ---: |
+| 31 | 307 | 340 frame 27 | −41 | 4.5 |
+| 32 | 316 | 340 frame 28 | −41 | 18.6 |
+| 35 | 316 | 340 frame 32 | −56 | 0.9 |
+| 36 | 322 | 340 frame 33 | −55 | 14.5 |
+| 38 | 326 | 340 frame 35 | −52 | 19.6 |
+| 44 | 334 | 341 frame 0 | −53 | 19.9 |
+
+`pheasant_knockback_matches_recorded_landings` samples elapsed time
+after the 300 ms delay in 33 ms steps. It compares the outer six
+pixels of projected mesh vertices with the wing measurements, allowing
+3 px horizontally and 5 px vertically for the textured edge and
+shadow estimate. This checks relative poses independently of travel.
 
 ## Intone effect (December 12)
 
@@ -950,17 +3386,16 @@ executable. The hero is a global (0x56e0b0), so its fields are also addressed ab
 
 Implemented: `State` keeps `xp_active_since` (the activation time, fixed; the anchor still
 moves on kills), `xp_timer::blocks` computes the native layout, `world_ui` loads the three
-frames from Common.Ani and exposes them as a GPU layer, and the renderer draws them above the
-HUD (cached texture upload, no HUD recomposition). The lift is +10 px like the bar. The
+frames from Common.Ani and exposes them as a GPU layer. The renderer draws the
+blocks before the KO counter at the original vertical position. The
 headless world-UI check now also writes `synthetic-xp-blocks-*.png`. Tests:
 `extra_time_blocks_count_down_from_the_right_and_pick_their_colour` and the extended
 activation/kill clock tests.
 
-**Not implemented here:** the `KOfire01` indicator (done in the next section); the original's use of the three frames is only
-verified for totals 1..3; whether the server ever sends attribute 22 > 0 for the supplied
-server was not checked (the data path is correct but unexercised online); block art is drawn
-at its native size with its top-left at the computed point (the native draw anchor was not
-read); no live or visual comparison with the original client.
+The original's three frames are verified for totals 1..3. See the December 21
+Superman runs above for the server rank thresholds. Block art is drawn at its
+native size with its top-left at the computed point. The original draw anchor
+has yet to be verified.
 
 ## Active-XP indicator `KOfire01` (December 12)
 
@@ -991,10 +3426,11 @@ point and the strip runs off the right edge as the window shrinks.
 Gaps: that the section offsets are applied by the original's effect engine as pixels is
 inferred (460 is about half of the 924 px travel range, which fits a strip centred 460 px right
 of its left anchor), not read from the engine; the screen-to-world-to-screen snap of
-0x48129c/0x481b65 (which could quantise the position to tiles) was not reproduced; the
-indicator is drawn in the world pass, under the HUD panels, at the lifted bar slot (+10 px);
-whether the supplied server sends attribute 22 and the status flags in the same order as the
-native client expects is unverified; no live or visual comparison with the original client.
+0x48129c/0x481b65 (which could quantise the position to tiles) was not reproduced.
+The renderer submits the indicator after the HUD panels with scene zoom
+applied to its vertices as described above.
+The ranked Superman run above verified attribute 22 before activation.
+There was no side-by-side comparison with the original client.
 
 ## Kill delay: `DieDelay` (December 12)
 
@@ -1023,8 +3459,8 @@ supplied table parses (2712 records). Tests: `native_keys_are_built_from_body_di
 Assumptions and gaps: the weapon code is the right-hand item class (`kind / 1000`), or any
 two-weapon record when a weapon class is also held in the left hand (the pair code itself is not
 decoded, because the role view that produces it is in Role3D.dll, which was not analysed);
-the relative direction is taken as 0; the swing is action 401 (the 402/403/404 combo is not
-modelled: 404 has no record, so a native fourth swing would use 200 ms); distance is computed
+the relative direction is taken as 0. The [swing cycle](#repeated-player-attacks-december-22)
+uses 401 when history is missing and 200 ms for 404. Distance is computed
 from the tiles known when the kill arrives; monsters use the same key from their lookface
 digit, which most monsters will not match (200 ms); `WoundDelay` and `BlockDelay` are parsed but
 the hit and miss reactions still play at once; no live or visual comparison was made.
@@ -1036,7 +3472,7 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 - **Semi-transparent 3D skill & status effects (`C3_CORE_DLL.dll 0x1000b450` `Phy_DrawNormal_CPU`, `0x1000a770`, `0x10014110` `Shape_Prepare`; `Role3D.dll 0x10007420`)**:
   `3DEffect.ini` leaves `ZBuffer=0` across effects and `C3_CORE_DLL` draws effects and particles with `ZWRITEENABLE=0` (`SetRenderState(0xe, 0)`) and alpha blending (`Key_ProcessAlpha`), never static vertex-alpha multiplication. Previously `renderer.rs` wrote Z on `Blend::Alpha` effects and placed role combat effects into separate cleared `depth_group` passes with `sort_depth = f32::INFINITY`. `Draw` now separates `depth_write: bool` (`true` only on solid actor/NPC body meshes with `part.effect.is_none()`, `false` on all 3D effects/particles/sprites/UI); role-attached effects share their target actor's `depth_group` and `sort_depth` so solid actor geometry writes Z before surrounding translucent effect layers (`Tornado`, `SuperSoldier`, `phoenix`, `flysword6`, `zf2-e001`, `zf2-e314`). `Blend` in `weapon_effects.rs` also covers `(9, 2|7)`, `(5, 9)`, and `(8, 4)`.
 - **XP fire indicator `KOfire01`, `Progress42` reset & dual kill counters (`Conquer.exe 0x4a8a52`, `0x4a9066`, `0x4a8d31`, `0x4a8d8e`, `0x4a8e8c`, `0x4db4ab`, `0x4db4ec`, `0x4dc5a4`, `0x4b79b0`, `0x4e07ed`)**:
-  Moved `KOfire01` out of world-space zoom / pre-HUD `draw_combat` into post-zoom, post-HUD screen space (`draw_xp_fire`, `depth_test: false`, `depth_write: false`, additive screen blend), and added dead-state (`flags & 0x20 != 0`) hiding to `xp_timer::fire_remaining`, `world_ui::xp_bar` (also gated on `flags & 0x84_0000 == 0`), and `xp_blocks`. Clearing XP-ready `0x10` (on activation or 20s `expire_xp`) resets `Progress42` attribute `28` to `0` (`0x4a9066` / `0x4a8d31`). `KOfire01` (`0x4db4ab`) represents the active Cyclone/Superman duration indicator distinct from the 20s green/yellow/red selection bar (`0x4db40c`). Wired Settings `[138-1087]` (`Action::Counter`) to toggle `preferences.counter`, separated persistent bottom-right `normal_ko_count` (`<n>Z` rendered from authored `c3/effect/CountB/CountB{0..9,Z}.dds`) from active `xp_ko_count` (rendered above the hero with `data/pic/ko/ko.dds` at 2/3 size and `%02d` `CountB` digits tinted green for Cyclone or red for Superman, then added into `normal_ko_count` when active XP ends).
+  Moved `KOfire01` from pre-HUD `draw_combat` to a separate draw after the HUD, now with scene zoom applied to the effect alone (`draw_xp_fire`, `depth_test: false`, `depth_write: false`, additive screen blend), and added dead-state (`flags & 0x20 != 0`) hiding to `xp_timer::fire_remaining`, `world_ui::xp_bar` (also gated on `flags & 0x84_0000 == 0`), and `xp_blocks`. Clearing XP-ready `0x10` (on activation or 20s `expire_xp`) resets `Progress42` attribute `28` to `0` (`0x4a9066` / `0x4a8d31`). `KOfire01` (`0x4db4ab`) represents the active Cyclone/Superman duration indicator distinct from the 20s green/yellow/red selection bar (`0x4db40c`). Wired Settings `[138-1087]` (`Action::Counter`) to toggle `preferences.counter`, separated persistent bottom-right `normal_ko_count` (`<n>Z` rendered from authored `c3/effect/CountB/CountB{0..9,Z}.dds`) from active `xp_ko_count` (rendered above the hero with `data/pic/ko/ko.dds` at 2/3 size and `%02d` `CountB` digits tinted green for Cyclone or red for Superman, then added into `normal_ko_count` when active XP ends).
 - **Monster & player name colors (`Conquer.exe 0x4b5d53`)**:
   Implemented `labels::actor_name_color` (`level >= hero + 5` black `[0, 0, 0]` with `0xaaaaaa` gray shadow, `level > hero` red `[255, 0, 0]`, `level + 5 > hero` white `[255, 255, 255]`, `level + 5 <= hero` green `[0, 255, 0]`; players: `0x8000` black, `0x4000` red, `0x1` 200ms flashing blue) and keyed `renderer.actor_labels` by resolved color.
 - **Click-spam swing gate (`Conquer.exe 0x4be685`, `MsgServer.exe 0x476bd8` -> `0x4270a2`)**:
@@ -1046,7 +3482,7 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 - **Kill soul orb & arrival glow (`Conquer.exe 0x4be685` -> `0x491d78` -> `0x491eeb`)**:
   On player monster kills (`actor >= 1_000_000`), `Scene::intake_deaths` queues a `SoulFlight` rendered via `Scene::soul_visuals`: `3DEffect.ini [soul]` rises above the victim for `1.5 s`, accelerates to the killer, and plays `[GreenGlow]` on the local hero upon arrival (`monster_kill_launches_rising_and_homing_soul_then_green_glow`).
 - **`CountB`/`CountR` kerning, floating damage numbers, and full XP KO lifecycle (`Conquer.exe 0x4d47b6`, `0x4a8a52`, `0x4db83d`, `0x4dc5a4`, `0x4dc1c7`, `0x4dc281`, `0x4b79b0`)**:
-  `prepare_counter_glyph` / `crop_opaque` crops X and Y transparent padding (1 px margin) from `CountB*`/`CountR*` DDS sprites (`CountB0.dds` is ~40 px tall in a `64x64` sheet, matching `CountB` and `CountR` glyph scales cleanly without squishing). `draw_combat` renders floating hit damage using `CountB` digits (28 px target height, yellow `[255, 255, 0]` on hero damage, untinted purple/blue on enemies, brief pop + end fade). `draw_kill_counter` renders normal `CountB` at 48/56 px height (`y = viewport_h - 138`), switches bottom-right display during active Cyclone/Superman to large red `CountR` `{xp}Z` at 82/96 px height (`y = viewport_h - 178`) with 140 ms increment pop, renders above-hero `ko.dds` + `%02d` `CountB` at 34 px above the head (`player_height + 100/126`), and on XP end records `State::xp_ko_bonus` so `CountB` steps up while red `CountR` bonus (56 px) floats/fades above the counter for `3 s`.
+  `prepare_counter_glyph` / `crop_opaque` crops X and Y transparent padding (1 px margin) from `CountB*`/`CountR*` DDS sprites (`CountB0.dds` is ~40 px tall in a `64x64` sheet, matching `CountB` and `CountR` glyph scales cleanly without squishing). `draw_combat` renders floating hit damage using `CountB` digits (28 px target height, yellow `[255, 255, 0]` on hero damage, untinted purple/blue on enemies, brief pop + end fade). `draw_kill_counter` renders normal `CountB` at 48/56 px height (`y = viewport_h - 138`), switches bottom-right display during active Cyclone/Superman to large red `CountR` `{xp}Z` at 82/96 px height (`y = viewport_h - 178`) with 140 ms increment pop, renders above-hero `ko.dds` + `%02d` `CountB` with a 34 px base digit height (see the December 21 zoom comparison), and on XP end records `State::xp_ko_bonus` so `CountB` steps up while red `CountR` bonus (56 px) floats/fades above the counter for `3 s`.
 - **Monster-kill soul tail (`Conquer.exe 0x491eeb`, `c3/effect/soul/1.c3` & `2.c3`, `c3/effect/soul/1.dds`)**:
   `3DEffect.ini [soul]` pairs `soul/2.c3` (`PTCL` glowing orb) with `soul/1.c3` (two `SHAP` 12-segment crossed ribbon strips, stationary `SMOT`, additive/alpha blend `(5, 6)` `Blend::Alpha`). Because `c3/effect/soul/1.dds` (`64x64` `DXT3`) still has `alpha = 136/255` at its top/bottom edges (`y = 0, 63`), `renderer.rs` (`trail_ribbon_vertices` in `draw_combat`) uses a `5.2 px` head half-width (tapering to `~0.6 px`) with a 3-vertex cross-section (`opacity = 0.0` at left/right edges, `0.72 * (1 - frac)^1.35` along the center spine) so the tail feathers smoothly to transparent without hard pixelated edges (`trail_ribbon_feathers_outer_edges_to_transparent_and_tapers_center`).
 - **Multi-tile DMap depth sorting (`Conquer.exe 0x48b224` `CInteractiveLayer::InsertObj`, `0x4818f4` `GetBase`, `0x48bb64`)**:
@@ -1056,16 +3492,368 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 - **Live skill & weapon EXP updates via `1104` `MsgFlushExp` (`MsgServer.exe 0x47d779`, `Conquer.exe 0x4e739b`)**:
   `MsgServer.exe` sends 12-byte `1104` packets (`[len=12, kind=1104, exp: u32, type: u16, action: u8, pad: u8]`) whenever combat awards weapon proficiency EXP (`action == 0`) or skill/magic EXP (`action == 1`) without leveling up, and `1103` `CMsgMagicInfo` (`MsgServer.exe 0x4858c6`, `Conquer.exe 0x4e6d7d`) on initial login and level-up (`MsgServer.exe 0x47025e`, `0x47092d`, `0x470b8b`, `0x470d2d`). `Conquer.exe 0x44ee4f` (`Dialog9`, `StrRes 10019`) computes `100.0 * exp / need_exp` from `MagicType.dat` offset `80` (`0x4cd44f` / `0x4c441f`). `sandbox-net::combat::FlushExp::decode`, `State::flush_exp`, and `session.rs` (with opt-in `CONQUER_NET_TRACE` logging for `1025`/`1103`/`1104`) apply `1104` updates to existing proficiencies and skills (`flush_exp_decodes_native_weapon_and_skill_exp_updates`, `flush_exp_updates_existing_weapon_and_skill_experience_without_inventing_entries`, `skill_text_formats_exp_percentage_and_updates_revision_on_flush_exp`, `level_exp_updates_from_1017_and_matches_levexp_dat`, `weapon_proficiency_exp_formats_from_1025_and_1104`). Note: lab EXP rate tuning must keep `cq_magictype.need_exp` aligned with frozen `MagicType.dat` (adjusting `cq_disdain.exp_factor` instead, which scales `CUser::AdjustExp` `0x42565a` / `0x43bfb3`); dividing `cq_magictype.need_exp` on the server causes skills to level up before reaching `1%` of the client's `MagicType.dat` denominator, leaving displayed EXP near `0.000%`. Similarly, `/lab/weapon-exp-10x.enabled = 100` (`tools/client-tools/src/lab_settings.rs`) divides `MsgServer.exe`'s in-memory weapon threshold table `0x004d83b8` by `100` while frozen `WeaponSkillLevelExp.ini` stays 1x (so weapon proficiency levels up 100x faster, with displayed EXP% climbing `0.000%`–`0.999%` before leveling up; character Level EXP uses unmodified `cq_levexp` + 100x `cq_disdain.exp_factor` and displays `0.000%`–`100.000%`).
 
-Live interactive visual verification of active 3D effect transparency, `KOfire01`, kill counter sizes, ghost rendering, soul orb ribbons, noticeboard depth order around `GhostMaster`, 19-cell culling, live `1104` EXP% progression, damage numbers, and monster name color tiers remains pending against the running server.
+The December 21 Windows runs above verified visible `KOfire01` and the counter
+transition online. In `xp-live05`, the fourth Pheasant (419809) received a
+kind 2 interaction with value 19800, followed by kind 14 with value 262145.
+Frame 66 at 314080 ms showed blue-white `19800` above the victim and an
+overhead red `04` above the attacker. The damage digits had disappeared by
+frame 68 at 314645 ms. This checks one outgoing hit, not damage to the hero
+or the exact animation lifetime. These frames do not establish the soul
+ribbon trajectory, noticeboard depth around `GhostMaster`, 19-cell culling,
+`1104` EXP% progression or monster name color tiers.
+
+### Player name colors and incoming hits (December 21)
+
+Docker REA 7.2.0 on the frozen binaries above confirmed both the local
+0x4a8a52 and remote 0x4b64f3 paths call Conquer.exe 0x4b5d53. For IDs
+at least 1,000,000, 0x4b4c34 tests flag 0x8000 before 0x4000 to select
+black, red or default white. It then tests 0x1 independently. Odd
+200 ms intervals override even red and black with blue. The original
+uses elapsed time from a shared first draw. The rewrite uses the shared
+frame clock, so blink phase can differ. Local attribute 26 and remote
+actor flags supply status. Changing local color invalidates both normal
+and hover textures. No local PK point thresholds or expiry timers apply.
+
+On the isolated MsgServer lab, a level 130 disposable character with
+55 PK points entered map 1038 with flag 0x4000. A fixture Bandit
+(415145, modified attack stats) sent a kind 2 interaction via 1022
+with value 2 targeting 4983955. HP fell from 8096 to 8094. Windows
+capture `pkhit01` frame 61 shows the red hero name, hit pose and
+yellow 2 over the hero. Frame 66 shows the standing pose without the
+digit. The adjacent labels partly overlap. This checks the local hit
+response without establishing exact original timing or label placement.
+
+After logout, setting the same isolated record to 115 PK points produced
+0x8000 on the next login. Frame 35 of `pkhit02` shows the black local
+name and white monster name. The two sessions did not trigger 0x1 or
+include a second player. Regression coverage checks both label paths at
+199, 200 and 400 ms with white, red, black and combined base flags, and
+checks that monster colors are unaffected.
+
+**Adjacent names.** In the ordinary 0x4b5d53 path, the client measures
+each name with `CalcuTextExtent` and subtracts half its width from the
+actor's screen X. Y uses that actor's height and font offset. Helper
+0x482427 scales the point around the screen center for zoom. Neither
+routine compares neighboring label rectangles. Remote 0x4b64f3 calls
+this path before the creature comparison. We retained independent
+anchors. Nearby names can overlap, and exact font and model offsets
+still need a side-by-side comparison.
+
+**Two-player Windows check.** On the disposable `blue21` server, Test[PM]
+stood at (444,453) on map 1002. Newly created PlayBeta (4983956) stood
+at (445,453) with the lab level set to 110. Its headless session selected
+PK mode 0 and sent one attack request. The observer logged nine 1022
+interactions from PlayBeta during the ensuing combat. Both clients saw
+flag 0x1. The observer sampled it from 6723 through 13521 ms. In
+`private-validation/rea-bar21/blue03`, frame 34 shows PlayBeta in blue,
+35 in white and 36 in blue. The observer's own name stayed white.
+Frame sampling is asynchronous and does not measure exact blink duration.
+Actor 403951 killed PlayBeta (1022 kind 14), followed by flags 0x20
+and 0x420. This did not test natural expiration of the crime flag.
+
+The adjacent names partly overlap as PlayBeta changes pose. Multiple
+yellow zeroes are also visible together in frame 34. In the trace both
+419253 and 4983956 reported kind 2 value 0 against 4983955 at 14.692 s.
+
+### Overlapping physical damage numbers (December 22)
+
+Docker REA 7.2.0 on the frozen binaries above confirms MsgServer
+0x476a70 writes kind at wire +20 and value at +24 of the 32-byte
+1022 interaction. Zero is a valid value. Conquer.exe 0x4be685 passes
+the value, tint, 300 ms delay and 30-pixel spread to 0x4d47b6. A
+nonpositive value forces a single count, so zero uses CountB0. Each
+call creates a separate 24-byte queue entry via 0x4d4cf5. The random
+helper 0x4ec40c yields an X offset of rand() % 60 − 30 after centering.
+
+The call at 0x4b5a5d anchors 0x4d49cd at the actor's X and Y − 100.
+For the first 250 ms after the delay, scale falls from 1 to 0.3 and
+alpha rises from 32 to 255. A second pass draws at 1.3 times scale,
+0.3 times alpha and 6.4 pixels higher. The next 1,200 ms hold scale
+at 0.3, rise 80 pixels and fade to transparent. Cleanup at 0x4d4c06
+removes entries past 1,450 ms of visible age. The two-pass draw
+uses 0x4a2fdb and a 64-unit glyph advance.
+
+The Rust renderer uses event sequence for reproducible offsets in
+the same range. It preserves separate misses and leaves 1105 spell
+arrival timing alone. The first implementation used a 40-pixel height
+estimate and tight spacing. The mesh correction below supersedes it.
+The earlier one-second pop and fade description is historical.
+
+In the isolated `hits22` Windows run on 1002, actors 403148 and
+4983956 both hit 4983955 for zero at 14.379 and 14.380 seconds on
+the network clock. Further pairs arrived at 15.292/15.294 and
+15.997/15.998. Frames 44 and 47 in `private-validation/rea-bar21/hits01`
+show distinct yellow zeroes side by side. In frame 47 an older pair
+is faint above the new pair. Capture filenames use the observer's
+world clock, not the network clock. Numbers can still cross labels
+and health bars. This run checks melee presentation, without measuring
+native pixel parity or exercising ranged kind 25.
+
+### Floating damage size (December 22)
+
+Rechecked the frozen Docker REA 7.2.0 findings above. MsgServer 0x476a70
+supplies the result value. Conquer.exe 0x4d47b6 selects the CountB family
+and writes 64 to the advance field at +0x50. At 0x4a2fdb the client
+applies the animated scale to X and Z and spaces digit centers by
+advance × scale. The renderer at 0x4a2eb3 positions the effect in world
+coordinates. The animation at 0x4d49cd still settles at 0.3.
+
+Object 8000 in 3DEffectObj.ini points to `c3/effect/CountB/Count.c3`.
+Its 64-unit quad has two identical motion keys. The first bone maps
+local X to X by 1.460352 and local Y to Z by −1.925509. Applying these
+factors to the cropped textures gives a 40-pixel crop a resting height
+of 23.1 logical pixels, up from 12. Centers are 19.2 pixels apart at
+rest. The Rust quads center each crop on its slot, an approximation of
+the original projection. Physical hits, missiles and spells share this
+geometry. KO counters and Battle Power badges have independent layouts.
+
+The isolated Windows observer on run53 logged damage 1 against WaterLord
+415141. In `private-validation/server-lab/check53/frames/`, 2646173994
+shows the early enlarged echo and 2646174330 and 2646174706 show the
+smaller rising blue-white digit. `observer56.err` records the settled
+scale of 0.3. This verifies a single digit in live melee. Spell scale has
+regression coverage.
+
+### Four-digit damage on run57
+
+The isolated server used map 1038 and a Pheasant generator at 52,62.
+The first observation ended without a target. After confirming the
+NpcServer connection, PlayAlpha equipped 420009 and attacked Pheasant
+415145 at 52,61. PlayBeta observed the server result **4650**. The
+private record is in `private-validation/server-lab/check53/observer57b.err`
+and its adjacent `frames/` directory. The first sampled age was 314 ms
+at scale 0.9608. At 561 ms the scale had settled to 0.3.
+
+Frame 2646939045 shows the enlarged echo. In 2646939331 the digits cross
+the target's label. Frame 2646939612 shows the separated number as it
+rises. In the latter frame the blue outline spans about 76 × 31 pixels
+(blue above 140, exceeding green by 40 and red by 35). The complete
+textured rectangles include low-alpha edges. Their combined extent at
+default zoom is 81.48 × 36.97 logical pixels, including three 19.2-pixel
+center advances. The asset regression checks these outer bounds using
+the four installed CountB textures. A matching original-client recording
+is still needed to verify pixel parity.
+
+### Ranged hits and spell number timing (December 22)
+
+The isolated `bolt22` fixture on map 1038 moved merchants 423 and 5
+near the archer. PlayAlpha bought and equipped 500003 and 1050001
+through the normal game requests. At a four-tile separation the observer
+received five 1022 kind-25 results (0, 0, 0, 7, 0). HP dropped from
+8096 to 8089. Windows capture `bolt01` frame 35 shows the yellow 7.
+
+PlayBeta used level-zero 1160 and 1000 from five tiles away. Server
+validation and 1105 target rows remain authoritative (0x476bd8 and
+0x477506/0x477592/0x47766d). The first 1160 reached its target at the
+264 ms flight tick. The old renderer already showed a number at 284 ms.
+Docker REA 7.2.0 confirms the ordinary calls in Conquer.exe 0x4921e2,
+0x49271d and 0x492b93 pass 100 and 10 to 0x4d47b6. The renderer now
+waits another 100 ms after impact, then uses the same 1,450 ms animation
+as physical damage with X offsets from −10 to +9. Sound, projectile
+tracking, target effects and received HP keep their own clocks.
+
+In `3DEffect.ini`, 1160 uses zf2-e036 (7072–7074) in flight and
+zf2-e037 (7075–7076) on impact. Thunder uses 35. These IDs map through
+`3DEffectObj.ini` to their respective C3 files. Frame 75 of `bolt01`
+shows the red projectile and frame 111 shows translucent blue lightning
+over the visible target. This checks those assets visually. Exact
+original alpha and flight cadence have not been compared frame by frame.
+
+After the fix, in `bolt02` the first 1160 landed at 264 ms. At spell
+age 348 ms there was no digit. At 385 ms the number was 21 ms into its
+animation. Frame 94 shows the emerging 7 with the floor visible through
+the red impact. The first Thunder had no digit at 87 ms and a digit at
+119 ms. Both pairs of spells hit for 7 each, reducing HP from 8061 to
+8033. These readings come from the Windows observer's presentation
+state, independent of asynchronous screen capture timestamps. Special
+split-hit scheduling was not verified in this fixture.
+
+The equipped archer issued a request early in `bolt02` with no
+kind-25 response observed. In `bolt03` the observer entered the world
+11.5 seconds before starting the other client. Six kind-25 misses
+arrived. The reason for the previous missing response is unknown.
+The first 1160 in this repeat dealt zero. At age 356 ms the digit
+was absent and at 391 ms it was visible, 27 ms into its animation.
+
+### Online monster name colors and progression (December 21)
+
+The isolated `progress21` server placed passive monsters on map 1038 with
+controlled levels. The Windows client received their levels in spawn data.
+With a level 48 hero, `progress01` frame 1 at 30001 ms showed Pheasant
+(43) green, Turtledove (48) white, Robin (49) red and Bandit (53) black
+in the same view. This covers both five-level boundaries in the native
+`0x4b5d53` comparison. The fixture changed levels and spawn locations in
+the disposable database. It did not override label colors. Player PK flags
+and blinking were outside this check.
+
+In `progress02` the observer initiated one chase against WaterLord (415145)
+and selected the panels automatically. The server awarded EXP during combat.
+Both equipped proficiencies started at level 12 with zero EXP in the lab.
+The trace recorded 33 `1104` packets. Action 0 reported the running totals
+for Sword (420) and Club (480). With the level 13 threshold of 142,500,000
+in `WeaponSkillLevelExp.ini`, Sword showed 0.002% in frame 22 (3,145 EXP)
+and Club showed 0.015% in frame 38 (21,014 EXP). Frame captures can include
+an update after the observer sampled the timestamp in the filename.
+
+Action 1 advanced elementary Phoenix (5030) from 13 to 20 EXP. Its open
+panel changed from 0.094% in frame 45 to 0.099% in frame 58, matching
+19 and 20 EXP against `cq_magictype.need_exp` 20,240. After logout, the
+saved totals matched the final packets and client state for Sword (18,408),
+Club (36,822) and Phoenix (20). This verifies awards within a level. The
+run did not cross a level boundary or exercise manual panel selection.
+
+In frames 22 and 38 the old 174-pixel hint clipped `StrRes.ini` entry
+100089. It also chose the wrong message for that level 48 character.
+REA 7.2.0 on the frozen hashes above traced the selected weapon in
+`Conquer.exe` from 0x44fd43 (call at 0x44ff9c) through 0x4cace8,
+0x468b22 and ShowStringEx with the Arial resource 10049. The character
+record handler 0x4e9e9e sets 0x56ec58 from payload byte +0x42. If the
+proficiency level is at most the integer hero level divided by ten, the
+hint uses 100089. Above that limit it uses 100090 with (level − 1) × 10
+below level 12 and 100091 with level − 12 otherwise. That gives
+`Attack +0%` at proficiency 12 on a level 48 hero. The Windows rewrite
+fits only the hint to 170 pixels plus room for overhang and shadow.
+This is a layout accommodation for the local font. Native pixel sizing
+has not been established. The hint never controls progression.
+
+On the server, 0x41fe94 calls 0x47d891 at 0x41fefa and 0x4200b8
+to construct complete 1025 records with identity, level and EXP.
+
+The separate `level21` disposable server started the level 130 hero
+one point below each threshold. During one chase against WaterLord,
+Sword and Club went from level 2 at 67,999 EXP to level 3 at zero
+via 1025. Subsequent 1104 awards used the new level. In the `level01`
+Windows capture, frames 26 and 41 showed Sword at 2.194% and Club at
+6.499%, three stars each and the complete 100089 sentence. Phoenix
+received 1104 action 1 at 20,240 followed by 1103 at level 1 with
+zero EXP. Frame 72 showed one star and 0.024% (9 of 37,060).
+The observer selected the panels automatically.
 
 ## Death -> Ghost Transform & Revive Flow (December 13)
 
 REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`) and `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`), stored in ignored `private-validation/rea/`:
 
 - **3,000 ms Ghost Request (`Conquer.exe 0x4a9066` / `0x4a8546`, `MsgServer.exe 0x4198bd` `CUser::BeKill` & `0x45d64a case 0x89` -> `0x41e551` `CUser::SetGhost`)**: `CUser::BeKill` sets dead bit `0x20` and starts a 20-second server revive timer (`0x14`), without setting `0x400`. `3,000 ms` after the client gains `0x20` without `0x400`, `sandbox-net::state::State::due_ghost_request` / `session::worker` sends `1010` subtype `137` (`0x89` `actionGhost`) with zero coords/data. The server responds by setting `0x400` and ghost `lookface = orig + 980_000_000 / 990_000_000`.
-- **20s Countdown & Revive / Revive Here UI (`Conquer.exe 0x4a9066`, `0x4de50f`, `0x438cb2`, `0x45fd5c`, `0x4a8294`; `MsgServer.exe 0x45d64a case 0x5e` -> `0x41e34c`)**: Entering `0x400` starts `revive_started`, pushes `"You have to wait for 20 seconds to revive!"`, suppresses the overhead health bar when `health == 0` (`labels.rs`), renders the translucent upright ghost mesh (`0.55` opacity, `depth_write: false`, no `@shadow`, `frame.rs`), draws `CountB` `20..0` at `(viewport_w - 80, viewport_h - 200)` (`overlays.rs`), and displays `XpSkillType0` (`Revive`) / `XpSkillType5` (`Revive Here`) at `(width - 100, height - 173)` and `(width - 50, height - 173)` (dimmed until `20 s` elapses, and dimmed for `Revive Here` without Heaven Blessing bit `1 << 33`, auto-brightening via `revive_locked` in `world_ui`). Clicking checks 20s wait, stationary state, and Heaven Blessing before sending `1010/94` (`actionReborn`, `data = u32::from(here)`).
+- **20s Countdown & Revive / Revive Here UI (`Conquer.exe 0x4a9066`, `0x4de50f`, `0x438cb2`, `0x45fd5c`, `0x4a8294`; `MsgServer.exe 0x45d64a case 0x5e` -> `0x41e34c`)**: Entering `0x400` starts `revive_started`, pushes `"You have to wait for 20 seconds to revive!"`, suppresses the overhead health bar when `health == 0` (`labels.rs`), renders the translucent upright ghost mesh (`0.55` opacity, `depth_write: false`, no `@shadow`, `frame.rs`), draws `CountB` `20..0` at `(viewport_w - 80, viewport_h - 200)` (`overlays.rs`), and displays `XpSkillType0` (`Revive`) / `XpSkillType5` (`Revive Here`) at `(width - 100, height - 173)` and `(width - 50, height - 173)` (dimmed until `20 s` elapses, and dimmed for `Revive Here` without Heaven Blessing (positive attribute 18 or flag bit 28 or 33), auto-brightening via `revive_locked` in `world_ui`). Clicking checks 20s wait, stationary state, and Heaven Blessing before sending `1010/94` (`actionReborn`, `data = u32::from(here)`).
 
-Automated tests (`ghost_transform_and_revive_timer_follow_native_protocol`, `ghost_transform_lookface_and_flag_pick_native_ghost_bodies`) verify the 3s request latch, `0x400` notice/timer lifecycle, and ghost body mapping; live interactive kill -> ghost -> revive verification against the running server remains pending.
+Automated tests (`ghost_transform_and_revive_timer_follow_native_protocol`, `ghost_transform_lookface_and_flag_pick_native_ghost_bodies`) verify the 3s request latch, `0x400` notice/timer lifecycle, and ghost body mapping.
+
+### Ghost presentation timing (December 20)
+
+The Rust client preloads both models from `ini/TransForm.ini` (sections 98
+and 99, matching Look values, Scale 100) with textures and audio. Local and
+remote players share the prepared forms within a session. Only the server's
+ghost flag or explicit ghost transform selects one. The local renderer applies
+opacity and shadow changes with the installed body. The equipment portrait
+keeps the human model when identity, body, hair, profession and visible gear
+match. A cache miss or changed equipment uses the existing appearance loader.
+This optimization leaves the original request and revive timers unchanged.
+
+In a muted two-client Windows run on the isolated supplied server, the victim
+on map 1038 went from flags 0x20 with body 3 directly to 0x420 with body 98.
+The observer drew body 98 about 56 ms before the victim, down from 395 ms in
+the earlier run. These are render timestamps on one host, not a latency
+guarantee. Both views showed the ghost. City revive restored body 3, flags 0
+and 93 HP on map 6001. Private traces and captures are in
+`private-validation/server-lab/ghost20` and `ghost21`.
+
+The follow-up run in `private-validation/server-lab/ghost22` used female
+body 1 and two muted Windows clients. In one connection the victim died on
+1038, revived on 6001, returned via a temporary lab NPC and died again on
+1038. Map cleanup released 10 and 35 textures on the two transfers. Both
+deaths hit the local cache and went directly from body 1 with flags 0x20
+to body 99 with flags 0x420. Both clients showed the ghost in each capture.
+The local draw followed the observer by 22 ms and 25 ms respectively
+(`a/err2.log`, `b/err.log`, captures `ghostA` and `ghostB`). Both city
+revivals restored body 1, 93 HP and clear flags on 6001. These checks
+cover the model and visible textures after map cleanup. The temporary
+return route was specific to the test fixture.
+
+### Windows Revive Here check (December 21)
+
+In the disposable revive21 lab, a private Windows build received positive
+attribute 18 with local flags zero. The character died at (50,64) on map
+1038. The second session recorded dead flags 0x20, then 0x420 and
+lookface 980011003 about 3.01 seconds later.
+
+The test posted mouse messages to the Windows game window at (1341,620)
+in a 1366 × 768 viewport. A click just after one second of ghost time
+produced "You can't revive at the moment!" with both buttons dimmed.
+At 20.326 seconds both buttons were bright and the countdown was gone.
+Clicking Revive Here restored 93 HP and cleared the timer and flags on
+the same tile without a transfer. The observer recorded lookface 11003
+and Revive motion 20.64 seconds after ghosting. Its cached attribute 0
+still read zero, so only the local session confirms restored HP.
+
+The local health bar returned while the ghost was still visible during
+the revival effect. Samples first showed restored HP at 33.505 seconds
+and body 3 at 33.803 seconds. This is an observed delay in the Rust
+build. Original-client timing and physical mouse input remain unchecked.
+Private evidence is in `private-validation/rea-bar21/revive02/`
+(`bar.err`, `checks.txt`, `peer.txt` and window captures).
+
+### Returning to human form after Revive Here (December 21)
+
+Docker REA 7.2.0 on the frozen binaries above shows MsgServer 0x41e34c
+calling 0x41e806 on the accepted revival path. Conquer 0x4e7f2c reads
+1017 attribute 12 (lookface) from the value at +16 in the first entry.
+It passes the body remainder to 0x4a3711 and the quotient by 10,000,000
+to 0x4a4e6f. The zero-transform branch restores appearance components
+directly via 0x4b502f, 0x4b50a8 and 0x4b513d. There is no explicit wait
+in that branch. This static check does not measure original frame timing.
+
+The Rust status path previously waited for the background appearance
+load when no new World event arrived. It now restores the stored human
+portrait when both 0x20 and 0x400 are clear, the transform is zero and
+identity, body, profession, hair and visible gear still match. The load
+continues to refresh textures and audio. HP alone cannot trigger reuse.
+
+The private Windows retest in `private-validation/rea-bar21/revive04/`
+logged the HUD snapshot and installed body together on each redraw.
+The first redraw with 93 HP after death (33.482 s) already had flags
+zero, lookface 11003 and body 3 on the original tile. The background
+job was still pending until 33.791 s. Earlier 100 ms samples in
+`revive02` and `revive03` polled network state independently of the HUD
+and cannot establish an exact frame count.
+
+### Targeting a revived player with unknown HP (December 21)
+
+The two-player run in `private-validation/rea-bar21/revive06/` repeated
+the [player targeting check](gameplay-followup.md#player-targeting-death-and-revival)
+on 1038. The observer's attack request was blocked locally during ghost
+form. After Revive Here, the Windows player had 93 HP at (50,64).
+The observer saw lookface 11003, flags zero and Revive motion while
+attribute 0 still held zero. Its next physical attack about ten seconds
+later produced a second death on both clients. The Windows player became
+a ghost again. The earlier revive05 run did not complete revival after
+the automated click. Its cause is unknown.
+
+The regression `remote_revive_restores_targeting_without_a_health_packet`
+covers both orders of 1017 attributes 12 and 26, a later HP update and
+the opposite eligibility of ordinary and revival spells. Only physical
+attacks were exercised live. The observer does not infer a positive HP
+value from a change of form.
+
+### Diagnosing revival clicks (December 21)
+
+With `CONQUER_NET_TRACE` enabled, the temporary `conquer-net-trace.log`
+records ghost left-button events, logical pointer coordinates and focus.
+`revive click here=true` means the HUD dispatched Revive Here. Local
+countdown, movement, blessing and session rejections have separate entries.
+The worker records a failed recheck or `1010/94 written` after a successful
+socket write. Confirm the outcome separately from server state. No retry
+or change to the eligibility clock is part of this tracing.
+
+In `private-validation/rea-bar21/revive07/` the Windows test posted
+press and release at (1341,620) with focus. The early click stopped at
+the countdown check. The next release dispatched at 37.756 s and the
+single write completed at 37.762 s on the trace clock. The HUD regained
+93 HP and body 3 on the same tile. The observer saw Revive motion.
+The repeat in `revive08` also produced one write on the first eligible
+click and restored 93 HP. Both runs used automated Windows messages.
+Physical mouse input remains untested. The older
+revive05 trace predates these markers and cannot identify where its
+click stopped.
 
 ## Combat Polish, Ghost Lockout & `SpiritHealing` (December 13 Follow-Up)
 
@@ -1075,6 +3863,142 @@ Automated tests (`ghost_transform_and_revive_timer_follow_native_protocol`, `gho
   - `actors::Scene::intake_with` no longer suppresses hostile `1105` hits (`sort` in `{1, 3, 4, 5}`) during locomotion; `take_local_spell_stun` stops active movement and holds the hero in place for the `Action::Hit` (`320`) clip.
   - `Repeat.reach` replaces the hardcoded `> 1` check in `worker.rs::pump_attack` so ranged/polearm attacks do not stall. Server `NpcServer.exe` remains authoritative over monster `1005` movement (including fleeing when `cq_monstertype.escape_life > 0`).
 - **`SpiritHealing` Self-Cast (`MagicType.dat 1190`, `Action::Magic 903`)**: `actors::Scene::reaction` evaluates `p.actor == identity` before target hit reactions so self-targeted `SpiritHealing` plays `Action::Magic` (`903`), and `worker.rs` clears `Social::Sit` (`State::clear_social`) on cast/`1105` so the hero stands up.
+
+### SpiritHealing seen by a nearby player (December 21)
+
+Docker REA 7.2.0 on the frozen binaries above confirmed that MsgServer
+0x48cf2e routes sort 2 to 0x48da86. It builds the 1105 effect through
+0x477506 and 0x477756 and applies the health change separately. Conquer
+0x4e6e34 receives the caster at +4, skill and level at +12/+14, count at
++16 and 12-byte targets beginning at +20. Playback 1 reaches 0x4921e2
+through 0x491e6e. It posts the caster action via 0x4d75d6 and bounds
+remote healing by the maximum from virtual slot +0x90. MagicType.dat
+1190 levels 0–2 use sort 2, stamina 100 (+120), playback 1 (+140) and
+action 903 (+144). Powers at +48 are 500, 800 and 1300.
+
+Two headless clients used adjacent tiles on 1038. A disposable level 40
+Trojan with level 0 SpiritHealing sat until stamina reached 100. Natural
+recovery raised HP from 1 to 7 before casting. Both clients received
+1105 with the caster as the sole target and value 500. The caster had
+97 HP and zero stamina after the cast. The observer previously retained
+Sit (250) after the cast and projected 500 HP without a known maximum.
+
+On repeat the self-cast replaced the observer's seated base pose with
+Idle. The effect still carries the original power. For remote players
+with no observed HP capacity the client skips the healing projection.
+This is a compatibility safeguard for incomplete player data. The
+observer still had no HP observation five seconds later. Private logs
+are in `private-validation/server-lab/revive21/heal/log1.txt` and
+`log2.txt`. The asset test checks action 903 during the clip and its
+expiry separately. No live graphical comparison was made.
+
+### Delayed hits and potion checks (December 21)
+
+Docker REA 7.2.0 on the frozen binaries confirmed the dead-bit check
+before action 320 via 0x4d75d6 in Conquer 0x4921e2 and 0x492b93. The
+server supplies the spell result through 1105 (MsgServer 0x477506,
+0x477592 and 0x47766d). The client now synchronizes life state before
+processing hits. The local movement stop uses the same life check as
+the pose, and entering death or ghost form clears an outstanding stop.
+Ignoring old-life events across revival is a reconciliation safeguard.
+The RapidFire regression checks dead, ghost, revived and fresh hits.
+
+### Remote reactions across revival (December 21)
+
+The client and server hashes matched the frozen pair for the REA 7.2.0
+findings above. The remote pose path now applies the same life boundary
+as local hit presentation for player IDs starting at 1,000,000. A ghost
+can have idle motion, so checking only for dead motion allowed a delayed
+1105 hit to replace the ghost or revival pose. The original dead check
+supports suppressing the hit while dead. Filtering old events after
+revival is a rewrite reconciliation choice.
+
+The actor keeps the revival time independent of subsequent movement.
+1017 attributes 12 and 26 restore the living form. A replacement 1014
+for the same visible player carries forward the boundary, or establishes
+one when it replaces a dead or ghost appearance with a living one.
+Server HP, damage, movement and attack scheduling are unchanged.
+
+The regression uses the supplied skill 8000 level 0. An observer sees
+the first hit, then death at 10 ms, ghost at 30 ms and revival at 60 ms.
+Before the fix the second pulse at 150 ms returned Hit. The regression
+requires no old reaction and accepts a new spell at 150 ms. These times
+exercise event ordering in a synthetic test, not measured server delays.
+The [two-player revival check](#targeting-a-revived-player-with-unknown-hp-december-21)
+used physical attacks.
+
+### Two-player Thunder and revival checks (December 21)
+
+Two headless Rust sessions used the original server on an isolated internal
+network. The victim stood at (50,64) and the caster at (51,64) on map 1038.
+The disconnected fixture used a future `god_status` value of 26122919,
+matching the date format of an active lab record. Both runs waited for
+server-reported blessing. The earlier staged stone never appeared in the bag
+and was not consumed. A different disposable target had previously timed
+out waiting for character data after account login. The cause is unknown.
+
+| Private log under `private-validation/server-lab/phase3live21` | Starting HP | Ghost time before request | HP after Revive Here | HP after fresh Thunder |
+| --- | ---: | ---: | ---: | ---: |
+| run07.txt | 1 | 21.012 s | 93 | 87 |
+| run08.txt | 5 | 21.004 s | 93 | 87 |
+
+Both sessions saw 1105 skill 1000 level 0 report 6 damage on each hit.
+The first hit reduced HP to zero, with flags 0x20 and Dead motion.
+About three seconds later the observer saw flags 0x420 and lookface
+980011003. Immediate revival and melee targeting were blocked. Run 08
+also checked that Thunder rejected the ghost as an unavailable target.
+Revive Here restored lookface 11003, flags zero and Revive motion on the
+same tile. The observer rejected the stored first hit's receipt time
+through `Actor::can_react` and accepted the fresh hit about 11 seconds
+later. After disconnection the database confirmed 87 HP and the same
+positions in both runs. Caster mana fell from 50 to 48 to 46.
+
+These sessions verify server state and reaction eligibility. They did
+not render GPU frames or deliver a delayed RapidFire pulse across an
+actual revival. That short overlap is covered by the synthetic test above.
+
+### Windows observer during remote revival (December 21)
+
+Two isolated sessions on 1038 repeated the Thunder check with a muted
+1366×768 Windows caster and a headless target. The private build automated
+the two casts and logged remote motion. The original server supplied both
+1105 results and the revival. Each run captured 89 game-window images.
+
+The observer discarded the human model when the ghost key replaced it.
+After revival both the model and name were missing while the worker
+reloaded the appearance. In `private-validation/rea-bar21/phase3gpu01`
+the observer logged Revive at 30239 ms. Samples at 30267, 30406 and
+30552 ms showed empty ground. The human was visible at 30704 ms.
+
+The cache now retains a matching human model and its audio in spare slots
+while the ghost is visible. This follows the body remainder used by
+Conquer 0x4e7f2c and the direct appearance restoration described above.
+Ghost rendering still uses the received form. Gear, colors and hair must
+match the human key. Current appearances have priority within the existing
+64-model budget. A cache miss still uses the worker.
+
+In `phase3gpu02` the observer logged Revive at 30182 ms. The first sample
+afterward (`frame-30244-38.png`) showed the human in the revival pose.
+No sampled gap appeared through 32522 ms. The second Thunder strike
+(`frame-41546-59.png`) showed the lightning and a 6 over the player.
+The target recorded 93 → 87 HP and the database confirmed 87 HP and
+48 caster mana after logout. Frame labels use the last observed redraw
+time before capture. They do not measure exact presentation latency or
+establish original-client frame parity.
+
+Two headless clients on 1038 saw Thunder 1000 level 0 report 6 damage
+to the same target. HP fell from 93 to 87. The staged potion did not
+appear in the bag in either attempt. In a separate session at (466,328)
+on 1002, the character bought 1000000 from Pharmacist 3 for 5 silver,
+then used 1009 action 4 with parameter zero. The item disappeared and
+HP rose from 10 to 80. Private evidence is in
+`private-validation/server-lab/revive21/hit/{log1,log2,buy}.txt`.
+
+Conquer 0x4b108b plays the mapped item sound. GameData 0x10004232
+loads MediaEffect.ini. Asset tests check 9 gethp, 7 getmp and 18
+getarrow mappings and non-silent decoded samples from the three WAVs.
+The live tests did not exercise speaker output or a delayed hit across
+death. Movement interruption and animation timing were tested separately.
 
 ## December 14 Stun, Hit Reaction, Potion Audio & Instant Same-Map Revive
 

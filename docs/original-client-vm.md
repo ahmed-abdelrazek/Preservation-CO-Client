@@ -4,6 +4,9 @@ The rewrite has a native Rust UI and does not embed Flash. These commands run
 the supplied Windows executable as a private reference for
 [login research](login-ui-reference.md), not as the rewritten game.
 
+For routine Windows comparisons, [launch the prepared copy directly on the host](#direct-windows-host-launch-and-linux).
+The Hyper-V instructions below apply only to guest-specific research.
+
 ## Payload and Hyper-V
 
 Use a verified disposable client from [the server lab](server-lab.md). Never
@@ -106,17 +109,50 @@ registers a control on the host. Capture the result before claiming success.
   [owner recordings](login-ui-reference.md#owner-recordings). GM permission is
   still unverified; keep these later results separate from the startup experiment.
 
-## Direct host experiment and Linux
+## Direct Windows host launch and Linux
+
+The Windows reference launcher routes account login to localhost. The game
+uses the address in the 1055 response. With the Docker bridge on localhost
+ports 9958 and 5816 and the lab redirect at 10.50.65.1, use the following
+when the host already owns 10.50.65.1 and nothing listens there on port 5816.
 
 ```powershell
 ./scripts/windows/run-original.ps1 -PrepareOnly
-./scripts/windows/run-original.ps1
+./scripts/windows/verify.ps1 -Action BuildTools
+./scripts/windows/run-original.ps1 -HostGameRelay
 ```
 
 The Windows wrapper verifies prepared Conquer.exe/Flash.ocx, adds an authored
 application-local COM manifest and launches Conquer.exe blacknull. It performs
-no host registry registration. Successful activation/UI is unconfirmed; the
-frozen installation is untouched.
+no host registry registration. The optional relay accepts only the host's own
+10.50.65.1 address and forwards game traffic to 127.0.0.1:5816. Keep the
+wrapper open. It stops the relay when the launcher exits, with a four-hour
+relay limit. Omit the switch if the game redirect is already served.
+No guest, network adapter setup or firewall change is part of the launcher.
+On December 21 the prepared original client reached map 1038 twice on this
+host through a temporary relay with these endpoints. The frozen installation
+is untouched.
+
+In the later long-flight test the compiled relay accepted the game connection
+but the original client stayed at loading. The Docker bridge logged 331 bytes
+from the server and zero from the client before disconnect. A fresh launch
+with the temporary host relay reached the world and recorded both
+[full flights](actors-combat.md#full-diagonal-flights-observed-on-the-windows-host).
+The compiled Windows helper reproduced the stall in three local tests.
+After a server greeting, a delayed client reply timed out each time and
+the helper logged Winsock 10035. The accepted socket inherited nonblocking
+mode from the listener. A read before the reply arrived ended the upload
+worker. The listener still polls, but the relay now explicitly sets both
+connected streams to blocking mode with read and write timeouts before
+cloning them for the workers.
+
+🟢 **PASSED** — All three delayed round trips succeeded after rebuilding
+`client-tools.exe`. The original Windows 5065 client then entered map 1038
+through `run-original.ps1 -HostGameRelay` with the disposable observer.
+The private window capture is `private-validation/server-lab/host49/relay55.png`.
+The regression `relay_waits_for_delayed_client_reply_on_inherited_nonblocking_socket`
+forces the accepted socket into nonblocking mode even on platforms where it
+would ordinarily start in blocking mode.
 
 scripts/linux/run-original.sh uses the isolated Wine observation harness. The
 original PE executable is not native Linux; graphics/COM failures are recorded

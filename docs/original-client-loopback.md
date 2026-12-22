@@ -54,7 +54,11 @@ Build the 32-bit Windows reference hook (once, or after updating `tools/referenc
 Prepare and launch the original 5065 client against the running local lab bridge:
 
 ```powershell
-./scripts/windows/run-original.ps1
+./scripts/windows/verify.ps1 -Action BuildTools
+./scripts/windows/run-original.ps1 -HostGameRelay
 ```
 
-*(Note: our Rust client `conquer-sandbox.exe` has no loopback/self-IP rejection and connects directly to `127.0.0.1:9958` and `127.0.0.1:5816` via `server/Server.dat` without any hook.)*
+The [host game relay](original-client-vm.md#direct-windows-host-launch-and-linux)
+requires the existing local address 10.50.65.1 and a free port 5816 there.
+Omit the switch if the redirected game address is already served.
+The Rust client connects directly to localhost via `server/Server.dat`.

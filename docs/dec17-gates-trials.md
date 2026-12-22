@@ -147,7 +147,9 @@ the segment including diagonal corners. A closed gate, a climb above
 above the lower endpoint also vetoes it if its elevation exceeds 210
 or its height above that endpoint exceeds 120. This can include high
 non-wall obstacles. Low unsuitable landings may still shorten a jump.
-Each shorter candidate is checked again. No plan or animation is
+Each shorter candidate was checked again in this version. The later
+[jump destination check](movement.md#jump-destination-and-feedback)
+supersedes the range clamp and landing fallback. No plan or animation is
 created on rejection. The worker still rechecks changing gate states
 before sending. No packet format or server permissions changed.
 

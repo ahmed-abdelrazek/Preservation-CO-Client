@@ -108,7 +108,8 @@ and mentor power at +24. Conquer 0x4c7d66 uses those last two values in
 reverse order for StatusTips.ini 44. GuideBattleEffect uses effect.ani
 frame 0. The rewrite hides the icon when mentor power clears. The owner
 requested rank immediately after Heaven Blessing and sharing before
-training. This affects display only, without awarding power locally.
+training. This ordering affects display only. See the
+[1017 grant and 2066 updates](mentor.md#shared-battle-power) for scoring.
 
 Human 1014 spawns carry a guild ID and rank at +20. Missing guild names
 use the same 1107/6 request as the hero (Conquer 0x4c9da6, MsgServer
@@ -159,6 +160,27 @@ actions to the active view. The headless export includes a compose sample.
 Headless previews and packet fixtures do not establish live delivery.
 Testing real donations, promotions, two-account contact changes, inspection
 and message posting or removal requires a dedicated online session.
+
+### Guild names during login and hover (December 21)
+
+Docker REA 7.2.0 on the frozen client confirmed the name cache lookup
+at 0x4c9da6 and the 1107 action 6 request on a miss. MsgServer 0x481491
+dispatches it to 0x47620d. The client now shares the outstanding request
+between the hero's 1106, nearby 1014 players and friend profiles. A new
+membership can still query its own name at the 256-ID peer limit. The
+overhead label suppresses the rank until the guild name arrives.
+
+On the isolated server, two headless sessions on 1038 independently
+resolved guild 1 as 天下 with rank 50. The member's 1106 arrived before
+the name. The observer used the packed guild ID and rank from 1014.
+In the Windows label export the default face returned glyph zero for
+both characters. A cached system font covering the guild name provided
+distinct glyphs. The fallback is limited to unresolved Han text in guild
+labels and leaves wire encoding, player-name alignment and the optional
+Unicode renderer unchanged. It requires a suitable installed font.
+Member, leader and hover exports are in the ignored directory
+`private-validation/server-lab/revive21/guild/`. They exercise the label
+renderer separately from the online sessions.
 
 ### December 15 layout
 

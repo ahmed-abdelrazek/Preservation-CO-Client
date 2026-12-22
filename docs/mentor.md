@@ -19,6 +19,41 @@ This is local input routing. The server receives no movement request from
 a click inside these panels. The UI export checks containment before
 press and release, and checks that adjacent ground remains available.
 
+## Shared Battle Power
+
+December 21, Docker REA 7.2.0, hashes above rechecked. Guide.dll
+0x10004ae2 applies a configured percentage and cap to the positive power
+difference. MsgServer.exe 0x4291f5 uses 0x455e7c and 0x455ee9 to send
+two ordered entries of type 37 in local user attributes (1017). The type
+words are at +12 and +24. The first value (+16) is the share in points.
+The second (+28) is mentor power for StatusTips.ini 44 via 0x4cf734.
+Treating these entries as a dictionary would lose the actual share.
+
+Conquer.exe 0x4e7f2c handles a positive leading 37 by setting word 1
+mask 4 (0x4b4c14) and icon 44. It reads the previous share at hero+0x1100
+via 0x4aff6a, adjusts hero+0xc34 by the difference via 0x4b7954 and
+0x4b797f and saves the new share via 0x4b02e8. A nonpositive value
+removes the contribution and clears the mask via 0x4b4c01. 0x4aac39
+copies the subtotal to hero+0x1090 and includes it in hero+0xc30.
+
+Guide.dll 0x100010f8 sends 2066 action 6 via 0x1000d71c with mentor
+and pupil at +8/+12 and share and mentor power at +20/+24. Conquer
+0x4c7d66 gates score changes on 0x4b4c34(4,1). The rewrite tracks an
+active grant separately from roster and tooltip data. Action 6 can
+replace an active share, including with zero. Changed points use
+StrRes 100244 on channel 2005. Relationship removal clears the grant
+(0x4e1bac, paths at 0x4e23df and 0x4e255f). The other direct writer
+found for this subtotal handles nobility (0x4b8028). No separate guild
+contribution was identified in these paths.
+
+The rewrite also guards against reordered messages. A grant received
+before the first valid mentor roster is associated with that mentor when
+the roster arrives. A zero sender ID on an update preserves the known
+identity. Replacing that mentor discards the old points and tooltip and
+reevaluates icon 44 from the new roster. This is a compatibility rule
+covered by synthetic packet tests. The December 17 online observations
+establish roster values only, without verifying that delivery order.
+
 ## Relationships
 
 Conquer 0x4e1b39 builds a 24-byte 2065. Action at +4 selects recruit

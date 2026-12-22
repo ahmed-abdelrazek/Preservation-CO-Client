@@ -21,7 +21,7 @@ gameplay compatibility. There is no defensible completion percentage yet.
 
 | Area | What exists | Work required for the original experience |
 | --- | --- | --- |
-| Transport and login | Shared Rust sockets, native DH/CFB, bounded admission/world entry and online character creation; online default | Complete gameplay synchronization, richer server errors, reconnect and production transport |
+| Transport and login | Shared Rust sockets, native DH/CFB, bounded admission/world entry, online character creation, online default and manual sign-in after disconnect | Complete gameplay synchronization, richer server errors and production transport |
 | World state | Online local player/movement/corrections, bounded NPC/dialog/transfer, floor-item lifecycle and bounded remote actors/monsters/siege entities | Full multi-player visibility/map lifecycle parity and complete live siege/boss verification |
 | Movement | Local A* collision plus network-worker walk/run/jump scheduling, authored durations, correction epochs and native acknowledgements | Native portal traversal verification, dynamic constraints, native speed calibration and recorded timing/collision comparisons |
 | Character appearance | Offline `character.ini` plus initial online identity/equipment snapshot, body/hair/weapons, six movement actions | Complete item-action updates, headgear/face parity, broader appearance catalogs, NPC/monster rendering, attack/cast/hurt/death/emote actions |
@@ -338,6 +338,9 @@ replace the Rust client's intentionally tested first-positive-influence rule.
 
 ## Implementation order
 
+See the [remaining phases and acceptance checklist](remaining-phases.md)
+for the current delivery order, evidence and open verification work.
+
 1. **Define the exact compatibility target.** Freeze reference hashes and assets,
    inventory confirmed 5065 features, and define behavior and visual comparisons.
    See [the stage-1 contract](compatibility-target.md) for the frozen corpus,
@@ -384,8 +387,8 @@ replace the Rust client's intentionally tested first-positive-influence rule.
    correction 108/ack 138 and stale-plan cancellation pass encrypted socket tests.
    Online creation now passes a disposable native-server test. Local attributes and
    item additions/updates feed status and background appearance preparation.
-   Interactive comparisons, other moving entities, complete item actions and
-   automatic reconnect remain pending. Native NPC
+   Interactive comparisons, other moving entities and complete item actions
+   remain pending. A disconnect during play requires a new sign-in. Native NPC
    dialogs and portal transfer loading are implemented; dialog open/cancel passes a
    native probe, while portal lifecycle passes synthetic encrypted socket checks.
    Real portal traversal and interactive dialog comparison still need verification.

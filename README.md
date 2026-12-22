@@ -38,8 +38,10 @@ handshake. Implemented online systems include:
 - Skills, weapon proficiencies, F1–F10 hotbar, social actions, region music and SFX
 - Chat, whispers, team, friends, guild, trade, booths, mentor and nobility UI & packets
 
+If your game session disconnects, sign in again from the login screen.
+
 Remaining work and verification boundaries include full multiplayer/remote-player
-visual parity, complete spell/corpse/effect parity, automatic reconnect, live
+visual parity, complete spell/corpse/effect parity, live
 Linux graphical validation and Stage 14 modern TLS/production security. See
 [world UI](docs/world-ui.md) and [online setup and current limits](docs/online-client.md).
 Use **`--offline`** for the independent login/creation/Twin City preview (which
@@ -135,7 +137,8 @@ pacing/waits; they are not GPU-only timings. Skipped surface frames are not coun
 | Space | Stop after the current step or jump |
 | Action panel / inventory drag to F1–F10 | Bind an action or usable item |
 | F1–F10 or right-click a shortcut | Perform the bound action or use the item |
-| Ctrl+F6 | Cycle render cap: 30, 60, 144, display rate |
+| [Options](docs/world-ui.md#display-options) | Set the FPS limit, Unlimited and V-Sync |
+| F12 in world | Save the game window and HUD as a JPEG in `ScreenShot/` under the launch directory |
 | Ctrl+F2 in world | Return to the login preview |
 | Escape | Login: confirm exit; creation: Back; world: open exit dialog |
 | Minimap buttons | Toggle crop/full-map view and expand/collapse |

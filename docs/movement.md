@@ -4,20 +4,73 @@ Online now supports local player walking/running and jumping through the native
 game connection. The network worker owns real-time step scheduling; redraws only
 sample its presentation. Left-click selects a path, holding/moving changes the
 goal, `/` switches walk/run, Ctrl+left-click queues a jump and Space stops future
-steps. The current step finishes because its packet is already sent. Focus loss
-and exit dialogs also cancel planned movement. Shift turn-in-place remains
-offline-only. See [online scope and verification](online-client.md).
+steps. After an attack, Space also requests a [stationary battle stop](actors-combat.md#stopping-an-adjacent-melee-attack-december-21).
+The current step finishes because its packet is already sent. Focus loss
+and exit dialogs also cancel planned movement. See [online scope and verification](online-client.md).
 
-Online paths use the existing collision planner and authored foot durations,
-with a 256-cell bound. Jump validation/arc uses the existing limits below. Server
+Online paths use the collision planner and authored foot durations,
+with a 256-cell bound per queued plan. Path Finding chains plans for longer
+routes. Jump validation/arc uses the existing limits below. Server
 correction 108 snaps to the supplied coordinates, clears the old plan/progress,
 invalidates stale input and sends acknowledgement 138. Own jump echoes confirm
-the sent jump rather than playing it twice. Same-map relocations are applied;
-different-map transfer remains an explicit disconnect/reconnect limitation.
+the sent jump rather than playing it twice. Server map changes suspend input
+until the destination is ready.
 There is no silent fallback to offline movement after an error. Native position
 round trips are verified; native speed calibration and interactive comparisons
-remain separate. NPC interaction, combat, portals and other moving actors are
-still pending.
+remain separate.
+
+### Twin City warehouse route
+
+The [Bird Island return](server-english.md) on map 1002 is (232,190).
+The [Path Finding menu](world-ui.md#world-hud-controls-system-notices-chat-limiter-broadcasts-and-path-finding-december-12)
+uses MapDestination.dat's Deposit/Withdraw entry for NPC 8. Its target
+(409,353) is two tiles from the keeper at (409,351). Create warehouse pw
+is a different entry for NPC 1061.
+
+The 256-cell limit belongs to the Rust movement worker. The native client
+uses [one 1005 packet per step](protocol-packets.md) at Conquer.exe
+0x4dcad5 and 0x4a78af. Before the fix a redraw could observe no current
+step while the next plan was still queued. It would then submit the
+following section from the wrong starting cell. Validation rejected that
+nonadjacent move and discarded the destination while the accepted section
+kept running. Run67 reproduced that loss on the password route immediately
+after step 256, with no correction.
+
+The client now checks both the pending intent and worker movement under
+the same locks before advancing. It reuses a saved section only at the
+expected endpoint with the same movement epoch. A same-map correction or
+early stop at a changed gate causes a fresh search from the current tile.
+Space clears the destination as well as queued movement. The existing
+1010/108 correction and 138 acknowledgement are unchanged.
+
+Run69 used an isolated Windows Rust client and the supplied server with
+original NPC positions. Starting the Deposit/Withdraw command directly
+produced 558 run steps (256 + 256 + 46), crossing (488,154) at step 256.
+The warehouse panel opened after the last step at about 114 seconds from
+selection. The movement epoch stayed at zero. After disconnect, cq_user
+recorded map 1002 at (409,353). This checks arrival and panel opening,
+without making a deposit or withdrawal. The regression tests validate
+the installed route and simulate repeated redraws before worker pickup.
+
+### Jump destination and feedback
+
+Docker REA 7.2.0 on the [frozen 5065 binaries](actors-combat.md#lifetimes-xp-countdown-and-status-page-corrections)
+shows the Ctrl-click branch at Conquer.exe 0x46b88a passing the tile from
+0x48208c to 0x4a64f3. Mode 1 of 0x481da6 compares squared distance against
+the midpoint between successive squares. At the 16-tile boundary this accepts
+272 and rejects 273 or more. A click 16 across and four up stays on the
+clicked tile. Five up instead triggers StrRes.ini 100032 on channel 2005.
+The planner and worker use the same integer check before sending 1010/133.
+MsgServer.exe 0x45d64a case 0x85 independently checks timestamp and distance
+below 19 before applying the server position.
+
+The height check at 0x4a81bf precedes the access and role checks. The rewrite
+retains the [conservative wall and gate checks](dec17-gates-trials.md#jumps-over-walls-on-any-map)
+and notice 100022. An unsuitable landing now returns 100023 without moving
+to a shorter destination. Online, 0x4c964c supplies the role at the clicked
+tile and 0x4a64f3 allows the dead flag 0x20. Rust also recognizes a received
+death motion before the status update. The check uses the latest visible
+actor positions. Occupancy can change before the server receives a request.
 
 In the world, scroll up to magnify the scene around the character and scroll
 down to return to the original 100% view. Each wheel notch adds 10 percentage
@@ -54,8 +107,10 @@ It uses the same 38 Hz recording estimate as the chat notice pulse and
 retains fractional displacement between draws. A redraw advances up to
 100 ms and skips gaps over one second. These timing choices and the
 guards for focus, pointer capture, modals and transfer are local policies.
-Wheel events go to the NPC page or Help first. The minimap, HUD and
-outside-window coordinates block scene zoom and movement picking.
+Wheel events go to the NPC page or Help first. The minimap image blocks
+wheel zoom but passes clicks and held movement through to the scene.
+Its two buttons, other HUD controls and coordinates outside the window
+still block movement picking.
 Tests cover band boundaries, both limits, suspension and matching travel
 at 30, 38, 60, 144 and 240 FPS. Exact native elapsed speed remains open.
 
@@ -76,7 +131,7 @@ main client. Movement progress drives each step or jump pose.
 
 Each walking/running step now uses that foot action's authored clip duration.
 Fixed simulation steps and interpolated rendering keep movement, held input
-and action events independent of redraw frequency. Ctrl+F6 selects a rendering cap
+and action events independent of redraw frequency. Options sets the rendering cap
 for comparison. See [the timing audit](movement-timing.md) for the evidence,
 frame-stall/focus policy and remaining original-client calibration work.
 
@@ -90,3 +145,40 @@ The local foundation was taken from the main client's movement, appearance,
 action-sound catalog and native audio code. The shared Rust networking worker
 now supplies online movement timing/state without changing that offline path.
 No sound files are included in this repository.
+
+## December 21 server movement check
+
+The isolated visual20 lab initially reported Game offline during startup.
+After world entry succeeded, the Windows asset check confirmed that the
+adjacent tile (445,453) was walkable on map 1002. The Rust movement probe
+walked there from (444,453), ran back, jumped there and jumped back. Each
+leg sent one movement packet. A fresh login after each leg confirmed the
+requested position. Both jump echoes matched and the original position and
+item signature were preserved.
+
+The Windows client separately replayed the initial server snapshot with
+36 items, two equipped weapons and three NPC models. This headless check
+covered map and minimap loading.
+
+A separate private Windows build exercised the online planner after
+world entry on the isolated fixture. From (444,453), targeting (460,458)
+sent zero movement packets. Targeting (460,457) sent one jump and received
+the exact landing in the server echo. A second jump returned to (444,453).
+A fresh admission confirmed that position and 36 items. This exercised
+the planner directly. Physical Ctrl-click picking remains a manual check.
+
+The follow-up used Windows mouse move and left-button messages posted to
+the hidden test window. The harness supplied focus and Ctrl through winit
+events. At 1366×768 the displayed scene picked (460,448) from (1355,560).
+The client rejected that jump with no movement sent. A click at (875,544)
+picked (452,455) and the return click at (491,224) picked (444,453).
+The server echoed both landings, one movement packet per jump. A fresh
+login confirmed the original tile. This covers the Windows mouse message
+path and the displayed camera transform.
+
+The owner then used a visible Windows client on the disposable fixture.
+Physical Ctrl-clicks produced action 130 jumps with 25 frames and a base
+interval of 33 ms. From (444,453) to (458,453) the duration was 1400 ms.
+The next jump to (472,448) took 1725 ms and the short hop to (473,449)
+took 825 ms. Clicks inside the expanded minimap exposed the previous
+image-wide movement block. See the [corrected input checks](world-ui.md#input-over-an-expanded-map).

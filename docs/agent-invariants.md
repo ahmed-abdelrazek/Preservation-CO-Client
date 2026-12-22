@@ -22,8 +22,8 @@ Primary docs: [actors-combat.md](actors-combat.md), [gem-effects.md](gem-effects
 - Camera clamping and zoom picking share the displaced player anchor.
 - Active-XP kill extensions are implemented (native `0x4a8e8c`); playback-2
   projectile flight is implemented (assumed 33 ms cadence); playback-0 and
-  flag-`0x10` spells show nothing and RapidFire splits its numbers (`98`/`99`
-  are unreachable in the data); the hero plays its skill's intone effect
+  flag-`0x10` spells show nothing and RapidFire creates runtime playback 98
+  despite its absence from the data. The hero plays its skill's intone effect
   (`record+468`) when the cast request is written (native `0x4c48e8`/`0x4c4c9e`);
   the XP extra-time blocks (attribute 22) and the active-XP fire indicator
   (`KOfire01`, with its kill extension) are drawn; full skill visual parity
@@ -193,8 +193,8 @@ Primary docs: [world-ui.md](world-ui.md), [actions-hotbar.md](actions-hotbar.md)
   with the pointing hand over action-panel buttons. Binding sends no gameplay
   packet. Resolve item types to currently owned inventory identities at
   activation; never retain stale identities or turn hotkey use into shop/storage
-  transactions. `Ctrl+F2` resets to login and `Ctrl+F6` changes FPS caps; plain
-  `F2`/`F6` are shortcuts. Social actions use worker-owned native `1010/81`.
+  transactions. Ctrl+F1 through Ctrl+F10 activate occupied slots only. Keep FPS
+  controls in Options. Social actions use worker-owned native `1010/81`.
   Stop mouse-driven GUI checks if the owner is using the pointer; use headless
   exports until the desktop is free.
 - Shortcut geometry comes from `GUI130-1021`: native reference origin

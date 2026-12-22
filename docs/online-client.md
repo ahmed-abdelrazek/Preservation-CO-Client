@@ -99,6 +99,19 @@ Their IDs, coordinates, looks, types and sorts use the existing 2030 display
 path and original npc.ini names. A recorded spawn takes precedence by ID.
 When a model cannot load, the offline preview draws the cache's baseline
 name above the NPC's tile. The client does not need SQL access at runtime.
+For the three missing client sections with [matching original server
+profiles](content-coverage.md), both the preview and online scenes now use
+the installed meshes, textures and motions. Type 873 uses the optional
+[5721 compatibility files](content-coverage.md#5721-comparison) for
+ZhangChenjun when the original client profile is absent.
+With these files the December 21 Windows offline check for map 1002
+loaded 51 distinct appearances for 54 NPCs with zero label-only entries
+across all four player body types.
+At 1366×768 and 100% zoom, the Windows offline scene viewed from
+(420,382) showed ZhangChenjun's model and name together at (413,381).
+The private server snapshot from (444,453) included GhostMaster,
+TCCaptain and Conductress only. Its successful replay leaves the online
+appearance of NPC 4450 unverified.
 
 The [guard types](monster-names.md) come from cq_monstertype 900, 910 and
 911. The 27 single-cell cq_generator rows use their exact tiles. The other
@@ -214,8 +227,38 @@ tests. Exact native timing parity, long-session/heartbeat behavior and interacti
 visual/input verification still need comparison work.
 
 NPC conversations, portal transitions, online creation, continuing local attributes,
-inventory/equipment and supported NPC services are implemented. Combat, moving
-entities and automatic reconnection remain pending. This is not complete online gameplay.
+inventory/equipment and supported NPC services are implemented. Combat and
+moving entities still need further verification.
+
+## Disconnects during play
+
+When an established session disconnects, the player returns to login and
+must sign in again. A brief stall can leave the same session alive.
+The [two-client interruption checks](item-lock-team.md#connection-loss-during-follow)
+cover both outcomes against the supplied server.
+
+Static evidence from Docker REA 7.2.0 on the frozen 5065 binaries follows.
+The original client was not run live for this comparison.
+
+- In `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`),
+  the frame update calls the receive loop at `0x469967`. The loop at
+  `0x4ba05d` handles a missing connection or a failed
+  socket check at `0x4bbb06`. It sets state `0x44c`, loads resource 100116
+  from `ini/StrRes.ini` at `0x4ba24f` (“Please login again”), and calls
+  `0x4ba37e` to release the connection.
+- The UI dispatcher at `0x46a49d` handles `0x44c` by showing an error and
+  restoring state 1000. It shows the login window through `0x4322e6`
+  or forwards the error to the existing frontend through `0x4320e6`.
+  Login setup at `0x431aaf` supplies `CURSERVER`, `LOGINUSER` and saved
+  account names from `ini/GameSetup.ini`. This path waits for user input.
+- In `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`),
+  the heartbeat logic at `0x41eb1c` can issue `STR_CONNECTION_OFF` for
+  a failed tick check. The client handles the return to login.
+
+In the Rust client, `Event::Failed` resets the world and session, then
+`return_login` clears the password and selects the login page. The
+[one-time admission retry](inspection-trade.md) applies before the initial
+character arrives. It cannot rejoin a disconnected world session.
 
 ## Run the client
 
@@ -410,7 +453,14 @@ transfer 86, retained equipment and clearing old NPC/movement state. This does
 **not** establish native portal traversal. The native Windows Conductress probe
 received her text, portrait and seven choices and cancelled without selecting
 a gameplay choice; the character stayed at (444,453). No SQL/player reset was used.
-Interactive dialog appearance/input and real portal traversal still need testing.
+The later [live team check](item-lock-team.md#five-player-formation-recruitment-and-portal-checks)
+verified ordinary portal travel from 1002 to 1004 and back. On the
+[second route](item-lock-team.md#recruitment-order-and-a-second-portal-route)
+between 1002 and 1006, Follow cleared when the captain left view.
+The member crossed separately in both directions. [Team Follow](item-lock-team.md#follow-at-the-portal-entrance)
+now stops before the first route cell in a portal's nine-cell trigger area.
+The member must move through manually. Both players retain their team.
+Interactive dialog appearance and input remain separate checks.
 The headless panel export was inspected for painted bounds and text confinement;
 it is a design check, not an original/rewrite parity comparison.
 
@@ -617,7 +667,9 @@ coalesced snapshot. Body/hair/equipment changes prepare on a worker without map
 reload. Unknown values/padding are retained; complete item-action/removal and
 status-icon handling remain pending. See [world UI](world-ui.md) for status,
 settings and HUD support and [content coverage](content-coverage.md) for gaps.
-Native portal travel and full interactive parity remain unverified.
+The live portal checks cover all five entrances in the Twin City DMap,
+including [three additional round trips](item-lock-team.md#additional-twin-city-round-trips).
+Full interactive parity remains unverified.
 
 The December 3 native Windows GPU check also received live attributes and exported
 HUD/status/settings art for inspection against the owner recording. GUI.ini's
@@ -697,8 +749,8 @@ battle-power components now supply the status badge instead of an empty circle.
 
 The Action footer control opens the native ten-action panel. Actions and usable
 inventory items can be dragged onto F1–F10, then activated with that key or a
-right-click. Plain F2/F6 now belong to this bar; Ctrl+F2 returns to login and
-Ctrl+F6 changes the render cap. Social actions use the movement worker and native
+right-click. Ctrl+F1 through Ctrl+F10 activate occupied slots only.
+Social actions use the movement worker and native
 1010/81, finish an already sent step, and clear future movement. The ten native
 server echoes passed on the separate RustAuditArcher fixture without movement or
 item changes. Consumables retain the existing server-authoritative item-use path.

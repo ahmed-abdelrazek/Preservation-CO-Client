@@ -18,8 +18,10 @@ ground plane using the inverse of the actor camera tilt and a fixed light
 direction. A separate depth group prevents overlapping triangles from
 stacking opacity. Actors retain ground anchoring through jumps and
 ghosts have no shadow. NPCs retain their existing simple shadows.
-Direction and opacity are approximations. The original renderer's
-lighting and performance in crowded scenes still need live comparison.
+The [character shadow opacity rules](actors-combat.md#character-shadow-opacity)
+use separate native multipliers for Simple and Full. The projected light
+direction remains approximate. Lighting and performance in crowded scenes
+still need live comparison.
 
 ## Top-left world information
 
@@ -241,8 +243,60 @@ ranking. Accepted native bonuses are 0,1,3,5,7,9,12. Bounds and native padding a
 retained; another player's update cannot change local battle power. The native
 fixture supplied a 12-point bonus and the derived total was 282, agreeing with
 the original recording. A separate breakdown window now lists the supported
-contributions. Badge effects, shared guild/mentor bonuses and every equipment-expiry
-rule remain incomplete. Item removal and equip/unequip acknowledgements update it.
+contributions. Some equipment-expiry rules remain incomplete.
+Item removal and equip/unequip acknowledgements update it.
+
+### Battle Power badge digits, December 21
+
+Docker REA 7.2.0 on the [hash-verified client and server](inspection-trade.md)
+shows Status 0x449f3a calling 0x44a106 with local power from 0x4b78f8.
+Dialog42 inspection 0x43ebf1 calls 0x43f8fe, which reads the peer value
+via 0x4ad9d7 at +0xe70. Both use 0x4a2f33 and 0x4a2fdb with scales
+0.30 and 0.25. GUI.ini 131-1464 and 258-1464 are the click targets.
+These are local draw calls. The existing 1015/26 profile and 1010/117
+inspection paths supply remote data without additional server requests.
+
+In 3DEffect.ini the local CountB0–9 use texture IDs 8000–8009.
+Inspection uses CountK0–9, IDs 8022–8031, which 3dtexture.ini maps to
+CountR0–9. Both use 3DEffectObj.ini object 8000, CountB/Count.c3.
+The 33 ms interval advances between two identical bone matrices with
+zero morphs and no particles. The HUD caches the fitted digits at load.
+The separate battlelevstar effect (0x4b7d4f, 0x4b7fb3, 0x4b7f52)
+belongs to the overhead star comparison with StrRes 100161–100165.
+
+### Status, inventory and Battle Power controls, December 21
+
+The 222414 recording frames 10 and 13 show slanted white values. On
+the frozen Conquer.exe, REA 7.2.0 traces Status through 0x44d9df,
+0x44dbb4 and 0x44de0b and inventory through 0x43b5c9 and 0x43b74f.
+Both use 0x47e722 and 0x47ea62 with StrRes 10049 (Arial). The recording
+informs the italic styling. The rewrite fits unusually long values within
+their available space. GUI.ini 153-1127 and 153-1129 place silver and CPs
+at local x 120 and 118. The values still come from attributes 4 and 30.
+
+Dialog60 (286) initializes five Button601 controls at 0x4155f5.
+0x41592d supplies level and rebirth descriptions (StrRes 10083 and
+10500) beside their point contributions. It enables Other Bonus details
+only for a positive contribution. The WM_COMMAND entries at 0x5286b8
+through 0x528718 route controls 1466–1470 through 0x415e5f–0x415e97
+to 0x415282 with categories 1–5. Dialog61 (287) opens beside the
+evaluation at (519,95). 0x414317 draws it and 0x4145ef fills the rows.
+0x4145a8 selects Help 49. Closing the detail page leaves the evaluation
+open. The view uses the existing local player snapshot without requests.
+
+The equipment rows follow slots 1, 2, 6, 3, 4, 5 and 8, with a grey
+second main hand for a qualifying double contribution. The native 1008
+records supply type, durability, sockets and upgrade at wire offsets
+8, 12, 24–25 and 28. Scoring shares the summary rules above. Labels
+follow StrRes 10075–10080, 10493–10499 and 11055. Other Bonus uses
+the validated 2064 bonus and titles 11100–11106. The second row at
+0x4145ef uses StrRes 100243 (Share Percentage) and displays the
+[confirmed mentor points](mentor.md#shared-battle-power). The replay
+combines synthetic 12-point nobility and 9-point mentor contributions,
+then removes each in turn. The detail page closes when both are gone.
+The December 21 recorded character had seven contributing
+items and 14 Super Gems. Long descriptions wrap within the narrow value
+column for readability, a deliberate layout adjustment.
 
 ## Settings and checks
 
@@ -253,6 +307,73 @@ updates for shadows, Furniture and character deletion. Five editable letter shor
 default to I (inventory), C (Status), E (equipment), O (Options), R (walk/run).
 Duplicate assignments swap bindings; Reset restores defaults. Windows are
 nonmodal; Escape closes an open panel before the exit confirmation.
+
+### Display options
+
+Open Options (O by default). The Hz readout shows the current monitor's
+configured refresh rate, rounded to the nearest Hz when available. It updates
+while Options is open. Changing the FPS limit leaves the desktop mode intact.
+The readout does not indicate whether variable refresh is active.
+
+- **V-Sync** selects synchronized FIFO presentation. Clearing it requests
+  wgpu AutoNoVsync, which can fall back to synchronized presentation where
+  required by the surface. Disabling synchronization can cause tearing.
+- **FPS limit** snaps to 30, 60, 70, 90, 120, 144, 165 or 240. Dragging
+  selects a cap immediately and clears Unlimited.
+- **Unlimited** removes the software cap and keeps its last value dimmed.
+  Clear the checkbox to restore that value. V-Sync still applies independently.
+  FPS limits are changed only in Options.
+
+Each running window applies changes independently. Windows using the same
+settings file share saved defaults on restart. Older profiles start with
+V-Sync and Unlimited checked and 144 remembered on the slider. The local
+keys are `vsync`, `unlimited` and `fps_limit`. Unsupported saved caps
+fall back to 144. Only changes to synchronization reconfigure the surface.
+
+These controls extend the native dialog documented below. The extra 56
+logical pixels reuse Dialog10, MusicSwitch and Slider0 above the original
+Help/Close footer. There is no server request or change to movement timing.
+An isolated Windows offline check on map 1038 at 1366×768 showed 144 Hz,
+measured 165 and 240 FPS with V-Sync disabled and returned to 144 FPS
+with it enabled. This checked game presentation on one system. It did
+not test high-refresh display hardware beyond 144 Hz or VRR engagement.
+
+### Music switch and volume sliders, December 21
+
+Frame 6 of the private 222414 review shows the check beside Music.
+On the [frozen 5065 client](online-client.md), REA 7.2.0 resolves
+Conquer.exe 0x454e4e binding GUI.ini 138-1566 to dialog offset 0x2f0.
+0x455121 initializes Control.Ani MusicSwitch there. Frame 0
+(MusicEnable.dds) shows a cross and frame 1 (MusicDisable.dds) a check.
+The WM_COMMAND table at 0x531cf0 points to 0x455aff for control 1566.
+REA did not disassemble that handler. Inspection of the mapped bytes
+shows calls to 0x460e7f and 0x486c03, which writes the flag at 0x55f7e1.
+0x43849a loads MusicSwitch with default 1 and 0x437f07 saves it
+independently of MusicRecord and EffectRecord. This is a local audio
+preference with no server packet or character state change.
+
+The English Dialog10 background places the start of Sound under the
+right edge of MusicSwitch. To keep the entire label readable, the rewrite
+draws its original 45×16 pixel region six pixels farther right. Both
+controls keep their GUI.ini positions. The world UI replay compares
+the rendered label with the source pixels for both switch states.
+
+0x455121 sets travel to 80 and range to 100 for both sliders via
+0x47e441 and 0x47e450. 0x47e56d computes the thumb offset using integer
+division. The rewrite retains the full 92-pixel clickable tracks and
+limits motion to 80 pixels. Old settings files default to music enabled.
+Disabling music sets the shared frontend and region music gain to zero
+and leaves the slider and effects level intact. This preserves playback
+position for active tracks. Native pause and resume timing is unverified.
+
+The December 21 Windows offline check used an isolated profile at
+Twin City (420,382), MusicRegion001, with 8% music and zero effects.
+Two-second per-process Windows audio peak readings went from 0.0451
+to below 0.000001 when switched off. After restart the session stayed
+below 0.000001. Re-enabling restored a peak of 0.0495 with the same
+saved levels. Some posted mouse messages did not register during the
+test. The restore check was repeated from the saved muted profile and
+confirmed the setting changed on disk. This measures mixer output only.
 
 The explicit native GPU warm-up check exports private HUD/status/settings and
 gauge-tooltip PNGs beside its report. Clearly named synthetic gauge fixtures
@@ -343,6 +464,10 @@ their current order rather than sorting/grouping by item type or identity.
 Dragging between bag cells moves or
 swaps them without a server transaction. A normal left click does not select
 or highlight an item; shop/warehouse selection remains service-specific.
+When a partial arrow pack enters the bag, the online client can request
+an [automatic merge](dec16-online-transactions.md#arrow-packs-on-run51)
+with the smallest matching partial pack. The server supplies both resulting
+quantities or removes the emptied pack. There is no manual split control.
 Layout currently lasts for the admission and resets on disconnect.
 Ground artwork is centered horizontally and vertically on its map tile, as
 native renderer 0x493a94 does; the old bottom alignment with +8px was incorrect.
@@ -560,7 +685,9 @@ this same ID through 0x437af5. Only this global catalog bypasses NPC proximity;
 ordinary shop transactions keep their existing ownership/revision/proximity
 checks. Purchases use native 1009 buy requests, with server-owned CP deductions
 and item results. CP prices come from ItemType field 36; CP shops reject sales
-and do not expose silver repair. A live Mall purchase remains unverified.
+and do not expose silver repair. The [run48 Mall checks](dec16-online-transactions.md#mall-cancellation-on-run48)
+cover both cancellation stages with scripted pointers and a separate
+server-backed purchase of two Meteors through the session API.
 
 Inventory, warehouse balances/entry and shop prices share comma grouping for
 money and CPs. Trade remains unimplemented; its eventual typed amounts must use
@@ -632,6 +759,54 @@ created. The owner's 231657 recording and the new shopping-mall.png export were
 inspected. Shortcut follow-up details, native geometry/ItemUse registration,
 full-vital silence and server findings are recorded in actions-hotbar.md.
 
+## F12 screenshots
+
+The frozen Conquer.exe keyboard hook at `0x46dec5` handles VK_F12
+(`0x7b`). It uses StrRes 10067, creates `ScreenShot` and calls
+`CMyBitmap::ScreenShot` with a null filename. Docker REA 7.2.0 on
+`graphic.dll` (SHA-256
+`2d138a9c6aaae796135c0527657bda6afb20e002b5a65c1140446a9d32e21b86`)
+resolves export 59 at `0x1000ac90`. The default is
+`ScreenShot/%u.jpg` with the timeGetTime tick count. Capture is local.
+There is no server request or response.
+
+The rewrite accepts a fresh F12 press in the focused game world. It
+renders the same prepared draw list at physical window resolution into
+a separate texture, including the HUD. The worker reads aligned rows,
+converts BGRA or RGBA to RGB and writes a JPEG. The launch directory
+determines the destination. The Windows launcher uses the repository
+root. Keep screenshots private because they can contain character names
+and chat.
+
+Compatibility choices include a numeric millisecond filename based on
+the low 32 bits of Unix time, exclusive creation with bounded collision
+retries, one capture at a time, a 64 MiB readback limit and a local
+notice after the write completes. A failure reports an error instead.
+
+The first online Windows check saved both files but hid the confirmation
+because the HUD selected only session messages whenever a snapshot existed.
+The HUD now combines local and session notices in the three native slots,
+retains the newest copy of each text, expires entries after 15 seconds and
+clears local notices on session reset. This also covers local pathfinding
+errors. The regression test uses identical numeric IDs in both sources.
+
+The retest used a private Windows build with separate loopback ports, muted
+audio and two F12 messages posted to its own window during the online
+warm-up check. The second JPEG showed the save confirmation alongside the
+server's blessing notice. The check recorded 426 world frames. The original
+server still reported map 1002 at (444,453) and 36 items after logout.
+This checked rendering during an idle connection. It did not test a
+physical F12 press or movement. Evidence is under
+`private-validation/server-lab/revive21/photo/`.
+
+The owner then pressed F12 twice in the standard Windows executable's
+offline Twin City scene and confirmed seeing the save notice. Both
+1366×768 JPEGs opened successfully and showed distinct views with the
+HUD and minimap. The second image included the first save's notice.
+These physical keypresses were tested separately from the automated
+online run. The files are in the ignored directory
+`private-validation/server-lab/revive21/f12-physical/ScreenShot/`.
+
 ## Status-window tab tooltips and previews (December 12)
 
 - Controls whose tooltip text is empty draw no tooltip. The Weapons and Skills tab buttons
@@ -656,8 +831,9 @@ full-vital silence and server findings are recorded in actions-hotbar.md.
   applied the first time the tab opens and afterwards the tab keeps its own choice for the session
   (`default_skill_category`). Weapons start on category 0. Native numbering: 0 magic, 1 XP,
   2 physical (`actors-combat.md`).
-- The minimap starts on the whole map in the small box (`fitted`); the plus button zooms in on the
-  player and the expand button enlarges it. It resets to the whole map on each map load.
+- Each map loads with the whole minimap fitted into the small box. Zoom switches
+  between that view and a camera crop. From expanded, zoom returns to fitted
+  and a second expand click returns to the crop.
 
 ## Display scaling (December 12)
 
@@ -713,6 +889,34 @@ each 3D effect is fitted to the cell from sampled bounds. Visual checks for Onli
 Training and Nobility status tooltips, as well as the controls below, still require
 interactive live-server comparison.
 
+## Two-window frame pacing and system notices (December 22)
+
+On the Intel Arc 140V Vulkan adapter, two separate online test characters
+on map 1038 rendered at approximately 144 FPS each with display pacing.
+Requesting an in-game screenshot every 430 ms in one window repeatedly
+refreshed its save notice. The 38 Hz red pulse invalidated the entire HUD
+on every color change. The affected client spent most of its time outside
+the scene draw. Ordinary flashing system notices shared this code path.
+
+The GPU client now draws the three notices in a separate 80-pixel-high
+strip above the HUD base and below the modal layers. It reuses the strip
+while its width, ordered text, tag colors and body colors stay the same.
+CPU exports still draw notices directly. The original notice timing and
+slot rules below are unchanged. No server or packet changes were needed.
+
+| Online debug probe, 1366 × 768 | Before | After |
+| --- | ---: | ---: |
+| Repeated capture window, median FPS | 20.25 | 143.4 |
+| Other window, median FPS | 144.6 | 143.85 |
+
+These are per-window half-second samples after excluding the first sample
+of each run. The windows started 11 seconds apart and ran for 21 and 37
+seconds respectively. The probes used muted audio and separate logins.
+The slowest post-change capture sample was 127.8 FPS. A separate paired
+test stepped through the [manual caps](movement-timing.md#corrections)
+every five seconds. Both clients reached each target, including 144 FPS.
+These are short measurements in one scene. Crowded combat remains unmeasured.
+
 ## World HUD controls, `[System]` notices, chat limiter, broadcasts and path finding (December 12)
 
 REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`) and `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`), stored in ignored `private-validation/rea/`:
@@ -725,7 +929,7 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 | Orb controls (`130-1012/1015/1016/1023`) | `Conquer.exe` `0x435590`/`0x437cdc`/`0x4393da`/`0x46ba10` (`Check40` walk/run, `Check43` minimap toggle, `Button411` inspect equipment -> `1010/117` + mode-4 `1008`, `Check46` screen movement). `MsgServer.exe 0x45d64a case 0x75` reads target ID at wire bytes `8..12`. | Replaced `Unavailable` actions with `WalkRunToggle`, `MinimapToggle`, `InspectEquipment`, `ScreenMoveToggle` in `world_ui.rs`, `Session::inspect_equipment` / `InspectedEquipment` in `sandbox-net`, and `renderer.camera_pan` / `minimap_visible` in `main.rs` & `renderer.rs`. |
 | Left-edge chat limiter & broadcast viewer | `Conquer.exe` `0x455121`/`0x46e259`/`0x455c0c`: `[Slider0]` on left edge adjusts visible chat lines (`1..=20`) without a gray track bar; `[ad_query]` opens the broadcast query view (`channel 2500`). | Implemented `Action::CheckBroadcast` directly above `Action::ChatSlider` (`broadcast_button_rect` tracks `chat_slider_knob_rect`), Broadcast panel, and chat ceiling clipping (`draw_chat` stops strictly below `Slider0`). |
 | Chat line formatting (`StrRes.ini` `100005..100018, 100166`) | `Conquer.exe` `0x47c9cd`/`0x47b74e`/`0x47ac60`: magenta `[Talk]`/`[Whisper]`/`[Friend]`/`[Team]`/`[Guild]`/`[System]` or green `[Tips]` tag with no space after `]`, `<sender> speaks to <recipient|All> : ` white/green segments, and yellow message body (`sender == "SYSTEM"` strips `SYSTEM:`). | Extracted `format_chat_segments` in `world_ui.rs` with unit tests (`chat_segments_match_native_5065_tags_and_speaks_to_format`, `broadcast_button_stays_above_slider_and_chat_stays_below_it`). |
-| Status and inspection Battle Power badges (`CountB`) | Conquer 0x44a106 and 0x4a2fdb use an initial digit position of 37 minus seven times the digit count, a 12 px advance (40 times 0.3) and y=30 relative to the frame. | Use the preloaded CountB artwork with fixed 17×24 px cropped glyphs on both panels. Glyph dimensions are fitted to the supplied screenshot. |
+| Status and inspection Battle Power badges | Conquer 0x44a106, 0x43f8fe and 0x4a2fdb use an initial digit position of 37 minus seven times the digit count, a 12 px advance (40 times 0.3) and y=30 relative to the frame. | Status uses CountB and inspection uses CountK (CountR artwork). The 17×24 px cropped glyph dimensions are fitted to the supplied screenshot. |
 | Equipment preview painter order | `Conquer.exe` `0x4670d8` & native UI painter order: UI widgets compose sequentially rather than global scalar depth-reordering. | Removed global `Draw.sort_depth` sorting from `renderer::present()`, sorting only `world_objects` (`order_world_objects`) before appending `world_overlays` and `ui` (`ui_depth_passes_keep_portrait_after_hud_background`). This keeps `draw_portrait` (`depth_write: true`) strictly after `@hud` (`depth_write: false`) so the Equipment character preview is never clipped behind the HUD window. |
 | Heaven Blessing `+50` Stamina overlay (`Progress47`) | `Conquer.exe` `0x436338`, `0x435590`, `0x4670d8` (`CMyProgress::Show`), `0x4b591f`: `Progress46` (`[8, 70]` at `[42, 685]`) draws `0..100` stamina bottom-up; `Progress47` (`ProgressForce2.dds`, `32x32` yellow `(240, 252, 80)`, `[8, 35]`) overlays `101..150` bonus stamina from the top of the tube (`[42, 685]`) downward as bonus stamina increases and shrinks from the bottom upward toward `685` as spent. | `vertical_slice(..., top_down: bool)` supports both bottom-up (`Progress46`) and top-down (`Progress47` via `vertical_top_down` anchored at `[42, 685 + shift]`), scaling `32x32` -> `[8, 35]` with `FilterType::Nearest`; `stamina_text` reports `Stamina: {stamina} / 150` when Heaven Blessing bit `1 << 33` or `stamina > 100` is active (`progress47_scales_32x32_bonus_stamina_into_8x35_slot`). |
 | Status Skills tab (`Dialog9`) level marks | `Conquer.exe 0x44ee4f` (`GUI.ini [163-1166..1171]`): draws `proficiency_marks` next to each of the 6 visible skills (`x = 120`, `y = 188 + i * 38`) and omits `Elementary` / `EXP` on fixed `need_exp == 0, level == 0` skills. | Added `proficiency_marks(skill.level)` rendering in `Panel::Skills` and omitted `Elementary`/`EXP: --` in `skill_text` when `experience == 0 && skill.level == 0`. |
@@ -761,7 +965,7 @@ Unit tests (`footer_social_buttons_map_to_real_panels_and_channel_cycle`, `socia
 - **Inventory Occludes Path Finding (`world_ui/render.rs`, `layout.rs`, `input.rs`)**: The top-right `Path Finding` button (`path_auto`) is hidden and excluded from `buttons()`/`contains()` while `self.inventory` is open, and opening Inventory closes any open pathfinding menu (`path_open = false`).
 - **KO Counter & Autorun Overlay Under UI Windows (`renderer/frame.rs`)**: `draw_kill_counter` and hero-overhead `autorun_effect` render before `@hud` so Options, Inventory, Status, Shops, and Social panels draw over them.
 - **Revive Hover Cursor (`world_ui/mod.rs`)**: `Action::Revive` and `Action::ReviveHere` are included in `keeps_normal_cursor` (`revive_buttons_keep_normal_cursor`).
-- **Hotkeys (`app/events.rs`)**: Removed the `Ctrl+F2` logout shortcut and added `hotbar_key_index` so `Ctrl+F1..F10` still activates occupied hotbar slots (`ctrl_f1_to_f10_triggers_only_occupied_hotbar_slots`), while `Ctrl+F6` retains the FPS cycle when slot `F6` is empty.
+- **Hotkeys** in `app/events.rs` use `hotbar_key_index` so `Ctrl+F1..F10` activates only occupied hotbar slots. Empty slots have no fallback action.
 - **Sitting Stamina Recovery (`MsgServer.exe 0x41d7a2`, SHA-256 `38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`)**: Verified in `MsgServer.exe` `autoheallife_timer`: when alive and below max energy, sitting (`pose == 0xfa` / `250`) recovers `+10` stamina every `1 s`, whereas standing recovers `+3` stamina every `2 s` (`+1.5/sec`). Fast stamina recovery while sitting is authentic original 5065 server behavior.
 
 ## December 14 Crafting Windows, Repair Cursor, Minimap Label & Logout Button
@@ -918,8 +1122,48 @@ it fits and otherwise shrinks proportionally to stay above the full-width
 footer. The marker projection and clipping use that same rectangle.
 Region text uses measured font advances, moves below the two controls
 if needed, and is rasterized again after a display scale change. These
-are compatibility choices for resizable windows. The original client's
-single-frame expansion behavior remains unverified.
+are compatibility choices for resizable windows.
+
+### December 21 minimap controls
+
+After rechecking both frozen hashes above, REA 7.2.0 showed that Conquer.exe
+0x486552 and 0x4c8a5c read and write one mode at +0x14. The handlers for
+controls 0x4af and 0x4b0 appear at 0x5347ac and 0x5347c4 in the message table.
+0x46e35e initializes Control.Ani Button01 and Button02. At 0x47950f zoom
+changes mode 1 to 0 with Button00, and every other mode to 1 with Button01.
+The instructions at 0x479550 change 2 to 0 and every other mode to 2,
+leaving the zoom artwork alone. These are local display changes with no
+MsgServer packet.
+
+Conquer.exe 0x4852ed and 0x485311 use the numeric MiniMap.Ani section.
+The four-frame path selects the camera crop (0, 0x485461), fitted view
+(1, 0x485681) or expanded image (2, 0x48584c). With fewer than four frames
+the renderer temporarily uses mode 4 (0x4853dd), drawing Frame0 at its
+own size at the upper right with alpha 0xaa, then restores the mode.
+This explains why map 1038 keeps its dimensions through either control.
+0x485b9d uses 0x4863b3 for positioning the hero sprite from [hero] Frame0.
+
+On December 21 a private hidden Windows build scheduled redraws explicitly
+and called the left mouse handler on the live visual20 fixture. The rendered
+sequence was fitted, expanded, fitted, expanded, cropped, fitted. At 1366×768
+the crop started at (1196,0) and the hero's 16×16 rectangle started at
+(1273,56), centering it in the 170×128 crop. No movement packets were sent
+by these clicks. This checks draw geometry and input handling without
+testing desktop focus or physical mouse delivery.
+
+A follow-up sent Windows mouse messages to that hidden window. Pressing
+and releasing at (1354,10) expanded the minimap. At (1334,10) the zoom
+control restored the fitted view. Both controls consumed the clicks even
+though the camera could pick ground tiles underneath. The movement count
+stayed at zero before the [jump checks](movement.md#december-21-server-movement-check).
+
+The live UI export exposed an assumption in the artisan check. It uses a
+club (480239) and two gems (700003 and 700013) independently of the bag.
+The shared developer export now prepares these icons and shop 3's icons
+for both snapshot and live checks. The live run and the regular Windows
+snapshot export produced byte-identical synthetic-artisan.png files. The
+panel showed the club and gem artwork. All 36 item identities, kinds,
+slots and colors matched on the next login.
 
 The hidden Windows GPU run in private-validation/minimap-gpu-18b
 used map 1002 with the offline HUD and a 640×480 logical viewport at
@@ -933,11 +1177,29 @@ or physical monitor switch was used.
 
 ### Input over an expanded map
 
+On December 21 the owner confirmed that the original minimap image
+passes clicks through to the scene. The frozen client has distinct
+button handlers at 0x47950f and 0x479550. World input at 0x46b88a uses
+0x48208c to pick a cell and 0x4a64f3 to request a jump. The rewrite now
+uses one button hit test for click capture and held movement. The image,
+region text and markers do not claim presses. Wheel zoom and inventory
+drops still require uncovered ground. No movement packet layout changed.
+
+After a physical test reproduced the issue, a private Windows client posted
+mouse messages to its own 800×480 window on the isolated original server.
+Over the expanded image a normal click at (432,256) stepped to (448,444)
+and Ctrl-click at (368,224) jumped back to (447,444). Over the small
+image Ctrl-click at (656,112) produced a server echo at (447,436).
+Both buttons changed views without sending movement. A fresh admission
+after the return confirmed the fixture's original (444,453) and all 36
+item identities, kinds, slots and colors.
+
 The HUD draws teammate portraits above the minimap. The rewrite now
-rechecks the current control at right click and lets a valid Cure portrait
+rechecks the current control at right click and lets a valid
+[sort 6 portrait target](sash-training-combat.md#team-targeting-and-rapidfire)
 take precedence over the minimap underneath it. An active press, drag,
-modal or covering NPC page excludes that target. The same minimap still
-blocks spells directed at the terrain. See the [team strip](item-lock-team.md)
+modal or covering NPC page excludes that target. The minimap buttons
+block spells directed at the terrain. See the [team strip](item-lock-team.md)
 for Conquer 0x4d920a and the owner-requested y=192 placement, and
 [target selection](actors-combat.md) for 0x478bb2, MagicType.dat +36
 and MsgServer 0x476bd8. The existing 1022/21 cast path retains its actor,
@@ -959,3 +1221,34 @@ body clicks, expansion and a button release over the scene. A wheel
 event during that press left scene zoom unchanged. Outside coordinates
 failed the floor test. An exposed ground click consumed the mode.
 This covers pointer routing only. The test sent no furniture command.
+
+## Phase 2 interface checks, December 21
+
+The Windows offline window received physical Ctrl+1 through Ctrl+7 presses
+through the normal key handler. All seven selected the expected channels
+and preserved the draft. See [the shortcut evidence](dec16-interactions.md)
+for the distinction between the rewrite and configurable original bindings.
+
+The [world UI replay](tools.md) writes `interface-sizes.json` and six logical
+canvas images per viewport. With the private native equipment snapshot,
+30 control centers passed at each of 800×600, 1024×768, 1366×768 and
+1920×1080. Each check verifies HUD containment and hover, suppresses hover
+with the NPC coverage flag, then restores it without moving the pointer.
+Coverage includes all ten shortcut cells, chat, the experience bar, both
+volume sliders, the music switch, warehouse input, inventory, shop offers,
+trade fields and buttons, and broadcast confirmation. These probes never
+submit a transaction. The 800×600 case uses physical input coordinates
+and exports the 1024×768 logical canvas before GPU scaling.
+
+The Windows run in `private-validation/ui-review/phase2-02` preserved all
+176 existing top-level PNGs from `channel21-focus` byte for byte. Selected
+settings, broadcast, shop, trade and inventory regions matched after
+accounting for anchoring. In the footer region (125,700) sized 760×68,
+1366×768 differed from 1024×768 at 31 partially transparent pixels over
+the extended backing. No fully opaque reference pixel changed there.
+
+For previous server sessions see [trade settlement](inspection-trade.md)
+and [banking, storage and shops](dec16-online-transactions.md). The
+[original Cuckoo hover](actors-combat.md#cuckoo-threshold-check) is a
+specific reference. Exact original overlap, tooltip placement and live
+notification timing across all resolutions remain unverified.

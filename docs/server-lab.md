@@ -1,5 +1,22 @@
 # Original-server compatibility lab
 
+## Original client on the Windows host
+
+For an isolated lab with a localhost-only bridge on the standard ports, use
+the [direct host setup](original-client-vm.md#direct-windows-host-launch-and-linux).
+The Windows `run-original.ps1 -HostGameRelay` option preserves the lab game
+redirect to `10.50.65.1`. If account login succeeds but the bridge
+sees no game traffic, compare the account log's redirect with the published
+game address. The Rust client's explicit game endpoint can mask a mismatch.
+The original client exited after one experimental localhost redirect before
+connecting to port 5816. The cause is unconfirmed. The lab retains its
+original private redirect.
+
+If the bridge sends a greeting but receives no game bytes, check that
+`client-tools.exe` was rebuilt with the [Windows relay fix](original-client-vm.md#direct-windows-host-launch-and-linux).
+The original failure occurred after the TCP connection opened. A greeting
+probe alone missed the stalled client-to-server direction.
+
 ## Compatibility server clock
 
 The private port bridge now supplies a native 1033 UTC calendar immediately before

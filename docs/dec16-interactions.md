@@ -60,8 +60,19 @@ fusion and composition also check distinct bag inputs before sending.
 0x479658 and 0x45621d replace the flight on a new channel 2500 message.
 The rewrite uses one row origin for picking, paint and effect placement.
 Scaling the flight down below 1024 pixels is a presentation choice.
-Ctrl+1 through Ctrl+7 follow the channel menu. These are client
-shortcuts. They use the existing channel selection and sending rules.
+Ctrl+1 through Ctrl+7 follow the channel menu in the rewrite. They preserve
+the chat draft and leave other editors, including warehouse amounts, focused.
+The client consumes the chord so its digit cannot enter the focused field.
+Channel selection sends no packet. Submission uses the existing
+[MsgServer chat handlers](pk-chat.md).
+
+These bindings are a convenience in the rewrite. In the frozen 5065
+Conquer.exe, REA 7.2.0 shows the keyboard hook at 0x46dec5 forwarding
+modified digits to 0x478fd2. That routine adds 200 for Ctrl alone to the
+virtual key and searches the 70 entries at 0x56c4f0. The profile reader
+near 0x475ede loads HotKey entries with a fallback of -1. This path
+does not establish a fixed original Ctrl+1 through Ctrl+7 channel mapping.
+
 Unread peers move to the visible end of the strip in message order,
 retaining their identity and last known appearance. Wrapping measures
 the complete shaped line when mixing emoticons with text.

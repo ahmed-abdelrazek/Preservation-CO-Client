@@ -1,5 +1,18 @@
 # Native Super gem combat effects
 
+## Actor replay coverage (December 22)
+
+The Docker `--check-actor-assets` replay of `native-actors-town-01.json`
+decoded Guard1 and Pheasant. Its independent effect pass produced visible
+pixels for all 20 names in `private-validation/phase4-74/actors/combat-effects.json`.
+Dragon, Phoenix, Fury, Rainbow, Kylin, Violet, Moon and Tortoise had
+3, 2, 1, 1, 1, 2, 2 and 1 visible samples respectively. The checker
+samples the start, middle and last millisecond, then searches up to
+64 additional times if necessary. A load error or no visible sample for
+any of the eight now fails the command after writing the reports.
+This verifies standalone rendering. The replay does not trigger server
+procs or measure occlusion in a live scene.
+
 This is a static audit of the supplied original 5065 server and client assets.
 It does not implement combat, grant gems or change the database. Super armor's
 Cool burst and constant Super weapon effects are separate systems; see

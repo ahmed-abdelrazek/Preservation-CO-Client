@@ -36,6 +36,35 @@ supplies available profile data. The animated portrait uses the remote
 actor's resident model with its own fit, scissor and depth group. A missing
 actor leaves that region empty. A profile alone cannot supply a full model.
 
+### Equipment changes during inspection, December 20
+
+Docker REA 7.2.0 on the same hash-verified binaries shows MsgServer
+0x46e39c writing the visible garment, head, armor, main hand and off hand
+in 1014 at wire +24 through +40, with colors at +84, +86 and +88.
+Conquer 0x4ea441 consumes those values for the remote actor. MsgServer
+0x460ab4 calls 0x4862d5 only for occupied equipment pointers. An empty
+slot has no corresponding mode-4 record to remove a previous icon.
+
+In the two-client lab, removing sword 410003 changed the world model and
+the animated portrait but left the old slot 4 icon until another inspection.
+Re-equipping the sword with the empty panel open showed the inverse.
+The Rust client now requests a fresh 1010/117 for the open target when
+a repeat 1014 changes visible gear or colors for that player. It clears
+the previous slots first, retains the profile and consumes the normal
+mode-4 replies. This automatic request is a compatibility choice. The
+original client's automatic refresh behavior has not been established.
+Changes that do not affect the visible 1014 fields can still require
+manual reinspection.
+
+Two muted Windows clients on map 1038 inspected one another through
+scripted session commands. With the panel open, removing the sword
+cleared slot 4 and the portrait weapon. Re-equipping returned mode 4
+with the inspected player's ID and restored the icon and portrait.
+The inspecting player's bag stayed empty. Both portraits animated in
+successive frames. Walking from (51,64) to (53,65) retained the inspected
+sword. A second removal and re-equip with both panels closed left them
+closed. Private logs and frames are in `private-validation/server-lab/inspect24`.
+
 ## Player trade
 
 Frame trade1214-137 shows the Dialog15 request prompt. Frame trade1214-149 shows Dialog14 and GUI.ini group 137, anchored at
@@ -56,13 +85,81 @@ and forwards confirmation replies. The direction matters.
 | 7, 8, 9 | Submit silver, peer update, submitting player's reply | 0x466750, 0x4844ce |
 | 13, 12, 14 | Submit CPs, peer update, submitting player's reply | 0x466822, 0x4844ce |
 | 10 | Agree and notify the other player | 0x4668f7 |
-| 4, 5 | Terminal window notifications | 0x48c38d, 0x48b361 |
+| 4, 5 | Successful exchange (4), cancellation (5) | 0x48c38d, 0x48b361 |
 
 0x48b52a checks balances and items. Displaying an offer or agreement
-does not transfer anything. Incoming 1008 mode 2 belongs to the peer
-offer only. Inventory and balance changes still come from the server.
+does not transfer anything. Incoming 1008 mode 2 stays in the peer offer
+until server confirmation. Inventory and balance changes still come from the server.
 The client compares the displayed offer with session state before queuing
 agreement. This cannot detect changes still in flight.
+
+### Direct trade items and CPs, December 20
+
+Docker REA 7.2.0 on the same hash-verified pair shows Conquer 0x4d8cfe
+processing the outgoing list at +4 and the partner list at +0x2c.
+On cancellation it returns the outgoing items. On success it disposes
+of outgoing entries and passes incoming items to 0x4b0942, which checks
+the 40-slot bag limit and existing item identities. MsgServer 0x48b52a
+validates the trade and 0x48c38d sends 1056 action 4 with parameter zero.
+
+The Rust client keeps outgoing items in the bag until settlement. With an
+open trade and both agreements, 1056/4 removes the outgoing bag identities
+still on offer and converts incoming mode-2 records to owned bag records.
+It preserves the raw fields except for mode at +16 and keeps any newer
+owned records. Cancellation and rejection do not remove inventory.
+CPs follow absolute 1017 attribute 30 updates. Applying the offer again
+at completion would double-count the payment.
+
+Two muted Windows clients on the isolated server started with 50 CPs each.
+The buyer offered seven CPs and the seller offered sword 410003 (ID 770960).
+After one agreement, cancellation produced action 5 on both clients and
+left ownership and balances unchanged. On completion, both received
+attribute 30 (43 and 57) before action 4. Before the fix, the sword stayed
+in the seller's displayed inventory even though fresh logins confirmed the
+buyer owned it.
+
+With the fix, the same pair reversed roles. Cancellation after one
+agreement preserved 43/57 and the sword. A completed exchange returned
+both balances to 50. The buyer received 1008 mode 2 for the sword during
+the offer. Neither player received an extra inventory add or removal
+for that item at completion. The first post-trade snapshots and both
+rendered bag panels showed the transfer, and fresh logins matched.
+The new owner then equipped the same ID in slot 4. The private harness
+used session commands with live world rendering. Logs and captures are
+under `private-validation/server-lab/trade23`.
+
+### Direct trade silver, December 20
+
+Rechecked the two hashes above and used Docker REA 7.2.0. MsgServer
+0x48c38d sends both participants 1056 action 4 with parameter zero.
+The cancellation path at 0x48b361 sends 5. Conquer 0x4e7dbe reads the
+action at +8 and routes 8 and 9 through 0x4bd204 and 0x4bd256 with the
+amount at +4. The peer and own silver fields are at trade offsets +0x5c
+and +0x54. Actions 4 and 5 call 0x4bd0e6 with 1 and 0 respectively.
+At 0x4d8cfe success adds the peer silver to 0x56eed4, cancellation
+restores the player's own offer, and both paths clear the offer fields.
+
+Two disposable Rust sessions on the isolated original server saw actions
+8 and 9 for seven silver, agreement 10 and completion 4. Neither received
+a separate 1017 silver update during six seconds of observation. Before
+the fix both still showed 100, while fresh logins showed 93 and 107.
+
+The rewrite keeps the full balance during the offer and applies the net
+change only on server completion. This differs from the original's
+reservation and refund timing. An outgoing 7 alone cannot authorize a
+debit. The open trade needs both agreements and the server's 9 reply
+for submitted silver. The state revision publishes the balance and
+closed window together. A subsequent absolute attribute 4 replaces the
+result. Inventory Dialog12 draws that attribute at (874,386). CP and
+item settlement are outside this silver check.
+
+The patched sessions rendered the trade and inventory panels from live
+state. A seven-silver payment changed 93/107 to 86/114 as both panels
+closed the trade, and reconnect confirmed both balances. Cancelling
+another seven-silver offer left 86/114 unchanged. Exchanging seven for
+twelve then produced 91/109 in both live state and fresh logins. These
+checks used scripted session commands and offscreen UI rendering.
+Interactive input and full world rendering were not exercised.
 
 ### Locked equipment in direct trades and booths
 
@@ -147,8 +244,9 @@ a pending unlock. Only owned items enter the review. 0x475d71 builds
 16-byte 2048 with ID at wire +4, action +8, flags +9 and date +12.
 0x475dd3 and 0x465520 process lock changes. 0x416f1e emits action 3
 for an expired unlock, then action 4 with the player's ID to end the scan.
-Live cancellation, portrait availability and delivery of mode-4 items
-remain to be checked online.
+The [live item lock checks](item-lock-team.md#live-item-lock-checks-december-20-2026)
+cover cancellation and expiry on login. The partner check below covers
+portrait availability. Delivery of mode-4 items remains unverified.
 
 ## Admission interruption
 
@@ -163,6 +261,35 @@ second, obtains a fresh redirect and performs the handshake once.
 Explicit denials, character creation, post-registration admission and
 already initialized characters do not enter this path. Server eviction
 and eventual admission have not been exercised with an occupied account.
+
+### December 20 market fixture diagnosis
+
+Both muted clients entered map 1038 with their original zero CP balances.
+They saw each other, logged out and rejoined on the same server with
+normal timeouts. Changing only PlayAlpha's `cq_user.emoney` to 50 while
+disconnected reproduced the timeout before character receipt. PlayBeta
+still entered with zero CPs. Restarting the isolated server with those
+same balances reproduced the split. MsgServer logged `m_setStatus`
+(User.h 1308) and `IF_NOT(pUser)` (MapGroupKernel.cpp 252). The earlier
+two-player failure also left two players counted after disconnection.
+
+The [native character loader](attribute-points.md) at MsgServer 0x456102
+checks CP balance integrity. A direct balance-only edit leaves the
+record inconsistent. This explains the fixture-specific failure. The
+two log messages alone do not identify the cause of other timeouts.
+For CP tests use a server reward through an isolated lab task. The
+supplied database contains type 1001 `e_money` rewards in actions
+500083 through 500088. Check the resulting balance after a fresh login.
+The diagnostic run inspected these actions without executing them.
+The [live follow-up](#live-cp-purchases-and-locked-offers-december-20-2026)
+used a temporary reward task and verified normal admission with CPs.
+
+🟢 **PASSED** — Restoring PlayAlpha's original balance and restarting
+the isolated server cleared the failure. Both clients entered map 1038
+and saw each other without an admission retry. After logout both CP
+balances were zero, silver remained 86/114 and PlayBeta still had
+the unlocked sword equipped. Logs are in the ignored
+`private-validation/server-lab/partner26` directory.
 
 ## Market
 
@@ -214,7 +341,8 @@ and texture 9990115.dds. Draw this mat on the ground before actors.
 When an owner receives the acknowledgement first, use the returned ID,
 position and facing to display the mat pending 2030. A complete spawn
 takes precedence in either order. This is a compatibility measure.
-The packet order and live two-player appearance still need confirmation.
+The live two-player check below covers mat placement. The relative order
+of the acknowledgement and spawn remains unverified.
 
 MsgServer 0x47f079 handles 1009. Query 21 and buy 24 use booth ID
 at +8. Buy uses item ID at +4. 0x4399ee sends 1108 via 0x483ced
@@ -329,13 +457,185 @@ and 0x465658 establish the shared quality mapping and draw order.
 The booth application follows the requested presentation. Server 1108
 and seller 1009 acknowledgements provide the item data.
 
+### Two-player Market check, December 20
+
+Two muted Windows clients used the isolated original server. A temporary
+travel NPC moved both players into Market (1036) because direct login at
+the saved Market position redirected them to Twin City. The supplied
+kind-16 flag 50 was at (118,217). Both clients saw the seller sit at
+(120,217) facing 6 and the kind-14 mat at (121,217).
+
+The seller listed sword 410003, ID 770960, for 25 silver. The buyer saw
+the price and the hawk “Sword for 25 silver” above the seller with the
+shop panel hidden. Withdrawal cleared both lists. Relisting updated the
+seller immediately. The buyer's open list stayed empty until another
+query. Docker REA 7.2.0 on the hashes above shows MsgServer 0x47f079
+dispatching query 21 to 0x4399ee. Adding through 0x43909f returns to the
+seller acknowledgement. The client does not poll for new listings.
+
+The purchase cleared both lists and moved the sword into the buyer's
+bag. Buyer and seller balances went from 86/114 to 61/139. Fresh logins
+confirmed both balances and the same item ID. Reversing the roles and
+selling it back restored 86/114 and the original owner re-equipped it.
+The clients used scripted session commands and captured the rendered
+windows in `private-validation/server-lab/booth25`.
+
+Both closures removed the mat and hawk. The seller's client cleared Sit
+while the observer still saw the seller seated. An experimental observer
+reset failed when equipping a weapon restored the seated pose on the
+next actor update. Rechecked Conquer 0x4c34fd (including 0x4c3574) and
+MsgServer 0x427d8e. The client's teardown sends 1010/114 and the server
+releases the booth. No separate stand request was found in that teardown.
+The movement worker now discards pending intents on closure but preserves
+the seller's active social pose until movement or another action replaces
+it. This follows the observed server state without sending an extra action.
+In the final run, closing with the sword still listed removed the mat,
+hawk and buyer panel. Both clients retained Sit. Equipping the returned
+sword produced a fresh 1014 with action 250 at wire +59. Both views
+then showed the seller leave Sit when walking to (120,219).
+
+## Online trade partner check (December 20, 2026)
+
+Two muted Rust clients used scripted commands against the isolated
+original MsgServer on map 1038. Both partner lists started empty.
+PlayBeta saw PlayAlpha's name in the invitation. Declining cleared the
+prompt and left both lists empty. Accepting a second invitation added
+one online partner on each side with 4,320 minutes remaining. Neither
+client opened the login review on acceptance. A 2046/7 query returned
+4,319 minutes. Both friends lists stayed empty.
+
+With both clients disconnected, the test aged only the two new
+`cq_business.date` values to leave 165 seconds of the trial. Neither
+clock changed. Both clients reopened with two minutes remaining and a
+single review row. PlayAlpha saw a blank portrait frame (lookface 0)
+and PlayBeta saw PlayAlpha's portrait (11003). OK left the review open
+until the partner checkbox was selected on each client. A later query
+returned one minute on both sides. Captures and scripted observations
+are under `private-validation/server-lab/partner26`.
+
+MsgServer 0x456f89 divides the remaining seconds by 60 and calls
+0x457b65 when fewer than one whole minute remains. During that final
+partial minute, a 2046/7 query changed both clients from one minute to
+zero. Both database dates became zero while the partnership remained.
+PlayAlpha saw PlayBeta go offline on disconnect. After fresh logins
+both clients showed the partner online with zero minutes and no review.
+PlayAlpha's 2046/4 removed both entries. A database check after logout
+confirmed zero partner rows for these accounts.
+
+## Market regression checks (December 20, 2026)
+
+The [December 16 transaction checks](dec16-online-transactions.md)
+already recorded a live 30-CP booth purchase with both balances and
+ownership verified. That check used scripted sessions.
+
+The buyer session test now exercises a 25-CP listing with exactly
+25 CPs and no silver. With 39 bag items and an equipped weapon, it
+queues 1009/24 with the item and booth IDs and leaves the balance,
+ownership and listing unchanged pending a server response. Changing
+the listing currency before confirmation or filling the 40th bag
+slot prevents submission.
+
+The Windows headless UI export presses and releases the displayed
+controls for silver and CP confirmation, partner timer queries,
+both review checkboxes, OK and inspection targeting. The checks cover
+the selected currency, query identity, incomplete review and switching
+inspection on and off. They do not exercise operating system input or
+selection of another character in a live world.
+
+The initial December 20 market retest could not reach the world. The account
+service accepted login and the bridge connected to the game server,
+but character data never arrived. The previously successful partner
+client also timed out with the original fixture. A private build with
+a 45-second first admission deadline timed out through its retry.
+The [controlled follow-up](#december-20-market-fixture-diagnosis)
+isolated a balance-only fixture edit. The normal deadlines are unchanged. Both
+lab balances, the equipped unlocked sword and the original startup
+SQL were verified after cleanup.
+
+## Live CP purchases and locked offers (December 20, 2026)
+
+Two muted Windows clients used the original isolated MsgServer with
+normal admission deadlines. Temporary lab NPCs invoked type 1001
+`e_money += 50` and type 1003 travel to Market (1036, 120,217).
+The original starting balances were 86/114 silver and zero CPs each.
+Both clients and the database showed 50 CPs each after the rewards.
+Fresh logins retained them. The private harness sent session commands
+for travel, booth setup, listing and query. For the clicks and drags
+below it called the client mouse handler with press and release events
+at 1024×768. Evidence is in `private-validation/server-lab/market29`.
+
+🟢 **PASSED** — PlayBeta clicked the trade prompt and dragged sword
+770960 into the offer. PlayAlpha saw the sword and offered seven CPs
+through the session. Clicking OK on one side and Close on the other
+cancelled the trade. Ownership and both balances stayed unchanged.
+
+🟢 **PASSED** — Both clients received a mode 3 listing for 25 CPs.
+PlayAlpha clicked Buy and confirmed the price. Both listings cleared.
+The sword moved to PlayAlpha and the balances became 25/75 CPs.
+Fresh logins agreed. The reverse booth purchase returned the same ID
+to PlayBeta and restored 50/50 CPs. Silver stayed at 86/114.
+
+🟢 **PASSED** — With both players disconnected the lab set the sword's
+lock flag to 1. The clients had no trade partnership. Neither dragging
+the sword nor submitting a direct offer left it in the trade. Dragging
+it into the booth displayed the locked equipment warning. The buyer's
+query found no listing. The lab restored the flag after logout.
+
+🟢 **PASSED** — A temporary type 501 task supplied the buyer's bag
+items. At 39 items the seller's direct offer included 770960. After
+cancellation and filling slot 40, the same offer did not remain in
+the trade. With the full bag, confirming a 25-CP booth purchase
+displayed the client's inventory warning. The listing stayed visible
+on both sides, both balances stayed at 50 CPs and PlayBeta kept the
+sword. This tested the client guard before purchase submission.
+
+🟢 **PASSED** — Clicking Inspect and then PlayBeta opened the live
+equipment panel with the equipped sword. The harness opened the
+partner tab directly. Clicks on Add and the target produced a named
+request. Declining left both lists empty. Accepting a second request
+added the partner on both sides. Clicking the timer opened details.
+After reconnecting, both clients checked the trial row and clicked OK.
+Delete and its confirmation removed the partnership from both lists.
+
+After logout the lab removed only the 40 temporary items (770961–771000).
+The server deducted the reward through type 1001 before the final
+reconnect. Both clients returned with zero CPs and empty bags. The
+database confirmed 86/114 silver, the original unlocked sword equipped
+in slot 4, and no partnerships. The temporary NPCs, tasks and actions
+were removed and the startup SQL restored.
+
+## Mature partners and the seller price dialog (December 20, 2026)
+
+🟢 **PASSED** — The two disposable players formed a partnership through
+session commands. Both received 4,320 minutes. With both disconnected,
+the lab aged just those two new records past three days and set the
+equipped sword's lock flag to 1. On login MsgServer cleared both dates
+and both clients reported zero minutes. PlayBeta unequipped sword
+770960 and offered it to PlayAlpha. Both players agreed. The database
+and fresh client sessions showed the same sword in PlayAlpha's bag
+with the lock intact. The reverse trade returned it to PlayBeta, still
+locked. Both balances stayed at 50 CPs. The players ended the partnership
+before the lab restored the original lock flag while disconnected.
+
+🟢 **PASSED** — After opening the booth by session command, PlayBeta
+dragged the sword into the empty listing slot, selected the CP field,
+entered 25 through the UI text handler and clicked OK. Both clients
+received item 770960 at price 25 in mode 3. PlayAlpha clicked Buy and
+confirmed. The listing disappeared on both sides. Fresh logins showed
+PlayAlpha owned the sword and the CP balances were 25/75. Repeating
+the same dialog and purchase with the roles reversed restored 50/50
+and PlayBeta re-equipped the sword. Silver remained 86/114.
+
+The private harness simulated window focus during scripted mouse events
+at 1024×768. An earlier invitation click in a hidden window left the
+prompt open. Evidence is under `private-validation/server-lab/market30`.
+
 ## Verification limits
 
 Headless UI exports use synthetic peer data derived from a saved local
 snapshot. They exercise presentation independently from online delivery.
 The automatic approach, exact stall direction, icon assignments, help
 topic for inspection, and some modal placements are reconstruction
-choices. Two connected players still need to verify acceptance, rejection,
-item and balance reconciliation, trial expiry, selling, buying, hawking
-and the moving inspection portrait. No live account changes are required
-to run these regression checks.
+choices. The live checks used scripted commands and client mouse
+handlers. Physical desktop input and uninterrupted real-time observation
+of the entire three-day trial remain unverified.

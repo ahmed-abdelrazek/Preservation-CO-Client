@@ -89,8 +89,11 @@ they do not imply complete gameplay compatibility. All sizes include the header.
 | 1106 guild attributes | At least 37 bytes, bounded to 128; guild ID u32 at 4, rank byte at 20, bounded leader name at 21; retain unknown tail |
 
 1009 actions used: 1 buy, 2 sell, 3 drop, 4 use/equip, 5 equip acknowledgement,
-6 unequip, 9 savings balance, 10 deposit silver, 11 withdraw silver, 17 slot
-durability, 18 remove equipped, 25 item-ID durability. Drop parameter is
+6 unequip, 7 split (lab only), 8 [merge arrow packs](dec16-online-transactions.md#arrow-packs-on-run51),
+9 savings balance, 10 deposit silver, 11 withdraw silver, 17 slot
+durability, 18 remove equipped, 25 item-ID durability. For [combat wear](dec16-online-transactions.md#live-durability-updates-on-run52),
+17 carries the equipment slot at +4 and raw amount at +8. The server
+reports whole-unit crossings and zero. Drop parameter is
 `(X << 16) | Y`: wire 8 is Y and wire 10 is X, unlike action/jump coordinates.
 Original 0x4b0c40 searches nine nearby cells, excluding blocked cells, actors and
 existing floor items. Client 0x4bbff1 writes size 24; server 0x47f00d's allocation
@@ -609,6 +612,10 @@ local character before its state is replaced. Unrelated modes/actors cannot
 change local battle power. The bounded decoder preserves raw bytes and accepts
 only explicit unpadded or 3/7-byte allocation-tail profiles. The native Windows
 session verified the local 12-point bonus and a 282-point derived total.
+
+Local 1017 can contain two consecutive type 37 entries starting at index
+zero. Preserve their order for [mentor scoring](mentor.md#shared-battle-power).
+The second value supplies tooltip data only.
 
 Original 0x4aac39 sums level, rebirth*5, quality, sockets, Super gems, upgrades
 and other bonuses. Bottle slot 7 is excluded here; main backswords/two-handed

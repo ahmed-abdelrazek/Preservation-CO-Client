@@ -26,8 +26,8 @@ server operation applies until an actual item, action or cast request.
 
 Bindings are stored in the ignored UI cache, separately by server display name
 and character identity. Offline previews use identity zero. The bounded schema-1
-JSON contains action IDs, skill IDs and item types, never credentials. Ctrl+F2 returns
-to login; Ctrl+F6 cycles the rendering cap. Plain F2 and F6 activate their slots.
+JSON contains action IDs, skill IDs and item types, never credentials.
+Ctrl+F1 through Ctrl+F10 activate occupied slots only. FPS caps live in Options.
 Focused NPC input, confirmation panels and unfocused windows retain input priority.
 
 ## Native action evidence

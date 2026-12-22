@@ -158,8 +158,9 @@ Direct Market login returned to Twin City. The Conductress at
 (435,440) offered the Market link and transferred the character to
 1036 (291,236). The client reached (262,221) and found artisan 35.
 The prepared gear and gem were absent from the received bag even
-though their test rows existed. No 1027 was submitted. The server
-round trip for insertion, removal and composition remains open.
+though their test rows existed. No 1027 was submitted in this run.
+The [December 22 retry](dec16-online-transactions.md#market-crafting-on-run45)
+used server-created items and completed insertion, removal and composition.
 See [socket evidence](dec16-interactions.md).
 
 The two staged items were returned to their previous owner. The

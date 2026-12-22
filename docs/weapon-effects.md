@@ -1,5 +1,74 @@
 # Super weapon preview effects
 
+## Passive armor and Super equipment (December 22)
+
+No always-on body effect was found for Super armor, a complete Super
+set or a complete Super +12 set in the supplied 5065 files. This finding
+is limited to the inspected bindings and observed sessions. An aura
+from a status, gem proc or another server feature can coexist with gear.
+
+The original server catalog has eleven Super types per armor family,
+from required level 15 through 120. The private Docker probe in
+`phase4-108/jump.rs` resolved all 44 types against bodies 1–4 using
+the quality-neutral armor key (body × 1,000,000 + type rounded down
+to tens). All 176 armor.ini entries have Part=1, MixTex0=MixOpt0=0,
+ASB/ADB 5/6 and default material. Each Mesh0 resolved via 3dobj.ini
+to a C3 with four meshes, zero particle systems and zero ribbon shapes.
+None of the Super item IDs has a direct 3DEffect.ini section.
+Docker REA 7.2.0 on RoleView.dll `bc675ae6` at 0x100029ab and GameRole.dll
+`cc443bb1` around 0x10003500 shows distinct weapon attachment paths.
+The server's 1014 appearance carries armor at +32 and weapons at +36/+40.
+The renderer has no basis here for synthesizing a passive armor glow.
+
+| Server profession tested | Level 15 / 120 armor | Cool with missing head | Cool with full set |
+| --- | --- | --- | --- |
+| Trojan 15 | 130009 / 130109 | warrior-s | warrior |
+| Warrior 25 | 131009 / 131109 | fighter-s | fighter |
+| Archer 45 | 133009 / 133109 | archer-s | archer |
+| Taoist 101, Metal 115, Wood 125, Water 135, Fire 145, Earth 155 | 134009 / 134109 | taoist-s | taoist |
+
+Run104 used a disposable server and server action 501 to issue matching
+gear without socket gems. The two Windows clients confirmed +0 and +12
+in item packet 1008 byte 28. Each used Cool with full equipment, removed
+the head item, changed armor, removed armor and restored the complete
+set. Logs under `private-validation/ui-review/fps92` use attacker/observer
+104 for Warrior, 104-<profession> for the other initial runs and 105-45
+and 105-155 for Archer and Earth. The first Archer run lacked the 240
+agility needed for 133109. Only the retest with 300 counts for that armor.
+Full sets at both levels gave the same class variant at both enhancements.
+Some intermediate actions missed their scheduled sample under load, so
+the comparison uses confirmed equipment and grants. These were equipment
+tests on prepared characters, not tests of class advancement.
+
+On MsgServer.exe `38c676e1`, the 1010/81 action 230 branch at 0x45d64a
+calls 0x416d29. The per-item check at 0x4219d1 returns success immediately
+when type modulo ten is nine. Only other items take the secondary attribute
+0x0c check. Conquer.exe `97ccc327` at 0x4b775b selects the profiles above.
+Families 10–15 share the Taoist effects. Character loading now includes the
+Earth entries 152–155 from ProfessionalName.ini. No new creation class was added.
+
+## Weapon padding and class effect orientation (December 22)
+
+The Trojan test used blade 410009 and club 480009. On texture 3601
+(`c3/effect/dagger/490029.dds`), 3,191 of 4,096 texels have RGB below
+15 and alpha above 200. Alpha blending exposed intersecting dark sheets
+around the club. As a compatibility correction, use additive blending
+for the 5/6 layers on clubs 480009/480019 (object 2252) and whips
+440009/440019 (2242) with this texture. The 029 variants already use
+additive profiles. The separate blade 410009 uses 3/7. No texture
+was modified.
+
+The original 014848 recording at 3 fps, frame 15, shows the phoenix
+centered over the role. Local Cool geometry previously inherited the
+wearer's yaw while remote effects used zero yaw. The private software
+comparisons in phase4-105 and phase4-106 held gear fixed and varied
+body 3/4 and angle 0, −45 and −90 degrees. Both bodies reproduced the
+tilt. Root Cool meshes and emitters now use the same fixed orientation
+as the observer. The body and socket-bound gear still turn. Windows
+GPU captures under phase4-107 show the corrected Trojan club and the
+upright Trojan and Water Taoist effects. This is a presentation fix,
+not a recovered native rotation constant.
+
 Attack-triggered Super gem effects use a separate native server path. See the
 [gem-effects audit](gem-effects.md); do not turn those procs into constant glows
 or infer their triggers from the armor Cool burst.

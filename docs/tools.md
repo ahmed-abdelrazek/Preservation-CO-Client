@@ -18,6 +18,14 @@ character's native motion. It does not pick up a live item or mutate inventory.
 
 Actor replay now also writes combat-effects.json for common gem/Hercules/Cyclone
 geometry/texture checks and decoded attack/death sound metadata in actors.json.
+Each effect retains the start, midpoint and end previews. If all three
+are transparent, the replay samples up to 64 additional times across
+the clip and saves the first frame with nonzero alpha. The report lists
+these and any visible standard frames in `visibleSamples` with the filename,
+time in seconds and nontransparent pixel count. An empty list means no
+visible sample was found within the preview. A null `boundsAtHalfDuration`
+means there were no vertices at the midpoint. Sampling says nothing about
+live GPU blending or whether the server granted an effect.
 The world-UI replay writes combat-audio.json and explicitly synthetic proficiency
 captures. None of these checks establishes audible playback or live progression.
 
@@ -193,10 +201,9 @@ All maintained platform scripts are under scripts/windows/ or scripts/linux/.
 Portable utilities are implemented once in [client-tools](../tools/client-tools/Cargo.toml).
 Original inputs and research snapshots are copied inside this repository.
 
-See [original-client desktop research](original-client-vm.md) for private Rust
-payload packaging, Hyper-V inspection/staging, guest diagnostics, screenshot
-decoding and the experimental application-local Flash launcher. These are
-reference tools; the rewritten client does not embed Flash.
+Use `./scripts/windows/run-original.ps1` for [direct Windows host comparisons](original-client-vm.md#direct-windows-host-launch-and-linux).
+The same guide covers optional Hyper-V guest diagnostics, payload packaging
+and screenshot decoding. The rewritten client does not embed Flash.
 
 [Reference-session scope](reference-session.md) explains why the original client
 needs a server for creation/loading captures, the native same-VM workflow,

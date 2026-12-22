@@ -23,6 +23,38 @@ a level-120 row (0,75,47,245), but that lookup row alone does not establish when
 it is applied to a Water Saint. The native Water cutoff has not been exercised
 in this lab; keep the promotion condition when implementing the progression rule.
 
+## Two Trojan level boundaries on run46
+
+On December 22 the isolated run46 server used the supplied MsgServer
+and a fresh SQL baseline. The disposable characters had no equipment.
+NPC 48355 at (49,60) on 1038 ran task 9845500, action type 1001 with
+data 1 and `exp += 8000`, matching the reward in baseline action 405274.
+Only the starting stats and EXP were staged. This tests settlement of
+a server reward, without measuring combat EXP rates.
+
+| Profession and level | EXP | Strength, agility, vitality, spirit | Free | Current HP | Calculated max HP |
+|---|---:|---|---:|---:|---:|
+| 10 at 10 | 1000 | 20, 7, 10, 0 | 0 | 150 | 321 |
+| 10 at 11 | 600 | 20, 8, 12, 0 | 0 | 372 | 372 |
+| 15 at 120 | 564547120 | 185, 72, 110, 0 | 0 | 600 | 3922 |
+| 15 at 121 | 7000 | 185, 72, 110, 0 | 3 | 3922 | 3922 |
+
+The first starting spread was deliberately different from the level-10
+table. The resulting spread matches the level-11 row. Thresholds of 8400
+and 564548120 explain both remainders. Attribute 11 rose only in the
+second case. Neither snapshot supplied attribute 1. The last column uses
+the Rust vitals calculation, including the 115% multiplier for profession
+15. Both post-level current HP values matched those capacities. The test
+`level_up_capacity_tracks_allocated_stats_but_ignores_unspent_points`
+checks all four calculations.
+
+Fresh logins and SQL confirmed both final rows and skill 1110 at level
+zero. The second character also received item 770960 of type 729904,
+which persisted. IDs are local to this database. Private session logs
+under `private-validation/server-lab/look45` are `auto46.txt`, `cap46.txt`
+and `relog46-0.txt` / `relog46-1.txt`. These were headless online checks.
+Other classes and visual level-up effects were outside this run.
+
 ## Sources and verification
 
 The owner requested a web check. The development wiki documents

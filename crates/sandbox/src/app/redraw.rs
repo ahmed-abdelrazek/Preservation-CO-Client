@@ -241,6 +241,7 @@ impl App {
             renderer.weather.clear();
             renderer.weather.extend_from_slice(self.sky.shapes());
             let draw_started = Instant::now();
+            self.npcs.advance_motions(self.clock.presentation_seconds());
             let result = renderer.set_world_info(&banner).and_then(|()| {
                 renderer.draw(
                     &mut self.assets,

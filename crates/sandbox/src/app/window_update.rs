@@ -155,6 +155,9 @@ impl App {
         let object = hover_npc
             .and_then(|id| self.npcs.records.get(&id))
             .is_some_and(|npc| npc.combat_object(self.map.id, self.world_ui.pk_mode()));
+        if !object && let Some(id) = hover_npc {
+            self.npcs.note_hit(id);
+        }
         let npc_hover = !object && hover_npc.is_some() && !self.player.moving();
         let attack_hover = world_hover_allowed
             && !self.is_dead()

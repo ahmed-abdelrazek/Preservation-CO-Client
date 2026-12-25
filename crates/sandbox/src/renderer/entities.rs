@@ -406,13 +406,20 @@ impl Renderer {
             ];
             let depth_write = model.asb == 5 && model.adb == 6;
             let facing = scene.npcs.facing(npc, model.fix_dir);
+            let (motion_kind, motion_time) = scene.npcs.motion(npc.identity, time);
             for (part_index, part) in model.parts.iter().enumerate() {
                 let Some(texture) = self.texture(assets, &part.texture) else {
                     continue;
                 };
                 let vertices = poses.sample(
-                    (npc.lookface / 10, facing, part_index),
-                    || model.vertices(part, time, facing),
+                    (
+                        npc.lookface / 10,
+                        facing,
+                        part_index,
+                        motion_kind as u8,
+                        (motion_time * 60.0).round() as u32,
+                    ),
+                    || model.vertices_for(part, motion_kind, motion_time, facing),
                     |v| v.len(),
                 );
                 let start = self.scratch.arena.len();

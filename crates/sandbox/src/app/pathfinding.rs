@@ -81,6 +81,7 @@ impl App {
             }
             return;
         }
+        self.npcs.note_hit(id);
         self.last_npc_id = Some(id);
         let improve = session
             .npcs(None)

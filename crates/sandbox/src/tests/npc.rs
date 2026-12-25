@@ -15,7 +15,7 @@ fn twin_city_standby_poses_repeat_at_the_recorded_cadence() {
         let mut moving = false;
         assert!(!model.parts.is_empty());
         for part in &model.parts {
-            assert_eq!(part.motion.frame_count, frames);
+            assert_eq!(part.standby.frame_count, frames);
             let pose = |seconds| model.vertices(part, seconds, facing);
             let start = pose(0.0);
             assert!(!start.is_empty());
@@ -339,4 +339,47 @@ fn blend_from_d3d_and_npc_fixdir_effect_profiles_load() {
     assert_eq!(checked, 83);
     assert_eq!(blend_counts, [4, 8, 1, 8, 10, 1]);
     eprintln!("Checked {checked} special NPC profiles");
+}
+
+#[test]
+fn pedlar_loads_standby_rest_and_blaze_and_transitions_on_hit() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let catalog = Catalog::load(&mut assets).unwrap();
+    let model = catalog.model(&mut assets, 270).unwrap();
+    assert!(model.has_motion(MotionKind::StandBy));
+    assert!(model.has_motion(MotionKind::Rest));
+    assert!(model.has_motion(MotionKind::Blaze));
+    let standby = model.vertices_for(&model.parts[0], MotionKind::StandBy, 0.0, 0);
+    let blaze = model.vertices_for(&model.parts[0], MotionKind::Blaze, 0.3, 0);
+    assert_ne!(standby, blaze);
+
+    let mut scene = Scene::default();
+    let pedlar = npc(999, 270);
+    scene.records.insert(999, pedlar);
+    scene.models.insert(270, model);
+
+    scene.advance_motions(1.0);
+    assert_eq!(scene.motion(999, 1.0).0, MotionKind::StandBy);
+
+    scene.note_hit(999);
+    scene.advance_motions(1.1);
+    assert_eq!(scene.motion(999, 1.1).0, MotionKind::Blaze);
+
+    // Within 20s cooldown, another hit does not re-trigger Blaze after Blaze ends.
+    let blaze_dur = scene.models[&270].motion_duration(MotionKind::Blaze);
+    let after_blaze = 1.1 + blaze_dur + 0.05;
+    scene.advance_motions(after_blaze);
+    assert_eq!(scene.motion(999, after_blaze).0, MotionKind::StandBy);
+
+    scene.note_hit(999);
+    scene.advance_motions(after_blaze + 0.05);
+    assert_eq!(scene.motion(999, after_blaze + 0.05).0, MotionKind::StandBy);
+
+    // After 20s cooldown, note_hit triggers Blaze again.
+    scene.note_hit(999);
+    scene.advance_motions(21.2);
+    assert_eq!(scene.motion(999, 21.2).0, MotionKind::Blaze);
 }

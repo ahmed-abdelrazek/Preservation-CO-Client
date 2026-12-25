@@ -23,10 +23,19 @@ pub const BLENDS: [((u32, u32), Factor, Factor); 6] = [
     ((8, 7), Factor::OneMinusDstAlpha, Factor::DstAlpha),
 ];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MotionKind {
+    StandBy,
+    Rest,
+    Blaze,
+}
+
 pub struct Part {
     pub mesh: C3Mesh,
     pub texture: String,
-    motion: C3Motion,
+    standby: C3Motion,
+    rest: Option<C3Motion>,
+    blaze: Option<C3Motion>,
 }
 pub struct Model {
     pub name: String,
@@ -36,7 +45,7 @@ pub struct Model {
     pub adb: u32,
     pub effect_parts: Vec<crate::character::Part>,
     pub effect_particles: Vec<crate::weapon_effects::ParticleEffect>,
-    interval: f32,
+    intervals: [f32; 3],
 }
 /// Shared by all appearances in a single background load.
 pub struct Catalog {
@@ -169,6 +178,28 @@ impl Catalog {
                     .as_str(),
             )?)?,
         )?;
+        let load_optional_motion = |assets: &mut Assets, id: Option<u32>| -> Option<C3Document> {
+            let path = motions.get(id?)?;
+            C3Document::parse(&assets.read(path.as_str()).ok()?).ok()
+        };
+        let rest_id = (import.is_none())
+            .then(|| {
+                definition
+                    .first("RestMotion")
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .filter(|&id| id != 0 && id != motion_id)
+            })
+            .flatten();
+        let blaze_id = (import.is_none())
+            .then(|| {
+                definition
+                    .first("BlazeMotion")
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .filter(|&id| id != 0 && id != motion_id)
+            })
+            .flatten();
+        let rest_doc = load_optional_motion(assets, rest_id);
+        let blaze_doc = load_optional_motion(assets, blaze_id);
         let mut parts = Vec::new();
         for index in 0..count {
             let model_id = object
@@ -195,16 +226,35 @@ impl Catalog {
             )?;
             assets.image(&texture)?;
             for mesh in model.meshes {
-                let motion = action
+                let idx = parts.len();
+                let standby = action
                     .motions
-                    .get(parts.len())
+                    .get(idx)
                     .ok_or("NPC mesh/motion track mismatch")?
                     .clone();
+                let rest = rest_doc
+                    .as_ref()
+                    .and_then(|doc| doc.motions.get(idx).cloned());
+                let blaze = blaze_doc
+                    .as_ref()
+                    .and_then(|doc| doc.motions.get(idx).cloned());
                 parts.push(Part {
                     mesh,
                     texture: texture.clone(),
-                    motion,
+                    standby,
+                    rest,
+                    blaze,
                 });
+            }
+        }
+        if parts.iter().any(|p| p.rest.is_none()) {
+            for p in &mut parts {
+                p.rest = None;
+            }
+        }
+        if parts.iter().any(|p| p.blaze.is_none()) {
+            for p in &mut parts {
+                p.blaze = None;
             }
         }
         if parts.is_empty()
@@ -214,7 +264,12 @@ impl Catalog {
         {
             return Err("Empty NPC model".into());
         }
-        let interval = self.intervals.get(&motion_id).copied().unwrap_or(33).max(5) as f32;
+        let interval_for = |id: u32| self.intervals.get(&id).copied().unwrap_or(33).max(5) as f32;
+        let intervals = [
+            interval_for(motion_id),
+            rest_id.map_or(33.0, interval_for),
+            blaze_id.map_or(33.0, interval_for),
+        ];
         let (effect_parts, effect_particles) = if let Some(name) = effect_name {
             match self
                 .effects(assets)
@@ -251,7 +306,7 @@ impl Catalog {
             adb,
             effect_parts,
             effect_particles,
-            interval,
+            intervals,
         })
     }
 }
@@ -263,15 +318,78 @@ impl Model {
             .position(|(pair, _, _)| *pair == (self.asb, self.adb))
             .map_or_else(|| Blend::from_d3d(self.asb, self.adb), Blend::Npc)
     }
+    pub fn has_motion(&self, kind: MotionKind) -> bool {
+        let Some(first) = self.parts.first() else {
+            return false;
+        };
+        match kind {
+            MotionKind::StandBy => true,
+            MotionKind::Rest => first.rest.is_some(),
+            MotionKind::Blaze => first.blaze.is_some(),
+        }
+    }
+
+    pub fn motion_duration(&self, kind: MotionKind) -> f32 {
+        let Some(first) = self.parts.first() else {
+            return 0.0;
+        };
+        let (motion, interval) = match kind {
+            MotionKind::Rest => first
+                .rest
+                .as_ref()
+                .map_or((&first.standby, self.intervals[0]), |m| {
+                    (m, self.intervals[1])
+                }),
+            MotionKind::Blaze => first
+                .blaze
+                .as_ref()
+                .map_or((&first.standby, self.intervals[0]), |m| {
+                    (m, self.intervals[2])
+                }),
+            MotionKind::StandBy => (&first.standby, self.intervals[0]),
+        };
+        (motion.frame_count.max(1) as f32 * interval) / 1000.0
+    }
+
     pub fn vertices(&self, part: &Part, seconds: f32, facing: u16) -> Vec<([f32; 3], [f32; 2])> {
+        self.vertices_for(part, MotionKind::StandBy, seconds, facing)
+    }
+
+    pub fn vertices_for(
+        &self,
+        part: &Part,
+        kind: MotionKind,
+        seconds: f32,
+        facing: u16,
+    ) -> Vec<([f32; 3], [f32; 2])> {
         let facing = if self.fix_dir { 0 } else { facing };
-        let frame =
-            (seconds * 1000.0 / self.interval).rem_euclid(part.motion.frame_count.max(1) as f32);
-        let palette: Vec<_> = (0..part.motion.bone_count)
+        let (motion, interval, finite) = match kind {
+            MotionKind::Rest => part
+                .rest
+                .as_ref()
+                .map_or((&part.standby, self.intervals[0], false), |m| {
+                    (m, self.intervals[1], true)
+                }),
+            MotionKind::Blaze => part
+                .blaze
+                .as_ref()
+                .map_or((&part.standby, self.intervals[0], false), |m| {
+                    (m, self.intervals[2], true)
+                }),
+            MotionKind::StandBy => (&part.standby, self.intervals[0], false),
+        };
+        let count = motion.frame_count.max(1);
+        let raw = seconds.max(0.0) * 1000.0 / interval;
+        let frame = if finite {
+            raw.clamp(0.0, count.saturating_sub(1) as f32)
+        } else {
+            raw.rem_euclid(count as f32)
+        };
+        let palette: Vec<_> = (0..motion.bone_count)
             .map(|bone| {
                 part.mesh
                     .initial_matrix
-                    .multiply(part.motion.matrix_at(bone, frame))
+                    .multiply(motion.matrix_at(bone, frame))
             })
             .collect();
         let (s, c) = (-(f32::from(facing) + 1.0) * std::f32::consts::FRAC_PI_4).sin_cos();
@@ -322,6 +440,27 @@ pub(crate) fn closes_cell(npc: &NpcInfo, p: [i32; 2]) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct MotionState {
+    kind: MotionKind,
+    started: f32,
+    last_blaze: Option<f32>,
+    hit: bool,
+    rng: u32,
+}
+
+impl MotionState {
+    fn new(id: u32, time: f32) -> Self {
+        Self {
+            kind: MotionKind::StandBy,
+            started: time,
+            last_blaze: None,
+            hit: false,
+            rng: id.wrapping_mul(0x9e37_79b9) ^ 1,
+        }
+    }
+}
+
 pub mod furniture;
 type ModelResult = (u16, std::result::Result<Model, String>);
 #[derive(Default)]
@@ -336,12 +475,85 @@ pub struct Scene {
     // Contact turns are local to this observer. Preserve the wire lookface
     // for picking, interaction checks and later server replacements.
     contact_facing: HashMap<u32, u16>,
+    motions: HashMap<u32, MotionState>,
     // Invalidate only when a server snapshot replaces the NPC records.
     scanned: bool,
     failed: HashSet<u16>,
     job: Option<JoinHandle<Vec<ModelResult>>>,
 }
 impl Scene {
+    /// Marks an NPC as hit-tested by the pointer or clicked (RoleView.dll 0x1000347b).
+    pub fn note_hit(&mut self, id: u32) {
+        if !self.records.contains_key(&id) {
+            return;
+        }
+        self.motions
+            .entry(id)
+            .or_insert_with(|| MotionState::new(id, 0.0))
+            .hit = true;
+    }
+
+    /// Advances per-NPC StandBy / Rest / Blaze motion states per RoleView.dll 0x100034af.
+    pub fn advance_motions(&mut self, time: f32) {
+        for (&id, npc) in &self.records {
+            if matches!(npc.kind, 25 | 26) {
+                continue;
+            }
+            let Some(model) = self.models.get(&(npc.lookface / 10)) else {
+                continue;
+            };
+            let state = self
+                .motions
+                .entry(id)
+                .or_insert_with(|| MotionState::new(id, time));
+            if time < state.started {
+                state.started = time;
+            }
+            if state.hit {
+                state.hit = false;
+                if state.kind != MotionKind::Blaze
+                    && model.has_motion(MotionKind::Blaze)
+                    && state.last_blaze.is_none_or(|t| time - t >= 20.0)
+                {
+                    state.kind = MotionKind::Blaze;
+                    state.started = time;
+                    state.last_blaze = Some(time);
+                }
+            }
+            let duration = model.motion_duration(state.kind);
+            if duration <= 0.0 {
+                continue;
+            }
+            if state.kind == MotionKind::StandBy && time - state.started >= duration * 100.0 {
+                state.started = time;
+            }
+            while time - state.started >= duration {
+                if state.kind != MotionKind::StandBy {
+                    state.kind = MotionKind::StandBy;
+                    state.started = time;
+                    break;
+                }
+                state.started += duration;
+                state.rng = state
+                    .rng
+                    .wrapping_mul(1_664_525)
+                    .wrapping_add(1_013_904_223);
+                if (state.rng >> 16) % 30 == 15 && model.has_motion(MotionKind::Rest) {
+                    state.kind = MotionKind::Rest;
+                    state.started = time;
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn motion(&self, id: u32, time: f32) -> (MotionKind, f32) {
+        self.motions
+            .get(&id)
+            .map_or((MotionKind::StandBy, time), |s| {
+                (s.kind, (time - s.started).max(0.0))
+            })
+    }
     pub fn face_contact(&mut self, id: u32, player: [u16; 2]) {
         let Some(npc) = self.records.get(&id) else {
             return;
@@ -431,6 +643,13 @@ impl Scene {
             records
                 .get(id)
                 .is_some_and(|npc| self.records.get(id) == Some(npc))
+        });
+        self.motions.retain(|id, _| {
+            records.get(id).is_some_and(|npc| {
+                self.records
+                    .get(id)
+                    .is_some_and(|old| old.lookface / 10 == npc.lookface / 10)
+            })
         });
         self.records = records;
     }

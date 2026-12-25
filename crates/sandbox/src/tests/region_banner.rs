@@ -58,8 +58,9 @@ fn map_entry_triggers_type5_and_subregion_requires_3s_dwell_with_cooldown() {
 
 #[test]
 fn loads_supplied_5065_region_and_autorun_3d_effects() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = crate::assets::Assets::open(&root).expect("5065 assets");
+    let Some(mut assets) = crate::assets::Assets::test_installation() else {
+        return;
+    };
     let catalog = crate::weapon_effects::Catalog::load(&mut assets).expect("3DEffect catalog");
     let textures = sandbox_data::ini::IdPathCatalog::parse(
         &assets.read("ini/3dtexture.ini").expect("3dtexture.ini"),

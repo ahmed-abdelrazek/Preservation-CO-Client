@@ -38,6 +38,7 @@ fn own_paths() -> impl Iterator<Item = &'static str> {
 }
 
 /// Every character-independent cue, including interface and weapon impacts.
+#[cfg(feature = "dev-checks")]
 pub(super) fn shared_paths(assets: &mut Assets) -> std::collections::BTreeSet<String> {
     let mut paths: std::collections::BTreeSet<String> = own_paths()
         .chain(super::Ui::ALL.map(super::Ui::path))

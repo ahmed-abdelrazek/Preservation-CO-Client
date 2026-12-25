@@ -26,3 +26,13 @@ pub mod weapon_effect;
 pub mod weather_sound;
 pub use content::{ContentError, ContentSource, VirtualPath};
 pub use reader::SliceReader;
+
+#[cfg(test)]
+fn supplied_ini_file(name: &str) -> Option<Vec<u8>> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.try_exists().expect("inspect 5065 installation") {
+        return None;
+    }
+    let path = root.join("ini").join(name);
+    Some(std::fs::read(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display())))
+}

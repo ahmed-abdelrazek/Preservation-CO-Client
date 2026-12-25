@@ -163,6 +163,7 @@ impl MovementAudio {
 impl Prepared {
     /// Cues shared by every character: drops, impacts, interface, weather,
     /// KO flash and fireworks, each with its decode status.
+    #[cfg(feature = "dev-checks")]
     pub fn shared_report(assets: &mut Assets) -> serde_json::Value {
         world::shared_paths(assets)
             .into_iter()

@@ -2,11 +2,9 @@ use super::*;
 
 #[test]
 fn parses_supplied_5065_region_ini() {
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/5065/ini/region.ini"
-    ))
-    .unwrap();
+    let Some(bytes) = crate::supplied_ini_file("region.ini") else {
+        return;
+    };
     let cat = Catalog::parse(&bytes);
     assert!(!cat.entries().is_empty());
 

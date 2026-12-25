@@ -20,11 +20,9 @@ fn parses_categories_children_and_direct_destinations() {
 
 #[test]
 fn decrypts_supplied_5065_map_destination_dat() {
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/5065/ini/MapDestination.dat"
-    ))
-    .unwrap();
+    let Some(bytes) = crate::supplied_ini_file("MapDestination.dat") else {
+        return;
+    };
     let cat = Catalog::parse(&bytes).unwrap();
     let tc = cat.categories_for_map(1002);
     assert!(!tc.is_empty());

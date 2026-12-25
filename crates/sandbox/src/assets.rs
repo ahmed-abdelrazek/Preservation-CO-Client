@@ -19,6 +19,16 @@ pub struct Assets {
     action_effects: Option<std::sync::Arc<sandbox_data::action_effect::Table>>,
 }
 impl Assets {
+    /// Source-only checkouts omit the private installation. If present, it must work.
+    #[cfg(test)]
+    pub(crate) fn test_installation() -> Option<Self> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+        if !root.try_exists().expect("inspect 5065 installation") {
+            return None;
+        }
+        Some(Self::open(&root).expect("open supplied 5065 installation"))
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

@@ -473,8 +473,9 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
 
 #[test]
 fn job_center_promo_merchant_shop_has_cp_promotion_items_and_prices() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = Assets::open(&root).unwrap();
+    let Some(mut assets) = Assets::test_installation() else {
+        return;
+    };
     let catalog = Catalog::load(&mut assets).unwrap();
     let shop = catalog.shops.get(&4999).expect("PromoMerchant shop 4999");
     assert_eq!(shop.currency, 1);
@@ -501,8 +502,9 @@ fn job_center_promo_merchant_shop_has_cp_promotion_items_and_prices() {
 
 #[test]
 fn native_item_and_hotbar_tooltips_match_5065_colors_and_remaining_rules() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = Assets::open(&root).unwrap();
+    let Some(mut assets) = Assets::test_installation() else {
+        return;
+    };
     let catalog = Catalog::load(&mut assets).unwrap();
 
     let make = |kind: u32, cur: u16, max: u16, plus: u8, bless: u8, enchant: u8, gems: [u8; 2]| {

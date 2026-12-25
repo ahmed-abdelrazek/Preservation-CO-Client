@@ -31,11 +31,9 @@ fn malformed_input_falls_back_to_defaults() {
 
 #[test]
 fn parses_supplied_online_training_and_nobility_entries() {
-    let bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/5065/ini/StatusTips.ini"
-    ))
-    .unwrap();
+    let Some(bytes) = crate::supplied_ini_file("StatusTips.ini") else {
+        return;
+    };
     let t = StatusTips::parse(&bytes);
     assert_eq!(t.place.bare, 5);
     assert_eq!(t.place.offset, [30, 95]);

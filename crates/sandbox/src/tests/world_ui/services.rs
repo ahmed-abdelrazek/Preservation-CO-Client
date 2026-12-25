@@ -170,8 +170,9 @@ fn shop_repair_keeps_hammer_cursor_active_everywhere_until_cancelled() {
     assert!(!View::repair_cursor_active(false, Some(Panel::Shop(2))));
     assert!(!View::repair_cursor_active(true, None));
 
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = Assets::open(&root).unwrap();
+    let Some(mut assets) = Assets::test_installation() else {
+        return;
+    };
     if let Ok(mut view) = View::load(
         &mut assets,
         std::env::temp_dir().join("test-repair-prefs.json"),
@@ -196,8 +197,9 @@ fn shop_repair_keeps_hammer_cursor_active_everywhere_until_cancelled() {
 
 #[test]
 fn crafting_fuse_score_and_panels_match_native_assets() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = Assets::open(&root).unwrap();
+    let Some(mut assets) = Assets::test_installation() else {
+        return;
+    };
     let fuse_bytes = assets.read("ini/fuse.ini").unwrap();
     let fuse_table = super::crafting::parse_fuse_ini(&fuse_bytes);
     assert_eq!(super::crafting::fuse_score(1_088_000, &fuse_table), 2000);

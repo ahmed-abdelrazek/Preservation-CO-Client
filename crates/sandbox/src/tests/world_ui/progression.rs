@@ -1,8 +1,9 @@
 use super::*;
 #[test]
 fn path_finding_menu_cascades_on_hover_and_routes_direct_and_sub_targets() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = crate::assets::Assets::open(&root).expect("5065 assets");
+    let Some(mut assets) = crate::assets::Assets::test_installation() else {
+        return;
+    };
     let controls = SectionCatalog::parse(&assets.read("ani/Control.Ani").expect("Control.Ani"));
     for name in [
         "path_auto",
@@ -151,8 +152,9 @@ fn exp_bar_toggles_green_inline_readout_on_click_without_hover_tooltip() {
 
 #[test]
 fn skill_text_formats_exp_percentage_and_updates_revision_on_flush_exp() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = crate::assets::Assets::open(&root).expect("5065 assets");
+    let Some(mut assets) = crate::assets::Assets::test_installation() else {
+        return;
+    };
     let magic = sandbox_data::magic::Catalog::parse(
         &assets.read("ini/MagicType.dat").expect("MagicType.dat"),
     )
@@ -213,8 +215,9 @@ fn skill_text_formats_exp_percentage_and_updates_revision_on_flush_exp() {
 
 #[test]
 fn level_exp_updates_from_1017_and_matches_levexp_dat() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = crate::assets::Assets::open(&root).expect("5065 assets");
+    let Some(mut assets) = crate::assets::Assets::test_installation() else {
+        return;
+    };
     let table =
         sandbox_data::experience::Table::parse(&assets.read("ini/LevExp.dat").expect("LevExp.dat"))
             .expect("LevExp table");
@@ -302,8 +305,9 @@ fn proficiency_hints_follow_level_boundaries_and_fit_the_panel() {
 
 #[test]
 fn weapon_proficiency_exp_formats_from_1025_and_1104() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = crate::assets::Assets::open(&root).expect("5065 assets");
+    let Some(mut assets) = crate::assets::Assets::test_installation() else {
+        return;
+    };
     let proficiency_exp: std::collections::HashMap<u16, u32> = String::from_utf8_lossy(
         &assets
             .read("ini/WeaponSkillLevelExp.ini")

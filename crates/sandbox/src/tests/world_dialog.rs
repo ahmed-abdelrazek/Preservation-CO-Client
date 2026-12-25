@@ -39,8 +39,9 @@ fn world_buttons_scale_and_stay_in_the_game_viewport() {
 }
 #[test]
 fn logout_button_frames_match_native_ok_button_frame_at_58x23() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
-    let mut assets = Assets::open(&root).unwrap();
+    let Some(mut assets) = Assets::test_installation() else {
+        return;
+    };
     let catalog = SectionCatalog::parse(&assets.read("ani/Control.Ani").unwrap());
     let ok_sec = catalog.section("Button0").unwrap();
     let ok_frames = vec![

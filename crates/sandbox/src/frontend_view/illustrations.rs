@@ -135,20 +135,15 @@ impl View {
     }
     pub(super) fn loading(&mut self, dst: &mut RgbaImage, f: &Frontend, now: Duration) {
         let progress = self.loading_motion.sample(f.progress(now), now);
-        let w = self.layout.width as f32;
-        let y = (286. + self.layout.dy() * 0.5).floor();
-        let tip = (69. + (w - 138.) * progress).floor();
+        let layout = self.layout;
+        let rect = |x, y, w, h| layout.loading_rect(Rect(x, y, w, h));
+        let tip = 69. + (1024. - 138.) * progress;
         // Sprite 150 masks the gradient and bright core between two frame rails.
-        let slot = Rect(0., y + 90., w, 12.);
-        self.image_in(dst, "role/132.png", slot, Rect(0., slot.1, tip, 12.));
-        self.image_in(
-            dst,
-            "role/134.png",
-            Rect(tip - 18., y + 73., 36., 50.),
-            slot,
-        );
-        self.image(dst, "role/137.png", Rect(0., y, w, 90.));
-        self.image(dst, "role/138.png", Rect(0., y + 102., w, 90.));
+        let slot = rect(0., -6., 1024., 12.);
+        self.image_in(dst, "role/132.png", slot, rect(0., -6., tip, 12.));
+        self.image_in(dst, "role/134.png", rect(tip - 18., -23., 36., 50.), slot);
+        self.image(dst, "role/137.png", rect(0., -96., 1024., 90.));
+        self.image(dst, "role/138.png", rect(0., 6., 1024., 90.));
 
         // Nested sprite 143 keeps playing when the parent timeline stops.
         let alpha = loading_glow(now);
@@ -163,8 +158,8 @@ impl View {
             }
             self.images.insert(key.clone(), glow);
         }
-        self.image(dst, &key, Rect(tip - 15., y + 71., 30., 50.));
-        self.image(dst, "role/130.png", Rect(w - 82., y + 49., 82., 70.));
+        self.image(dst, &key, rect(tip - 15., -25., 30., 50.));
+        self.image(dst, "role/130.png", rect(942., -47., 82., 70.));
         let left = "role/130.png#left";
         if !self.images.contains_key(left) {
             let dragon = self
@@ -174,13 +169,13 @@ impl View {
                 .map(image::imageops::flip_horizontal);
             self.images.insert(left.into(), dragon);
         }
-        self.image(dst, left, Rect(0., y + 49., 82., 70.));
-        let label = Rect((w * 0.5 - 45.).floor(), y + 145., 80., 24.);
+        self.image(dst, left, rect(0., -47., 82., 70.));
+        let label = rect(467., 49., 80., 24.);
         self.image_in(
             dst,
             "role/144.png",
             label,
-            Rect(label.0, label.1, loading_label_width(now) as f32, 24.),
+            rect(467., 49., loading_label_width(now) as f32, 24.),
         );
     }
     pub(super) fn tooltip(&self, f: &Frontend) -> Option<String> {

@@ -175,9 +175,26 @@ is retained rather than cropped off. Login uses the original 18-frame bird wing
 cycle with three staggered left-to-right background flights. Flight paths are
 reconstructed native presentation, not an exact replay of the 602-frame Flash
 display list. Panels/controls cover the birds, following background layering.
-The loader uses cropped original sprite-150 timeline compositions,
-including its frame, ends, background and lettering. Five horizontal slices
-keep the dragon ends and central lettering proportional in wide windows.
+The loader uses the individual sprite 150 layers described below.
+
+### Minimize and restore, login buttons and loading proportions
+
+The December 26 recording 010038 shows the server columns moving inward
+during restore around 00:02.8. A zero-sized resize selected the default
+1024×768 layout while the GPU retained the last drawable surface. The
+frontend now retains the previous canvas and cached layers until both
+dimensions are valid. This is local winit/wgpu behavior.
+
+In the owner's November 30 recording 022918 at 00:01, the 1024×768
+game area shows roughly 120×30 painted pixels for Enter and Exit.
+The original start.dat bitmaps 312/314 and 319/321 use 132×40 including
+padding. Draw and hit rectangles share these dimensions and move with
+the lower right corner. At 02:39 the full loader spans the stage.
+For wider windows the rewrite scales all its layers by canvas width
+divided by 1024, including the 12-pixel slot (16 at 1366), with shared
+rounded rail edges. This widescreen adaptation follows the recorded
+proportions. Neither placement nor window size changes server validation,
+progress reporting or world entry.
 
 Frontend music and UI sounds are decoded from the original sound/ assets.
 flashLogin.ini and selectCharacter.ini supply the cue names and volumes:
@@ -351,8 +368,8 @@ could previously persist during a network stall.
 Sprite 143 plays seven alpha multipliers (256, 213, 171, 128, 171, 213,
 256 over 256) at 30 Hz. Sprite 149 clips transparent bitmap 144 to widths
 67.5, 71.5, 75.5 and 80 pixels over 40 frames at 30 Hz. Both loops run
-independently of progress. The client scales tip travel to the available
-width and keeps the lettering and end caps at authored size. These are
+independently of progress. Tip travel, lettering and end caps use the same
+scale as the rails. These are
 local presentation clocks. No server message selects their frames.
 
 The bar eases toward reported progress with an 80ms response, never exceeding

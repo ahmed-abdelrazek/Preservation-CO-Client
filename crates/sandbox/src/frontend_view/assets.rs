@@ -130,9 +130,7 @@ impl View {
         })
     }
     pub fn set_viewport(&mut self, viewport: [f32; 2]) {
-        let next = crate::frontend_layout::Layout::new(viewport);
-        if next.width != self.layout.width || next.height != self.layout.height {
-            self.layout = next;
+        if self.layout.resize_canvas(viewport) {
             self.base = None;
             self.cached = None;
             self.shells.clear();

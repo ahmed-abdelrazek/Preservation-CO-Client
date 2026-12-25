@@ -98,6 +98,12 @@ pub(super) fn screens(
         image.save(output.join(format!("loading-wait-{index}.png")))?;
         previous = Some(image.clone());
     }
+    front_view.set_viewport([1366., 768.]);
+    front_view
+        .render(&front, Duration::from_millis(1000))
+        .0
+        .save(output.join("loading-wide.png"))?;
+    front_view.set_viewport([1024., 768.]);
     front.online = false;
     front.online_progress = None;
     front.edited();

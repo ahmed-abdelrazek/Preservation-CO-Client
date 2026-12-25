@@ -28,6 +28,18 @@ impl Default for Layout {
     }
 }
 impl Layout {
+    /// Keep the last drawable canvas while minimized, just like the GPU surface.
+    /// Only a change in canvas dimensions requires recomposing cached art.
+    pub fn resize_canvas(&mut self, viewport: [f32; 2]) -> bool {
+        if !viewport.iter().all(|v| v.is_finite() && *v > 0.0) {
+            return false;
+        }
+        let next = Self::new(viewport);
+        let changed = (self.width, self.height) != (next.width, next.height);
+        *self = next;
+        changed
+    }
+
     pub fn new(viewport: [f32; 2]) -> Self {
         if viewport[0] <= 0.0 || viewport[1] <= 0.0 {
             return Self::default();
@@ -39,6 +51,20 @@ impl Layout {
             scale,
         }
     }
+    /// Sprite 150 spans the stage. Scale both axes from its 1024-pixel width.
+    /// Vertical coordinates are relative to the center of the progress slot.
+    pub fn loading_rect(self, Rect(x, y, w, h): Rect) -> Rect {
+        let scale = self.width as f32 / 1024.;
+        let center = self.height as f32 * 0.5;
+        let top = (center + y * scale).round();
+        Rect(
+            (x * scale).round(),
+            top,
+            (w * scale).round(),
+            (center + (y + h) * scale).round() - top,
+        )
+    }
+
     pub fn dx(self) -> f32 {
         self.width as f32 - 1024.0
     }

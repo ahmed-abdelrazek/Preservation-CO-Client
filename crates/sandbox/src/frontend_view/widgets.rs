@@ -172,7 +172,7 @@ pub(super) fn widgets_for(f: &Frontend, page: Page) -> Vec<Widget> {
                 ));
             }
             let mut enter = widget(
-                Rect(657.0, 710.0, 125.0, 33.0),
+                Rect(650.0, 706.0, 132.0, 40.0),
                 Action::Login,
                 "Enter",
                 false,
@@ -180,7 +180,7 @@ pub(super) fn widgets_for(f: &Frontend, page: Page) -> Vec<Widget> {
             enter.enabled = f.selected_server().is_some();
             out.push(enter);
             out.push(widget(
-                Rect(868.0, 710.0, 125.0, 33.0),
+                Rect(859.0, 707.0, 132.0, 40.0),
                 Action::Exit,
                 "Exit",
                 false,

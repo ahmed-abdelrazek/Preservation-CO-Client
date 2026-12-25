@@ -114,6 +114,23 @@ fn front() -> Frontend {
     )
 }
 #[test]
+fn login_buttons_use_full_bitmaps_and_follow_the_right_edge() {
+    let f = front();
+    for (action, x) in [(Action::Login, 650.), (Action::Exit, 859.)] {
+        let button = widgets(&f)
+            .into_iter()
+            .find(|w| w.action == action)
+            .unwrap();
+        assert_eq!(
+            (button.rect.0, button.rect.2, button.rect.3),
+            (x, 132., 40.)
+        );
+        let point = [x + 342. + 66., 710.];
+        assert_eq!(hit(&f, point, [1366., 768.]), Some(action));
+    }
+}
+
+#[test]
 fn pagination_and_modal_hit_testing() {
     let mut f = front();
     assert_eq!(

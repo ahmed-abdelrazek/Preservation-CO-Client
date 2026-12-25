@@ -1,9 +1,12 @@
 use super::*;
 impl Session {
-    pub fn start(reference: PathBuf, login: Login) -> Result<Self> {
+    pub fn start(login: Login) -> Result<Self> {
+        let encoding = login.profile.text_encoding();
         let telemetry = Arc::new(Mutex::new(crate::telemetry::Telemetry::default()));
         let creation = Arc::new(Mutex::new(crate::creation::Credentials::default()));
-        let state = Arc::new(Mutex::new(crate::state::State::default()));
+        let mut initial_state = crate::state::State::default();
+        initial_state.encoding = encoding;
+        let state = Arc::new(Mutex::new(initial_state));
         let (sender, events) = mpsc::sync_channel(EVENT_QUEUE);
         let cancelled = Arc::new(AtomicBool::new(false));
         let socket = Arc::new(Mutex::new(None));
@@ -19,6 +22,7 @@ impl Session {
         let chase = Arc::new(Mutex::new(None));
         let grid: WalkGrid = Arc::new(Mutex::new(None));
         let worker = Worker {
+            encoding,
             chase: chase.clone(),
             grid: grid.clone(),
             repeat: repeat.clone(),
@@ -42,7 +46,7 @@ impl Session {
         thread::Builder::new()
             .name("game-session".into())
             .spawn(move || {
-                if let Err(error) = worker.run(reference, login)
+                if let Err(error) = worker.run(login)
                     && !worker.cancelled.load(Ordering::Relaxed)
                 {
                     deliver_final(&worker.sender, Event::Failed(error.to_string()));
@@ -59,6 +63,7 @@ impl Session {
                 }
             })?;
         Ok(Self {
+            encoding,
             repeat,
             telemetry,
             state,
@@ -86,8 +91,12 @@ impl Session {
         if commands.len() >= 16 {
             return Err("Command queue is full".into());
         }
-        let bytes =
-            super::lock(&self.creation, "Creation state")?.request(name, body, profession)?;
+        let bytes = super::lock(&self.creation, "Creation state")?.request_with(
+            name,
+            body,
+            profession,
+            self.encoding,
+        )?;
         commands.push_back(bytes.into());
         Ok(())
     }

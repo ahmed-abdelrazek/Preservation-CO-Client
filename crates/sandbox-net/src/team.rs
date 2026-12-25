@@ -52,6 +52,10 @@ pub struct TeamMemberPacket {
 
 impl TeamMemberPacket {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, crate::profile::TextEncoding::Gbk)
+    }
+
+    pub fn decode_with(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
         packet::sized(bytes, 1026, 8)?;
         let action = bytes[4];
         let count = usize::from(bytes[5]);
@@ -65,7 +69,7 @@ impl TeamMemberPacket {
         let mut members = Vec::with_capacity(count);
         for i in 0..count {
             let base = 8 + i * 28;
-            let name = packet::text(packet::fixed(bytes, base)?)?;
+            let name = packet::decode_text(packet::fixed(bytes, base)?, encoding)?;
             let identity = packet::dword(bytes, base + 16)?;
             let lookface = packet::dword(bytes, base + 20)?;
             let max_hp = packet::word(bytes, base + 24)?;

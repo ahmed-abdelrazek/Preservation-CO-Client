@@ -1,4 +1,5 @@
 //! Native message board and broadcast list packets.
+use crate::profile::TextEncoding;
 use crate::{Result, packet};
 #[derive(Clone, Debug, Default)]
 pub struct Board {
@@ -6,11 +7,25 @@ pub struct Board {
     pub channel: u16,
     pub rows: Vec<(String, String, String)>,
 }
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn request(channel: u16, index: u16, action: u8, name: &str) -> Result<Vec<u8>> {
-    let name = packet::legacy(name)?;
+    request_with(channel, index, action, name, TextEncoding::Gbk)
+}
+pub(crate) fn request_with(
+    channel: u16,
+    index: u16,
+    action: u8,
+    name: &str,
+    encoding: TextEncoding,
+) -> Result<Vec<u8>> {
+    let max_name = match encoding {
+        TextEncoding::Gbk => 15,
+        TextEncoding::Utf8 => 63,
+    };
+    let name = packet::encode_short(name, max_name, encoding)?;
     if !(2201..=2205).contains(&channel)
         || !matches!(action, 1 | 2 | 4)
-        || name.len() > 15
+        || name.len() > max_name
         || name.is_empty() != (action == 2)
     {
         return Err("Invalid board request".into());
@@ -31,7 +46,11 @@ pub(crate) fn request(channel: u16, index: u16, action: u8, name: &str) -> Resul
     b[..2].copy_from_slice(&size.to_le_bytes());
     Ok(b)
 }
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn board(b: &[u8]) -> Result<Option<Board>> {
+    board_with(b, TextEncoding::Gbk)
+}
+pub(crate) fn board_with(b: &[u8], encoding: TextEncoding) -> Result<Option<Board>> {
     packet::sized(b, 1111, 10)?;
     if b[8] != 3 {
         return Ok(None);
@@ -43,6 +62,10 @@ pub(crate) fn board(b: &[u8]) -> Result<Option<Board>> {
     if !b[9].is_multiple_of(3) || b[9] > 60 {
         return Err("Invalid message board count".into());
     }
+    let (max_name, max_msg) = match encoding {
+        TextEncoding::Gbk => (16, 64),
+        TextEncoding::Utf8 => (64, 255),
+    };
     let mut pos = 10;
     let mut part = |max: usize| -> Result<String> {
         let n = *b.get(pos).ok_or("Missing board string")? as usize;
@@ -50,13 +73,16 @@ pub(crate) fn board(b: &[u8]) -> Result<Option<Board>> {
         if n > max {
             return Err("Oversized board field".into());
         }
-        let s = packet::text(b.get(pos..pos + n).ok_or("Truncated board string")?)?;
+        let s = packet::decode_text(
+            b.get(pos..pos + n).ok_or("Truncated board string")?,
+            encoding,
+        )?;
         pos += n;
         Ok(s.replace('~', " "))
     };
     let mut rows = Vec::new();
     for _ in 0..b[9] / 3 {
-        rows.push((part(16)?, part(64)?, part(16)?));
+        rows.push((part(max_name)?, part(max_msg)?, part(max_name)?));
     }
     Ok(Some(Board {
         index: packet::word(b, 4)?,
@@ -117,7 +143,15 @@ fn request_pigeon(action: u8, index: u32) -> Vec<u8> {
     b[8..12].copy_from_slice(&index.to_le_bytes());
     b
 }
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn queue(b: &[u8], rows: &mut Vec<QueuedBroadcast>) -> Result<()> {
+    queue_with(b, rows, TextEncoding::Gbk)
+}
+pub(crate) fn queue_with(
+    b: &[u8],
+    rows: &mut Vec<QueuedBroadcast>,
+    encoding: TextEncoding,
+) -> Result<()> {
     packet::sized(b, 2051, 12)?;
     let page = packet::dword(b, 4)?;
     let offset = packet::word(b, 8)?;
@@ -127,8 +161,12 @@ pub(crate) fn queue(b: &[u8], rows: &mut Vec<QueuedBroadcast>) -> Result<()> {
     }
     let mut next = Vec::new();
     for row in b[12..].as_chunks::<112>().0.iter().take(count) {
-        let field =
-            |bytes: &[u8]| packet::text(bytes.split(|v| *v == 0).next().unwrap_or_default());
+        let field = |bytes: &[u8]| {
+            packet::decode_text(
+                bytes.split(|v| *v == 0).next().unwrap_or_default(),
+                encoding,
+            )
+        };
         next.push(QueuedBroadcast {
             page,
             id: packet::dword(row, 0)?,

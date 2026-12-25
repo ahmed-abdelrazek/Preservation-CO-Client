@@ -154,7 +154,7 @@ impl State {
     pub(crate) fn communication(&mut self, bytes: &[u8]) -> Result<()> {
         match packet::word(bytes, 2)? {
             1111 => {
-                if let Some(board) = crate::communication::board(bytes)? {
+                if let Some(board) = crate::communication::board_with(bytes, self.encoding)? {
                     self.board = board
                 }
             }
@@ -169,7 +169,7 @@ impl State {
                 self.queue.clear();
                 self.broadcast_rank = Some((self.revision.wrapping_add(1), place));
             }
-            2051 => crate::communication::queue(bytes, &mut self.queue)?,
+            2051 => crate::communication::queue_with(bytes, &mut self.queue, self.encoding)?,
             _ => return Ok(()),
         }
         self.revision = self.revision.wrapping_add(1);

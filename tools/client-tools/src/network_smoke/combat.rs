@@ -8,16 +8,13 @@ pub fn combat_probe(args: &[OsString]) -> Result<()> {
     {
         return Err("Prepare the separate actors-combat-01 fixture first".into());
     }
-    let session = Session::start(
-        root.join("assets/5065/Conquer.exe"),
-        Login::new(
-            "127.0.0.1:49958".parse()?,
-            Some("127.0.0.1:45816".parse()?),
-            "Lab5065",
-            "admin",
-            "admin",
-        )?,
-    )?;
+    let session = Session::start(Login::new(
+        "127.0.0.1:49958".parse()?,
+        Some("127.0.0.1:45816".parse()?),
+        "Lab5065",
+        "admin",
+        "admin",
+    )?)?;
     let deadline = Instant::now() + Duration::from_secs(25);
     let mut world = None;
     while Instant::now() < deadline {

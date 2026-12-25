@@ -164,8 +164,8 @@ fn client_accepts_loopback_lan_and_other_ip_endpoints_without_a_self_ip_filter()
     ] {
         let address: SocketAddr = address.parse().unwrap();
         let request = Login::new(address, Some(address), "Fixture", "user", "password").unwrap();
-        assert_eq!(request.target, address);
-        assert_eq!(request.game_override, Some(address));
+        assert_eq!(request.target, address.into());
+        assert_eq!(request.game_override, Some(address.into()));
     }
 }
 #[test]
@@ -271,6 +271,7 @@ fn fixture_session(position: [u16; 2]) -> Session {
         social_echo: None,
     });
     Session {
+        encoding: crate::profile::TextEncoding::Gbk,
         repeat: Arc::new(Mutex::new(None)),
         telemetry: Arc::new(Mutex::new(crate::telemetry::Telemetry::default())),
         state: Arc::new(Mutex::new(state)),
@@ -697,3 +698,5 @@ fn stop_plan_does_not_reacquire_character_state_lock() {
         Some(crate::movement::Plan::Stop { epoch: 3 })
     ));
 }
+mod modern;
+mod tls_fixture;

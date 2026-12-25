@@ -41,6 +41,9 @@ impl Spawn {
         self.identity >= 1_000_000 || (100_000 < self.identity && self.identity < 200_000)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, crate::profile::TextEncoding::Gbk)
+    }
+    pub fn decode_with(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
         packet::sized(bytes, 1014, 92)?;
         let count = usize::from(bytes[90]);
         if count > 4 {
@@ -57,7 +60,7 @@ impl Spawn {
             if name.contains(&0) {
                 return Err("Invalid actor name".into());
             }
-            names.push(packet::text(name)?);
+            names.push(packet::decode_text(name, encoding)?);
             offset += length;
         }
         // Native constructor allocates one byte beyond the packed-name table.

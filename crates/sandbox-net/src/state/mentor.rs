@@ -94,21 +94,26 @@ impl Request {
     }
 }
 
-fn names(b: &[u8], at: usize) -> Result<Vec<String>> {
+fn names(b: &[u8], at: usize, encoding: crate::profile::TextEncoding) -> Result<Vec<String>> {
     let mut pos = at + 1;
     let n = b[at];
     if n > 3 {
         return Err("Too many mentor names".into());
     }
+    let max_len = match encoding {
+        crate::profile::TextEncoding::Gbk => 16,
+        crate::profile::TextEncoding::Utf8 => 63,
+    };
     let mut names = Vec::new();
     for _ in 0..n {
         let len = usize::from(*b.get(pos).ok_or("Missing mentor name")?);
         pos += 1;
-        if len > 16 {
+        if len > max_len {
             return Err("Invalid mentor name".into());
         }
-        names.push(packet::text(
+        names.push(packet::decode_text(
             b.get(pos..pos + len).ok_or("Short mentor name")?,
+            encoding,
         )?);
         pos += len;
     }
@@ -163,7 +168,11 @@ impl State {
         let pupil = packet::dword(b, 12)?;
         match (kind, a) {
             (2065, 6 | 8 | 9) if pupil == hero && master != hero && master != 0 => {
-                if let Some(name) = names(b, 20)?.into_iter().next().filter(|s| !s.is_empty()) {
+                if let Some(name) = names(b, 20, self.encoding)?
+                    .into_iter()
+                    .next()
+                    .filter(|s| !s.is_empty())
+                {
                     self.pending_prompt = Some(PendingPrompt::Mentor {
                         id: master,
                         name,
@@ -201,7 +210,7 @@ impl State {
             }
             (2066, 6) => return self.mentor_share(b),
             (2066, 1 | 2 | 4) => {
-                let labels = names(b, 68)?;
+                let labels = names(b, 68, self.encoding)?;
                 let mentor = a == 1;
                 let id = if mentor { master } else { pupil };
                 if id == 0 || id == hero || (mentor && pupil != hero) || (a == 2 && master != hero)
@@ -282,7 +291,9 @@ impl State {
             (2067, 5) => {
                 if let Some(rows) = self.social.guide.pending_today.as_mut()
                     && rows.len() < 128
-                    && let Some(name) = names(b, 36)?.get(1).filter(|n| !n.is_empty())
+                    && let Some(name) = names(b, 36, self.encoding)?
+                        .get(1)
+                        .filter(|n| !n.is_empty())
                 {
                     rows.push((name.clone(), amounts(b, 24)));
                 }
@@ -453,7 +464,7 @@ mod tests {
         assert_eq!(message(2067, 4, 40).len(), 40);
         invite[20] = 1;
         invite[21] = 16;
-        assert!(names(&invite, 20).is_err());
+        assert!(names(&invite, 20, crate::profile::TextEncoding::Gbk).is_err());
         assert_eq!(
             amounts(&[1, 0, 0, 0, 1, 0, 0, 0, 5, 0, 100, 0], 0),
             [4294967297, 5, 100]

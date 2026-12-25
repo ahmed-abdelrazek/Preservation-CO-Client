@@ -3,19 +3,41 @@ impl Frontend {
     pub(super) fn connect(&mut self, now: Duration) -> Event {
         let request = (|| -> sandbox_net::Result<_> {
             let selected = self.selected_server().ok_or("Select an available server")?;
-            let target = std::net::SocketAddr::new(selected.address.parse()?, selected.port);
-            let game = selected
-                .game_endpoint
-                .as_ref()
-                .map(|(ip, port)| ip.parse().map(|ip| std::net::SocketAddr::new(ip, *port)))
-                .transpose()?;
-            sandbox_net::session::Login::new(
-                target,
-                game,
-                &selected.wire_name,
-                self.account.value.trim(),
-                &self.password.value,
-            )
+            match &self.profile {
+                sandbox_net::profile::Profile::Legacy => {
+                    let target =
+                        std::net::SocketAddr::new(selected.address.parse()?, selected.port);
+                    let game = selected
+                        .game_endpoint
+                        .as_ref()
+                        .map(|(ip, port)| ip.parse().map(|ip| std::net::SocketAddr::new(ip, *port)))
+                        .transpose()?;
+                    sandbox_net::session::Login::new(
+                        target,
+                        game,
+                        &selected.wire_name,
+                        self.account.value.trim(),
+                        &self.password.value,
+                    )
+                }
+                sandbox_net::profile::Profile::Modern(tls) => {
+                    let target =
+                        sandbox_net::profile::Endpoint::new(&selected.address, selected.port)?;
+                    let game = selected
+                        .game_endpoint
+                        .as_ref()
+                        .map(|(host, port)| sandbox_net::profile::Endpoint::new(host, *port))
+                        .transpose()?;
+                    sandbox_net::session::Login::modern(
+                        target,
+                        game,
+                        tls.clone(),
+                        &selected.wire_name,
+                        self.account.value.trim(),
+                        &self.password.value,
+                    )
+                }
+            }
         })();
         self.password = Input::default();
         match request {
@@ -23,7 +45,7 @@ impl Frontend {
                 self.online_progress = None;
                 self.online_phase = Some(sandbox_net::session::Phase::ConnectingAccount);
                 self.page = Page::Loading(Destination::World, now);
-                Event::Connect(request)
+                Event::Connect(Box::new(request))
             }
             Err(error) => {
                 self.error = Some(error.to_string());

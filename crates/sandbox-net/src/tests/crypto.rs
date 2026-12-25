@@ -48,3 +48,52 @@ fn volatile_wipe_helpers_clear_buffers_and_ciphers_drop_cleanly() {
     drop(cfb);
     drop(AccountCipher::new(false));
 }
+
+#[test]
+fn standard_blowfish_matches_schneier_vectors_and_bootstrap_cfb() {
+    let std_seed = Blowfish::standard();
+    assert_eq!(std_seed.words[0], 0x243f_6a88);
+    assert_eq!(std_seed.words[17], 0x8979_fb1b);
+    assert_eq!(std_seed.words[18], 0xd131_0ba6);
+    assert_eq!(std_seed.words[1041], 0x3ac3_72e6);
+
+    assert_eq!(
+        std_seed.clone().keyed(&[0; 8]).unwrap().block([0; 8]),
+        [0x4e, 0xf9, 0x97, 0x45, 0x61, 0x98, 0xdd, 0x78]
+    );
+    assert_eq!(
+        std_seed
+            .clone()
+            .keyed(b"abcdefghijklmnopqrstuvwxyz")
+            .unwrap()
+            .block(*b"BLOWFISH"),
+        [0x32, 0x4e, 0xd0, 0xfe, 0xf4, 0x13, 0xa2, 0x03]
+    );
+    assert_eq!(
+        std_seed
+            .clone()
+            .keyed(b"Who is John Galt?")
+            .unwrap()
+            .block([0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10]),
+        [0xcc, 0x91, 0x73, 0x2b, 0x80, 0x22, 0xf6, 0x84]
+    );
+
+    let key: [u8; 64] = std::array::from_fn(|i| (i as u8).wrapping_mul(3).wrapping_add(1));
+    assert_ne!(
+        std_seed.clone().keyed(&key).unwrap().block([0; 8]),
+        std_seed.clone().keyed(&key[..56]).unwrap().block([0; 8])
+    );
+
+    let plaintext = b"DR654dt34trg4UI6-hello-5065-cfb64-roundtrip";
+    let mut wire = plaintext.to_vec();
+    let mut tx = bootstrap(&std_seed).unwrap();
+    for chunk in wire.chunks_mut(5) {
+        tx.encrypt(chunk);
+    }
+    assert_ne!(wire, plaintext);
+    let mut rx = bootstrap(&std_seed).unwrap();
+    for chunk in wire.chunks_mut(7) {
+        rx.decrypt(chunk);
+    }
+    assert_eq!(wire, plaintext);
+}

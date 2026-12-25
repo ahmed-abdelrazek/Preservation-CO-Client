@@ -1,6 +1,6 @@
 //! Blowfish/CFB64 compatibility implementation; independently checked with OpenSSL.
 use crate::Result;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 
 /// Overwrites every byte in `bytes` using volatile writes so the compiler
 /// cannot elide secret clearing on drop or error paths.
@@ -34,34 +34,11 @@ pub fn digest_hex(digest: sha2::digest::Output<Sha256>) -> String {
 
 #[test]
 fn fingerprint_preserves_zeroes_and_lowercase() {
+    use sha2::Digest;
     assert_eq!(
         digest_hex(Sha256::digest(b"abc")),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
-}
-
-pub const CLIENT_SHA: &str = "97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89";
-pub fn native_seed(bytes: &[u8]) -> Result<Blowfish> {
-    if digest_hex(Sha256::digest(bytes)) != CLIENT_SHA {
-        return Err("Original 5065 cipher reference fingerprint mismatch".into());
-    }
-    if bytes.get(0x135a34..0x135a44) != Some(PASSWORD_KEY.as_slice()) {
-        return Err("Original password-key reference mismatch".into());
-    }
-    let table = bytes
-        .get(0x136bc0..0x136bc0 + 1042 * 4)
-        .ok_or("Missing initial Blowfish constants")?;
-    let mut words = [0; 1042];
-    for (word, chunk) in words.iter_mut().zip(table.as_chunks::<4>().0.iter()) {
-        *word = u32::from_le_bytes(*chunk);
-    }
-    let result = Blowfish { words };
-    if result.clone().keyed(&[0; 8])?.block([0; 8])
-        != [0x4e, 0xf9, 0x97, 0x45, 0x61, 0x98, 0xdd, 0x78]
-    {
-        return Err("Original Blowfish reference check failed".into());
-    }
-    Ok(result)
 }
 
 pub fn bootstrap(seed: &Blowfish) -> Result<Cfb> {
@@ -81,6 +58,12 @@ impl Drop for Blowfish {
     }
 }
 impl Blowfish {
+    /// Standard Bruce Schneier Blowfish initial P-array and S-boxes (pi - 3).
+    pub fn standard() -> Self {
+        Self {
+            words: crate::blowfish_constants::INITIAL_WORDS,
+        }
+    }
     fn f(&self, x: u32) -> u32 {
         let b = x.to_be_bytes();
         (self.words[18 + b[0] as usize].wrapping_add(self.words[274 + b[1] as usize])

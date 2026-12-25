@@ -311,10 +311,7 @@ impl App {
                     return;
                 }
                 self.reset_online_session();
-                match sandbox_net::session::Session::start(
-                    self.asset_root.join("Conquer.exe"),
-                    login,
-                ) {
+                match sandbox_net::session::Session::start(*login) {
                     Ok(session) => self.session = Some(session),
                     Err(error) => {
                         self.front.return_login();

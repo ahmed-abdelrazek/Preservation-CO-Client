@@ -129,6 +129,7 @@ impl Input {
 pub struct Frontend {
     pub intro: Option<crate::login_intro::Playback>,
     pub online: bool,
+    pub profile: sandbox_net::profile::Profile,
     pub online_progress: Option<(f32, String)>,
     pub online_phase: Option<sandbox_net::session::Phase>,
     pub page: Page,
@@ -160,6 +161,7 @@ impl Frontend {
         Self {
             intro: None,
             online: false,
+            profile: sandbox_net::profile::Profile::Legacy,
             online_progress: None,
             online_phase: None,
             page: if scene { Page::World } else { Page::Login },

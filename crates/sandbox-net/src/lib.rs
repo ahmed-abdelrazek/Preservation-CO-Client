@@ -1,6 +1,7 @@
 //! Original 5065 compatibility transport, separate from game presentation.
 pub mod actors;
 pub mod battle_power;
+mod blowfish_constants;
 pub mod booth;
 pub mod chase;
 pub mod combat;
@@ -20,14 +21,17 @@ pub mod nobility;
 pub mod packet;
 pub mod pathing;
 pub mod portals;
+pub mod profile;
 pub mod session;
 pub mod social;
 pub mod state;
 pub mod team;
 pub mod telemetry;
+pub mod tls;
 pub mod trace;
 pub mod trade;
 pub mod warehouse;
+pub mod websocket;
 
 pub use error::NetError;
 pub type Result<T> = std::result::Result<T, NetError>;

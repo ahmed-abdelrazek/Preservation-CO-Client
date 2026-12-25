@@ -19,11 +19,7 @@ pub fn item_probe(args: &[OsString]) -> Result<()> {
     {
         return Err("Unknown item probe phase".into());
     }
-    let (session, _world) = enter_world(
-        &root,
-        "127.0.0.1:39958".parse()?,
-        "127.0.0.1:35816".parse()?,
-    )?;
+    let (session, _world) = enter_world("127.0.0.1:39958".parse()?, "127.0.0.1:35816".parse()?)?;
     session.world_ready();
     let wait=|predicate:&dyn Fn(&sandbox_net::state::Snapshot)->bool|->Result<sandbox_net::state::Snapshot> {
         let deadline=Instant::now()+Duration::from_secs(10);
@@ -95,11 +91,7 @@ pub fn item_probe(args: &[OsString]) -> Result<()> {
         let notified = live.attributes.get(&16) == Some(&(strength + 1))
             && live.attributes.get(&11) == Some(&(points - 1));
         drop(session);
-        let (rejoined, _) = enter_world(
-            &root,
-            "127.0.0.1:39958".parse()?,
-            "127.0.0.1:35816".parse()?,
-        )?;
+        let (rejoined, _) = enter_world("127.0.0.1:39958".parse()?, "127.0.0.1:35816".parse()?)?;
         let after = rejoined
             .status(None)
             .ok_or("Missing allocation read-back state")?;

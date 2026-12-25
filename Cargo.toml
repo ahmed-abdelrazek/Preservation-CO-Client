@@ -21,6 +21,10 @@ pollster = "1.0.3"
 sha2 = "0.11.3"
 num-bigint = "0.5.1"
 bytemuck = { version = "1.24", features = ["derive"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "logging"] }
+rustls-graviola = "0.3"
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
 
 [profile.release]
 strip = "debuginfo"

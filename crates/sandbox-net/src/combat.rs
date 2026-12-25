@@ -212,6 +212,9 @@ pub struct RoleEffect {
 }
 impl RoleEffect {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, crate::profile::TextEncoding::Gbk)
+    }
+    pub fn decode_with(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
         packet::sized(bytes, 1015, 12)?;
         let count = usize::from(bytes[9]);
         if count > 8 {
@@ -228,7 +231,7 @@ impl RoleEffect {
             if text.contains(&0) {
                 return Err("NUL in effect name".into());
             }
-            names.push(packet::text(text)?);
+            names.push(packet::decode_text(text, encoding)?);
             offset += length;
         }
         if offset + 2 != bytes.len() {

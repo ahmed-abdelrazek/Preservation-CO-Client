@@ -13,7 +13,9 @@ pub(crate) fn run() -> Result<()> {
     let mut check = false;
     let mut check_creation = false;
     let mut check_login_intro = None;
-    let mut experimental_unicode = false;
+    let mut modern = false;
+    let mut websocket = false;
+    let mut tls_ca = None;
     let mut check_unicode = None;
     let mut check_online_world = None;
     let mut check_actor_assets = None;
@@ -83,7 +85,13 @@ pub(crate) fn run() -> Result<()> {
                 let output = PathBuf::from(args.next().ok_or("Missing actor output directory")?);
                 check_actor_assets = Some((probe, output));
             }
-            "--experimental-unicode" => experimental_unicode = true,
+            "--modern" => modern = true,
+            "--websocket" => websocket = true,
+            "--tls-ca" => {
+                tls_ca = Some(PathBuf::from(
+                    args.next().ok_or("--tls-ca requires a PEM file path")?,
+                ))
+            }
             "--check-unicode" => {
                 check_unicode = Some(PathBuf::from(
                     args.next()
@@ -147,10 +155,10 @@ pub(crate) fn run() -> Result<()> {
             }
             "--help" | "-h" => {
                 println!(
-                    "Experimental text: --experimental-unicode enables Arabic shaping, bidi, fallback fonts and emoji; --check-unicode <new-directory> exports local text/NPC fixtures. Legacy server encoding remains GBK."
+                    "Modern mode: --modern enables TLS 1.3 transport (with optional --websocket and --tls-ca <ca.pem>), UTF-8 wire text, and full Unicode/emoji presentation; --check-unicode <new-directory> exports local text/NPC fixtures."
                 );
                 println!(
-                    "You must supply your own Conquer Online 5065 installation.\nconquer-sandbox [--assets <installation>] [--online | --offline [--offline-snapshot PROBE.json]] [--server-catalog <file>] [--map 1002] [--spawn X Y] [--body 1..4] [--scene] [--ui-assets <directory>] [--preview-screens <new-directory>] [--check-assets] [--check-online-world <private-probe.json>] [--check-actor-assets <private-probe.json> <new-directory>] [--check-online-warmup <new-private-report.json>] [--check-world-ui <private-probe.json> <new-directory>]\nOmitting --assets loads game files from the executable's directory. Online is the default: real login, server characters/maps, movement, NPC dialogs, portals, shops, warehouse and inventory. Native moving actors and initial attacks/learned-skill casting are implemented; full multiplayer combat, spells and death/revive remain unfinished. --offline enables the independent local login/creation/world preview; --offline --scene opens Twin City directly. --offline --offline-snapshot opens a captured character locally without a connection. --check-online-world and --check-actor-assets replay private captured assets without sockets or audio. --check-online-warmup runs an explicit loopback admin/Test[PM] window/GPU startup check, without movement or grants. No bundled assets."
+                    "You must supply your own Conquer Online 5065 installation.\nconquer-sandbox [--assets <installation>] [--online | --offline [--offline-snapshot PROBE.json]] [--modern [--websocket] [--tls-ca <ca.pem>]] [--server-catalog <file>] [--map 1002] [--spawn X Y] [--body 1..4] [--scene] [--ui-assets <directory>] [--preview-screens <new-directory>] [--check-assets] [--check-online-world <private-probe.json>] [--check-actor-assets <private-probe.json> <new-directory>] [--check-online-warmup <new-private-report.json>] [--check-world-ui <private-probe.json> <new-directory>]\nOmitting --assets loads game files from the executable's directory. Online is the default: real login, server characters/maps, movement, NPC dialogs, portals, shops, warehouse and inventory. Native moving actors and initial attacks/learned-skill casting are implemented; full multiplayer combat, spells and death/revive remain unfinished. --offline enables the independent local login/creation/world preview; --offline --scene opens Twin City directly. --offline --offline-snapshot opens a captured character locally without a connection. --check-online-world and --check-actor-assets replay private captured assets without sockets or audio. --check-online-warmup runs an explicit loopback admin/Test[PM] window/GPU startup check, without movement or grants. No bundled assets."
                 );
                 return Ok(());
             }
@@ -176,10 +184,30 @@ pub(crate) fn run() -> Result<()> {
     if !offline && (preview_screens.is_some() || benchmark_ui) {
         return Err("Frontend preview exports/benchmarks require --offline".into());
     }
+    if tls_ca.is_some() && !modern {
+        return Err("--tls-ca requires --modern".into());
+    }
+    if websocket && !modern {
+        return Err("--websocket requires --modern".into());
+    }
+    let profile = if modern {
+        let mut tls = match tls_ca.as_deref() {
+            Some(path) => sandbox_net::profile::TlsConfig::from_ca_file(path)?,
+            None => {
+                let tls = sandbox_net::profile::TlsConfig::default();
+                sandbox_net::tls::client_config(&tls)?;
+                tls
+            }
+        };
+        tls.websocket = websocket;
+        sandbox_net::profile::Profile::Modern(tls)
+    } else {
+        sandbox_net::profile::Profile::Legacy
+    };
     let exe = std::env::current_exe().ok();
     let root = resolve_assets_root(root, exe.as_deref())?.canonicalize()?;
     let ui_root = resolve_ui_root(ui_root, &root);
-    if experimental_unicode {
+    if modern {
         unicode_text::enable(&root)?;
     }
     let mut assets = Assets::open(&root)?;
@@ -327,7 +355,10 @@ pub(crate) fn run() -> Result<()> {
     } else {
         assets.read("Server.dat")?
     };
-    let mut catalog = sandbox_data::servers::ServerCatalog::parse(&catalog_bytes)?;
+    let mut catalog = sandbox_data::servers::ServerCatalog::parse_with_encoding(
+        &catalog_bytes,
+        profile.is_modern(),
+    )?;
     let mut front_view = frontend_view::View::new(&ui_root, &mut assets)?;
     if !scene && check_online_warmup.is_none() && preview_screens.is_none() && !benchmark_ui {
         front_view.prepare_intro()?;
@@ -339,6 +370,7 @@ pub(crate) fn run() -> Result<()> {
     }
     let mut front = frontend::Frontend::new(catalog, scene);
     front.online = !offline;
+    front.profile = profile;
     if !scene && check_online_warmup.is_none() && preview_screens.is_none() && !benchmark_ui {
         front.begin_intro();
     }
@@ -447,7 +479,6 @@ pub(crate) fn run() -> Result<()> {
         app.front.online_phase = Some(sandbox_net::session::Phase::ConnectingAccount);
         app.front.edited();
         app.session = Some(sandbox_net::session::Session::start(
-            app.asset_root.join("Conquer.exe"),
             sandbox_net::session::Login::new(
                 "127.0.0.1:9958".parse()?,
                 Some("127.0.0.1:5816".parse()?),

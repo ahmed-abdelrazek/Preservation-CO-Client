@@ -177,7 +177,7 @@ impl Session {
         let bytes = if link == 255 {
             next.cancel(revision)?
         } else {
-            Some(next.reply(revision, link, text)?)
+            Some(next.reply_with(revision, link, text, self.encoding)?)
         };
         if let Some(bytes) = bytes {
             self.enqueue(vec![bytes], (link != 255).then_some(next.view.revision))?;

@@ -96,12 +96,14 @@ fn export(
         output.join("regional-music.json"),
         serde_json::to_vec_pretty(&music)?,
     )?;
-    let icon_bytes = native_icon::extract(&assets.read("Conquer.exe")?)?;
-    if GAME_ICON != icon_bytes {
-        return Err("Compiled window icon differs from the original".into());
+    if let Ok(exe) = assets.read("Conquer.exe") {
+        let icon_bytes = native_icon::extract(&exe)?;
+        if GAME_ICON != icon_bytes {
+            return Err("Compiled window icon differs from the original".into());
+        }
     }
-    let icon = cursors::cur(&icon_bytes)?;
-    let taskbar = cursors::cur(&native_icon::for_size(&icon_bytes, 32)?)?;
+    let icon = cursors::cur(GAME_ICON)?;
+    let taskbar = cursors::cur(&native_icon::for_size(GAME_ICON, 32)?)?;
     image::save_buffer(
         output.join("original-taskbar-icon.png"),
         &taskbar.rgba,
@@ -119,10 +121,10 @@ fn export(
     #[cfg(target_os = "windows")]
     {
         let linked = native_icon::extract(&std::fs::read(std::env::current_exe()?)?)?;
-        if linked != icon_bytes {
-            return Err("Linked executable icon differs from the original".into());
+        if linked != GAME_ICON {
+            return Err("Linked executable icon differs from the compiled icon".into());
         }
-        println!("Linked executable icon matches the original resource");
+        println!("Linked executable icon matches the compiled icon resource");
     }
     println!("World UI exported without sockets, audio or GPU");
     Ok(())

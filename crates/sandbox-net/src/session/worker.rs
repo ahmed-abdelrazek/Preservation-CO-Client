@@ -9,7 +9,7 @@ impl Worker {
             None
         };
         let sent_chat = if packet::word(&bytes, 2)? == 1004 {
-            Some(crate::creation::Talk::decode(&bytes)?).filter(|t| {
+            Some(crate::creation::Talk::decode_with(&bytes, self.encoding)?).filter(|t| {
                 t.channel == 2104
                     || matches!(t.channel, 2000 | 2001 | 2003 | 2004 | 2009 | 2014)
                         && !t.message.starts_with('/')
@@ -18,11 +18,21 @@ impl Worker {
             None
         };
         let presentation = crate::combat::Event::sent(&bytes, local_identity)?;
-        let mut output = self.output.borrow_mut();
-        let output = output.as_mut().ok_or("Game writer is not ready")?;
-        bytes.extend_from_slice(b"TQClient");
-        output.cipher.encrypt(&mut bytes);
-        output.stream.write_all(&bytes)?;
+        {
+            let mut output = self.output.borrow_mut();
+            let output = output.as_mut().ok_or("Game writer is not ready")?;
+            match &mut output.transport {
+                GameTransport::Legacy { stream, tx, .. } => {
+                    bytes.extend_from_slice(b"TQClient");
+                    tx.encrypt(&mut bytes);
+                    stream.write_all(&bytes)?;
+                }
+                GameTransport::Modern(tls) => {
+                    tls.write_all(&bytes)?;
+                    tls.flush()?;
+                }
+            }
+        }
         if let Some(chat) = sent_chat {
             super::lock(&self.state, "Character state")?.sent_chat(chat)?;
         }
@@ -89,9 +99,61 @@ impl Worker {
             Ok(())
         }
     }
-    pub(super) fn connect(&self, address: SocketAddr) -> Result<TcpStream> {
+    pub(super) fn connect_modern(
+        &self,
+        stream: TcpStream,
+        endpoint: &Endpoint,
+        config: std::sync::Arc<rustls::ClientConfig>,
+        websocket: bool,
+        deadline: Instant,
+    ) -> Result<ModernStream> {
+        let tls =
+            crate::tls::connect_tls(stream, &endpoint.host, config, deadline, || self.active())?;
+        if websocket {
+            let mut nonce = [0_u8; 16];
+            random(&mut nonce)?;
+            let ws = crate::websocket::WsStream::connect(
+                tls,
+                &endpoint.host,
+                endpoint.port,
+                endpoint.ws_path(),
+                nonce,
+                deadline,
+                || self.active(),
+            )?;
+            Ok(ModernStream::WebSocket(ws))
+        } else {
+            Ok(ModernStream::RawTls(tls))
+        }
+    }
+    pub(super) fn connect(&self, endpoint: &Endpoint) -> Result<TcpStream> {
         self.active()?;
-        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
+        let addrs: Vec<SocketAddr> = (endpoint.host.as_str(), endpoint.port)
+            .to_socket_addrs()?
+            .collect();
+        if addrs.is_empty() {
+            return Err("Could not resolve server address".into());
+        }
+        let mut last_error = None;
+        let mut connected = None;
+        for addr in addrs {
+            self.active()?;
+            match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+                Ok(stream) => {
+                    connected = Some(stream);
+                    break;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        let stream = match connected {
+            Some(stream) => stream,
+            None => {
+                return Err(last_error
+                    .expect("at least one connect attempt failed")
+                    .into());
+            }
+        };
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_millis(100)))?;
         stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -104,7 +166,7 @@ impl Worker {
     }
     pub(super) fn read(
         &self,
-        stream: &mut TcpStream,
+        stream: &mut impl Read,
         bytes: &mut [u8],
         deadline: Instant,
     ) -> Result<()> {
@@ -159,23 +221,105 @@ impl Worker {
         cipher.inverse(&mut result[4..]);
         Ok(result)
     }
-    pub(super) fn game_packet(
+    pub(super) fn plain_packet(
         &self,
-        stream: &mut TcpStream,
-        cipher: &mut Cfb,
+        stream: &mut impl Read,
         deadline: Instant,
     ) -> Result<Vec<u8>> {
         let mut head = [0; 4];
         self.read(stream, &mut head, deadline)?;
-        cipher.decrypt(&mut head);
+        let size = usize::from(packet::word(&head, 0)?);
+        if !(4..=1024).contains(&size) {
+            return Err("Invalid bounded packet size".into());
+        }
+        let mut result = vec![0; size];
+        result[..4].copy_from_slice(&head);
+        self.read(stream, &mut result[4..], deadline)?;
+        Ok(result)
+    }
+    fn read_game_exact(&self, bytes: &mut [u8], deadline: Instant) -> Result<()> {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            self.active()?;
+            self.pump_movement()?;
+            if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Server response timed out",
+                )
+                .into());
+            }
+            let read_result = {
+                let mut output = self.output.borrow_mut();
+                let output = output.as_mut().ok_or("Game reader is not ready")?;
+                match &mut output.transport {
+                    GameTransport::Legacy { stream, .. } => stream.read(&mut bytes[offset..]),
+                    GameTransport::Modern(tls) => tls.read(&mut bytes[offset..]),
+                }
+            };
+            match read_result {
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "Server closed the connection",
+                    )
+                    .into());
+                }
+                Ok(count) => offset += count,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                    ) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn game_packet(&self, deadline: Instant) -> Result<Vec<u8>> {
+        let is_modern = {
+            let output = self.output.borrow();
+            let output = output.as_ref().ok_or("Game reader is not ready")?;
+            matches!(output.transport, GameTransport::Modern(_))
+        };
+        if is_modern {
+            let mut head = [0; 4];
+            self.read_game_exact(&mut head, deadline)?;
+            let size = usize::from(packet::word(&head, 0)?);
+            if !(4..=1024).contains(&size) {
+                return Err("Invalid game packet size".into());
+            }
+            let mut result = vec![0; size];
+            result[..4].copy_from_slice(&head);
+            self.read_game_exact(&mut result[4..], deadline)?;
+            self.packets.fetch_add(1, Ordering::Relaxed);
+            return Ok(result);
+        }
+        let mut head = [0; 4];
+        self.read_game_exact(&mut head, deadline)?;
+        {
+            let mut output = self.output.borrow_mut();
+            let output = output.as_mut().ok_or("Game reader is not ready")?;
+            if let GameTransport::Legacy { rx, .. } = &mut output.transport {
+                rx.decrypt(&mut head);
+            }
+        }
         let size = usize::from(packet::word(&head, 0)?);
         if !(4..=1024).contains(&size) {
             return Err("Invalid game packet size".into());
         }
         let mut result = vec![0; size + 8];
         result[..4].copy_from_slice(&head);
-        self.read(stream, &mut result[4..], deadline)?;
-        cipher.decrypt(&mut result[4..]);
+        self.read_game_exact(&mut result[4..], deadline)?;
+        {
+            let mut output = self.output.borrow_mut();
+            let output = output.as_mut().ok_or("Game reader is not ready")?;
+            if let GameTransport::Legacy { rx, .. } = &mut output.transport {
+                rx.decrypt(&mut result[4..]);
+            }
+        }
         packet::frame(&result, b"TQServer")?.ok_or("Incomplete game frame")?;
         result.truncate(size);
         self.packets.fetch_add(1, Ordering::Relaxed);

@@ -13,7 +13,7 @@ pub(super) fn registration_reply(text: &str, channel: u16) -> Vec<u8> {
     bytes[..2].copy_from_slice(&length.to_le_bytes());
     bytes
 }
-pub(super) fn check_case(root: &Path, case: &'static str, vector: &Value) -> Result<Value> {
+pub(super) fn check_case(case: &'static str, vector: &Value) -> Result<Value> {
     let auth = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let game = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let auth_address = auth.local_addr()?;
@@ -41,7 +41,7 @@ pub(super) fn check_case(root: &Path, case: &'static str, vector: &Value) -> Res
     });
     let mut unused_game = Some(game);
     let game_thread = if ["success", "bad-footer", "creation"].contains(&case) {
-        let seed = reference(root)?;
+        let seed = Blowfish::standard();
         let vector = vector.clone();
         let listener = unused_game.take().unwrap();
         Some(thread::spawn(move || {
@@ -76,7 +76,7 @@ pub(super) fn check_case(root: &Path, case: &'static str, vector: &Value) -> Res
         "fixture",
         "vector",
     )?;
-    let session = Session::start(root.join("assets/5065/Conquer.exe"), login)?;
+    let session = Session::start(login)?;
     let mut phases = Vec::new();
     let mut received = false;
     let mut world_received = false;

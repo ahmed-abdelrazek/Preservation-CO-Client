@@ -79,6 +79,6 @@ pub enum Event {
     Prepare(Created),
     CreateOnline(Created),
     SaveHistory,
-    Connect(sandbox_net::session::Login),
+    Connect(Box<sandbox_net::session::Login>),
     Disconnect,
 }

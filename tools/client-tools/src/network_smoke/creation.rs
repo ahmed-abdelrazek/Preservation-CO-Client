@@ -3,7 +3,7 @@ pub fn creation_probe(args: &[OsString]) -> Result<()> {
     if args.len() != 7 {
         return Err("lab-create-probe <repo> <fixture-account-IP:port> <fixture-game-IP:port> <new-report> <name> <body> <profession>".into());
     }
-    let (root, output) = paths(&[args[0].clone(), args[3].clone()])?;
+    let (_root, output) = paths(&[args[0].clone(), args[3].clone()])?;
     let account: SocketAddr = args[1]
         .to_str()
         .ok_or("Invalid account endpoint")?
@@ -19,10 +19,13 @@ pub fn creation_probe(args: &[OsString]) -> Result<()> {
     let name = args[4].to_str().ok_or("Invalid fixture character name")?;
     let body: u16 = args[5].to_str().ok_or("Invalid body")?.parse()?;
     let profession: u16 = args[6].to_str().ok_or("Invalid profession")?.parse()?;
-    let session = Session::start(
-        root.join("assets/5065/Conquer.exe"),
-        Login::new(account, Some(game), "Lab5065", "admin", "admin")?,
-    )?;
+    let session = Session::start(Login::new(
+        account,
+        Some(game),
+        "Lab5065",
+        "admin",
+        "admin",
+    )?)?;
     let mut submitted = false;
     let mut accepted = false;
     let mut failure = None;

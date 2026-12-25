@@ -98,6 +98,59 @@ fn online_login_never_uses_preview_timers_and_can_be_cancelled() {
     assert!(matches!(f.page, Page::Loading(..)));
 }
 #[test]
+fn modern_login_accepts_dns_hostnames_for_account_and_game() {
+    let mut f = front();
+    f.online = true;
+    f.profile = sandbox_net::profile::Profile::Modern(sandbox_net::profile::TlsConfig::default());
+    f.catalog.groups[0].servers[0].address = "auth.felixco.com".into();
+    f.catalog.groups[0].servers[0].game_endpoint = Some(("server.felixco.com".into(), 5816));
+    f.account.insert("admin");
+    f.password.insert("p@ssword");
+    match f.enter(Duration::ZERO) {
+        Event::Connect(login) => {
+            assert!(login.profile.is_modern());
+            assert_eq!(login.target.host, "auth.felixco.com");
+            assert_eq!(login.target.port, 9958);
+            assert_eq!(
+                login
+                    .game_override
+                    .as_ref()
+                    .map(|e| (e.host.as_str(), e.port)),
+                Some(("server.felixco.com", 5816))
+            );
+        }
+        _ => panic!("Expected Event::Connect"),
+    }
+}
+#[test]
+fn modern_websocket_login_accepts_dns_hostnames_with_paths() {
+    let mut f = front();
+    f.online = true;
+    f.profile = sandbox_net::profile::Profile::Modern(
+        sandbox_net::profile::TlsConfig::default().with_websocket(true),
+    );
+    f.catalog.groups[0].servers[0].address = "felixco.com/auth".into();
+    f.catalog.groups[0].servers[0].port = 443;
+    f.catalog.groups[0].servers[0].game_endpoint = Some(("felixco.com/game".into(), 443));
+    f.account.insert("admin");
+    f.password.insert("p@ssword");
+    match f.enter(Duration::ZERO) {
+        Event::Connect(login) => {
+            assert!(login.profile.is_websocket());
+            assert_eq!(login.target.host, "felixco.com");
+            assert_eq!(login.target.ws_path(), "/auth");
+            assert_eq!(
+                login
+                    .game_override
+                    .as_ref()
+                    .map(|e| (e.host.as_str(), e.ws_path(), e.port)),
+                Some(("felixco.com", "/game", 443))
+            );
+        }
+        _ => panic!("Expected Event::Connect"),
+    }
+}
+#[test]
 fn online_credentials_use_original_byte_bounds_and_errors_stay_online() {
     let mut f = front();
     f.online = true;

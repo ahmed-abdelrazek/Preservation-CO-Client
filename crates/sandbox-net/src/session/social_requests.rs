@@ -72,9 +72,21 @@ impl Session {
         if action == 1 && !self.status(None).is_some_and(|s| s.character.name == name) {
             return Err("Only your own messages can be deleted".into());
         }
-        let mut batch = vec![crate::communication::request(channel, index, action, name)?];
+        let mut batch = vec![crate::communication::request_with(
+            channel,
+            index,
+            action,
+            name,
+            self.encoding,
+        )?];
         if action == 1 {
-            batch.push(crate::communication::request(channel, index, 2, "")?);
+            batch.push(crate::communication::request_with(
+                channel,
+                index,
+                2,
+                "",
+                self.encoding,
+            )?);
         }
         self.transactions(batch)?;
         Ok(())
@@ -111,7 +123,7 @@ impl Session {
             if status.attributes.get(&30).copied().unwrap_or(0) < 5 {
                 return Err("You need 5 CPs to broadcast.".into());
             }
-            return self.transaction(crate::creation::broadcast(message)?);
+            return self.transaction(crate::creation::broadcast_with(message, self.encoding)?);
         }
         if channel == 2111
             && !self
@@ -125,7 +137,7 @@ impl Session {
             if !super::lock(&self.state, "Character state")?.booth.own_booth {
                 return Err("Your booth is closed.".into());
             }
-            crate::booth::validate_hawk(message)?;
+            crate::booth::validate_hawk_with(message, self.encoding)?;
         }
         if channel == 2001 && recipient.is_empty() {
             return Err("Enter a whisper recipient.".into());
@@ -144,10 +156,16 @@ impl Session {
             message: message.to_owned(),
             trailer: Vec::new(),
         };
-        self.transaction(talk.encode()?)?;
+        self.transaction(talk.encode_with(self.encoding)?)?;
         // A refresh failure must never suggest resubmitting a queued post.
         if (2201..=2205).contains(&channel) {
-            let _ = self.queue(crate::communication::request(channel, 0, 2, "")?);
+            let _ = self.queue(crate::communication::request_with(
+                channel,
+                0,
+                2,
+                "",
+                self.encoding,
+            )?);
         }
         Ok(())
     }
@@ -167,8 +185,11 @@ impl Session {
         {
             return Err("This list entry has changed.".into());
         }
-        self.transaction(crate::friends::FriendPacket::encode(
-            identity, action, name,
+        self.transaction(crate::friends::FriendPacket::encode_with(
+            identity,
+            action,
+            name,
+            self.encoding,
         )?)?;
         if action == 10
             && let Ok(mut s) = self.state.lock()
@@ -236,8 +257,11 @@ impl Session {
         if identity == 0 || identity == s.character.identity || !allowed {
             return Err("Check the partner selection and try again.".into());
         }
-        self.transaction(crate::friends::TradeBuddyPacket::encode(
-            identity, action, name,
+        self.transaction(crate::friends::TradeBuddyPacket::encode_with(
+            identity,
+            action,
+            name,
+            self.encoding,
         )?)?;
         if matches!(action, 0 | 1)
             && let Ok(mut s) = self.state.lock()
@@ -441,7 +465,10 @@ impl Session {
         if self.cancelled.load(Ordering::Relaxed) || self.paused.load(Ordering::Relaxed) {
             return Err("Wait for an active world connection".into());
         }
-        self.queue(crate::friends::WhisperProfile::request(name)?)
+        self.queue(crate::friends::WhisperProfile::request_with(
+            name,
+            self.encoding,
+        )?)
     }
     pub fn mark_whisper_read(&self, peer: &str) {
         if let Ok(mut state) = self.state.lock() {

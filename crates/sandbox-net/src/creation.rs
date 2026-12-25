@@ -1,4 +1,5 @@
 //! Native 60-byte registration request and bounded server talk messages.
+use crate::profile::TextEncoding;
 use crate::{Result, packet};
 
 #[derive(Default)]
@@ -22,13 +23,22 @@ impl Credentials {
         self.pending = false;
     }
     pub fn request(&mut self, name: &str, body: u16, profession: u16) -> Result<Vec<u8>> {
+        self.request_with(name, body, profession, TextEncoding::Gbk)
+    }
+    pub fn request_with(
+        &mut self,
+        name: &str,
+        body: u16,
+        profession: u16,
+        encoding: TextEncoding,
+    ) -> Result<Vec<u8>> {
         if !self.ready || self.pending || self.identity == 0 {
             return Err("Server has not requested a new character".into());
         }
         if ![1003, 1004, 2001, 2002].contains(&body) || ![100, 10, 40, 20].contains(&profession) {
             return Err("Invalid original body/profession selection".into());
         }
-        let name = packet::legacy(name)?;
+        let name = packet::encode_short(name, 15, encoding)?;
         if name.is_empty() {
             return Err("Choose a character name".into());
         }
@@ -55,18 +65,40 @@ pub struct Talk {
     pub message: String,
     pub trailer: Vec<u8>,
 }
+#[allow(dead_code)]
 pub(crate) fn chat_bytes(text: &str) -> Result<Vec<u8>> {
-    let (bytes, _, failed) = encoding_rs::GBK.encode(text);
-    if failed || bytes.iter().any(|b| *b < 32) {
-        return Err("Chat must use printable characters supported by the server.".into());
+    chat_bytes_with(text, TextEncoding::Gbk)
+}
+pub(crate) fn chat_bytes_with(text: &str, encoding: TextEncoding) -> Result<Vec<u8>> {
+    match encoding {
+        TextEncoding::Gbk => {
+            let (bytes, _, failed) = encoding_rs::GBK.encode(text);
+            if failed || bytes.iter().any(|b| *b < 32) {
+                return Err("Chat must use printable characters supported by the server.".into());
+            }
+            Ok(bytes.into_owned())
+        }
+        TextEncoding::Utf8 => {
+            if text.chars().any(char::is_control) {
+                return Err("Chat must use printable characters supported by the server.".into());
+            }
+            Ok(text.as_bytes().to_vec())
+        }
     }
-    Ok(bytes.into_owned())
 }
 /// Conquer 0x4c8cd6, publish action from 0x4aaf1e.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn broadcast(message: &str) -> Result<Vec<u8>> {
-    let text = chat_bytes(message)?;
-    if text.is_empty() || text.len() > 80 {
-        return Err("Broadcast requires 1 to 80 encoded bytes.".into());
+    broadcast_with(message, TextEncoding::Gbk)
+}
+pub(crate) fn broadcast_with(message: &str, encoding: TextEncoding) -> Result<Vec<u8>> {
+    let text = chat_bytes_with(message, encoding)?;
+    let max_bytes = match encoding {
+        TextEncoding::Gbk => 80,
+        TextEncoding::Utf8 => 240,
+    };
+    if text.is_empty() || text.len() > max_bytes {
+        return Err(format!("Broadcast requires 1 to {max_bytes} encoded bytes.").into());
     }
     let mut bytes = vec![0; 14];
     bytes[..2].copy_from_slice(&((16 + text.len()) as u16).to_le_bytes());
@@ -80,16 +112,23 @@ pub(crate) fn broadcast(message: &str) -> Result<Vec<u8>> {
 }
 impl Talk {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, TextEncoding::Gbk)
+    }
+    pub fn decode_with(bytes: &[u8], encoding: TextEncoding) -> Result<Self> {
         packet::sized(bytes, 1004, 29)?;
         if bytes[24] != 4 {
             return Err("Unexpected native talk string count".into());
         }
+        let max_name = match encoding {
+            TextEncoding::Gbk => 15,
+            TextEncoding::Utf8 => 63,
+        };
         let mut offset = 25;
         let mut strings = Vec::new();
         for index in 0..4 {
             let length = usize::from(*bytes.get(offset).ok_or("Truncated talk string")?);
-            if index < 3 && length > 15 {
-                return Err("Native talk name exceeds 15 bytes".into());
+            if index < 3 && length > max_name {
+                return Err("Native talk name exceeds byte limit".into());
             }
             offset += 1;
             let raw = bytes
@@ -98,7 +137,7 @@ impl Talk {
             if raw.contains(&0) {
                 return Err("NUL in talk text".into());
             }
-            strings.push(packet::text(raw)?);
+            strings.push(packet::decode_text(raw, encoding)?);
             offset += length;
         }
         if ![0, 3].contains(&(bytes.len() - offset)) {
@@ -119,11 +158,18 @@ impl Talk {
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
-        let sender = packet::legacy(&self.sender)?;
-        let recipient = packet::legacy(&self.recipient)?;
-        let message = chat_bytes(&self.message)?;
-        if sender.len() > 15 || recipient.len() > 15 {
-            return Err("Chat name exceeds 15 bytes".into());
+        self.encode_with(TextEncoding::Gbk)
+    }
+    pub fn encode_with(&self, encoding: TextEncoding) -> Result<Vec<u8>> {
+        let max_name = match encoding {
+            TextEncoding::Gbk => 15,
+            TextEncoding::Utf8 => 63,
+        };
+        let sender = packet::encode_short(&self.sender, max_name, encoding)?;
+        let recipient = packet::encode_short(&self.recipient, max_name, encoding)?;
+        let message = chat_bytes_with(&self.message, encoding)?;
+        if sender.len() > max_name || recipient.len() > max_name {
+            return Err("Chat name exceeds byte limit".into());
         }
         if message.len() > 255 {
             return Err("Chat message exceeds 255 bytes".into());

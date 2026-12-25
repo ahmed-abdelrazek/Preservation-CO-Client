@@ -11,12 +11,12 @@ impl Worker {
             return self.training_response(packet);
         }
         if packet::word(packet, 2)? == 1015 && packet.get(8) == Some(&11) {
-            let (cursor, rows) = crate::guild::member_page(packet)?;
+            let (cursor, rows) = crate::guild::member_page_with(packet, self.encoding)?;
             super::lock(&self.state, "Character state")?.guild_page(cursor, rows);
         } else if packet::word(packet, 2)? == 1015
             && matches!(packet.get(8), Some(3 | 6 | 10 | 21 | 22 | 26))
         {
-            let msg = crate::combat::RoleEffect::decode(packet)?;
+            let msg = crate::combat::RoleEffect::decode_with(packet, self.encoding)?;
             if msg.command == 6 {
                 if let [mate] = msg.names.as_slice()
                     && let Some(hero) = character_info.as_mut().filter(|h| h.identity == msg.actor)
@@ -209,9 +209,9 @@ impl Worker {
             }
         } else if packet::word(packet, 2)? == 2032 {
             super::lock(&self.dialog, "Dialog state")?
-                .receive(crate::dialog::Message::decode(packet)?)?;
+                .receive(crate::dialog::Message::decode_with(packet, self.encoding)?)?;
         } else if packet::word(packet, 2)? == 1014 {
-            let spawn = crate::actors::Spawn::decode(packet)?;
+            let spawn = crate::actors::Spawn::decode_with(packet, self.encoding)?;
             if character_info
                 .as_ref()
                 .is_none_or(|c| c.identity != spawn.identity)
@@ -245,7 +245,7 @@ impl Worker {
             || (packet::word(packet, 2)? == 1109
                 && packet::NpcInfo::extended_kind(packet::word(packet, 22)?))
         {
-            let npc = packet::NpcInfo::decode(packet)?;
+            let npc = packet::NpcInfo::decode_with(packet, self.encoding)?;
             let (id, x, y) = (npc.identity, npc.x, npc.y);
             let gate = map == 1038 && npc.kind == 26;
             if map == 1038 && npc.kind == 10 {
@@ -271,7 +271,7 @@ impl Worker {
             }
         } else if packet::word(packet, 2)? == 1106 {
             let query = super::lock(&self.state, "Character state")?
-                .guild(crate::guild::Guild::decode(packet)?);
+                .guild(crate::guild::Guild::decode_with(packet, self.encoding)?);
             if let Some(guild_id) = query {
                 self.send(crate::guild::SyndicatePacket::encode(6, guild_id, None)?)?;
             }
@@ -279,10 +279,10 @@ impl Worker {
             let weather = packet::Weather::decode(packet)?;
             super::lock(&self.state, "Character state")?.set_weather(weather);
         } else if packet::word(packet, 2)? == 1019 {
-            let pkt = crate::friends::FriendPacket::decode(packet)?;
+            let pkt = crate::friends::FriendPacket::decode_with(packet, self.encoding)?;
             super::lock(&self.state, "Character state")?.apply_friend(pkt);
         } else if packet::word(packet, 2)? == 2033 {
-            let info = crate::friends::FriendInfo::decode(packet)?;
+            let info = crate::friends::FriendInfo::decode_with(packet, self.encoding)?;
             let guild = info.guild_id;
             let query = {
                 let mut state = super::lock(&self.state, "Character state")?;
@@ -295,7 +295,7 @@ impl Worker {
         } else if packet::word(packet, 2)? == 2048 {
             super::lock(&self.state, "Character state")?.equip_lock_update(packet)?;
         } else if packet::word(packet, 2)? == 2046 {
-            let pkt = crate::friends::TradeBuddyPacket::decode(packet)?;
+            let pkt = crate::friends::TradeBuddyPacket::decode_with(packet, self.encoding)?;
             super::lock(&self.state, "Character state")?.apply_trade_buddy(pkt);
         } else if packet::word(packet, 2)? == 2045 {
             packet::sized(packet, 2045, 20)?;
@@ -319,7 +319,7 @@ impl Worker {
                 .and_then(|e| e.actor(pkt.player_id).map(|a| a.spawn.name().to_owned()));
             super::lock(&self.state, "Character state")?.apply_team(pkt, sender_name);
         } else if packet::word(packet, 2)? == 1026 {
-            let pkt = crate::team::TeamMemberPacket::decode(packet)?;
+            let pkt = crate::team::TeamMemberPacket::decode_with(packet, self.encoding)?;
             super::lock(&self.state, "Character state")?.apply_team_members(pkt);
         } else if packet::word(packet, 2)? == 1056 {
             let pkt = crate::trade::TradePacket::decode(packet)?;
@@ -343,7 +343,7 @@ impl Worker {
                 state.trade.partner_look = look;
             }
         } else if packet::word(packet, 2)? == 1107 {
-            let mut pkt = crate::guild::SyndicatePacket::decode(packet)?;
+            let mut pkt = crate::guild::SyndicatePacket::decode_with(packet, self.encoding)?;
             if matches!(pkt.action, 1 | 2) {
                 pkt.name = self
                     .entities

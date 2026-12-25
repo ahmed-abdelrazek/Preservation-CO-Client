@@ -3,7 +3,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
     if args.len() != 6 {
         return Err("lab-movement-probe <repo> <account-IP:port> <game-IP:port> <new-private-report.json> <adjacent-x> <adjacent-y> (check target collision first)".into());
     }
-    let (root, output) = paths(&[args[0].clone(), args[3].clone()])?;
+    let (_root, output) = paths(&[args[0].clone(), args[3].clone()])?;
     let account: SocketAddr = args[1].to_str().ok_or("Invalid endpoint")?.parse()?;
     let game: SocketAddr = args[2].to_str().ok_or("Invalid endpoint")?.parse()?;
     if !account.ip().is_loopback() || !game.ip().is_loopback() {
@@ -13,7 +13,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
         args[4].to_str().ok_or("Invalid x")?.parse::<u16>()?,
         args[5].to_str().ok_or("Invalid y")?.parse::<u16>()?,
     ];
-    let (mut session, mut world) = enter_world(&root, account, game)?;
+    let (mut session, mut world) = enter_world(account, game)?;
     require_lab_fixture(&world, "Movement probe")?;
     let start = [world.location.x, world.location.y];
     let map = world.location.map;
@@ -62,7 +62,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
         let sent = session.movement().ok_or("Missing sent movement state")?;
         drop(session);
         thread::sleep(Duration::from_millis(1500));
-        match enter_world(&root, account, game) {
+        match enter_world(account, game) {
             Ok((next, received)) => {
                 session = next;
                 world = received;
@@ -71,7 +71,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
                 failure = Some(error.to_string());
                 // A new handle is required for the shared cleanup path.
                 thread::sleep(Duration::from_secs(2));
-                let pair = enter_world(&root, account, game)?;
+                let pair = enter_world(account, game)?;
                 session = pair.0;
                 world = pair.1;
                 break;
@@ -105,7 +105,7 @@ pub fn movement_probe(args: &[OsString]) -> Result<()> {
         thread::sleep(Duration::from_millis(1200));
         drop(session);
         thread::sleep(Duration::from_millis(1500));
-        let (last, received) = enter_world(&root, account, game)?;
+        let (last, received) = enter_world(account, game)?;
         session = last;
         world = received;
         restored = world.location.map == map && [world.location.x, world.location.y] == start;
@@ -136,14 +136,14 @@ pub fn dialog_probe(args: &[OsString]) -> Result<()> {
     if args.len() != 5 {
         return Err("lab-dialog-probe <repo> <account-IP:port> <game-IP:port> <new-private-report.json> <npc-id>".into());
     }
-    let (root, output) = paths(&[args[0].clone(), args[3].clone()])?;
+    let (_root, output) = paths(&[args[0].clone(), args[3].clone()])?;
     let account: SocketAddr = args[1].to_str().ok_or("Invalid endpoint")?.parse()?;
     let game: SocketAddr = args[2].to_str().ok_or("Invalid endpoint")?.parse()?;
     if !account.ip().is_loopback() || !game.ip().is_loopback() {
         return Err("Dialog probe requires private loopback endpoints".into());
     }
     let id: u32 = args[4].to_str().ok_or("Invalid NPC ID")?.parse()?;
-    let (session, world) = enter_world(&root, account, game)?;
+    let (session, world) = enter_world(account, game)?;
     require_lab_fixture(&world, "Dialog probe")?;
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until

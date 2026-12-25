@@ -71,11 +71,6 @@ fn client_packet(stream: &mut TcpStream, cipher: &mut Cfb) -> Result<Vec<u8>> {
     bytes.truncate(length);
     Ok(bytes)
 }
-fn reference(root: &Path) -> Result<Blowfish> {
-    Ok(crypto::native_seed(&fs::read(
-        root.join("assets/5065/Conquer.exe"),
-    )?)?)
-}
 fn gameplay_packet(stream: &mut TcpStream, rx: &mut Cfb, tx: &mut Cfb) -> Result<Vec<u8>> {
     for _ in 0..4 {
         let mut bytes = client_packet(stream, rx)?;
@@ -219,10 +214,8 @@ pub fn run(args: &[OsString]) -> Result<()> {
         "bad-footer",
         "cancel",
     ] {
-        results.push(
-            check_case(&root, case, vector)
-                .map_err(|e| format!("Network smoke case {case}: {e}"))?,
-        );
+        results
+            .push(check_case(case, vector).map_err(|e| format!("Network smoke case {case}: {e}"))?);
     }
     let file = fs::OpenOptions::new()
         .write(true)
@@ -250,16 +243,19 @@ pub fn probe(args: &[OsString]) -> Result<()> {
     if observation > 30 {
         return Err("Observation is limited to 30 seconds".into());
     }
-    let (root, output) = paths(&[args[0].clone(), args[3].clone()])?;
+    let (_root, output) = paths(&[args[0].clone(), args[3].clone()])?;
     let account: SocketAddr = args[1].to_str().ok_or("Invalid endpoint")?.parse()?;
     let game: SocketAddr = args[2].to_str().ok_or("Invalid endpoint")?.parse()?;
     if !account.ip().is_loopback() || !game.ip().is_loopback() {
         return Err("The explicit lab probe only accepts host-loopback endpoints".into());
     }
-    let session = Session::start(
-        root.join("assets/5065/Conquer.exe"),
-        Login::new(account, Some(game), "Lab5065", "admin", "admin")?,
-    )?;
+    let session = Session::start(Login::new(
+        account,
+        Some(game),
+        "Lab5065",
+        "admin",
+        "admin",
+    )?)?;
     let mut phases = Vec::new();
     let mut character = None;
     let mut world = None;
@@ -334,15 +330,14 @@ pub fn probe(args: &[OsString]) -> Result<()> {
     );
     Ok(())
 }
-fn enter_world(
-    root: &Path,
-    account: SocketAddr,
-    game: SocketAddr,
-) -> Result<(Session, packet::World)> {
-    let session = Session::start(
-        root.join("assets/5065/Conquer.exe"),
-        Login::new(account, Some(game), "Lab5065", "admin", "admin")?,
-    )?;
+fn enter_world(account: SocketAddr, game: SocketAddr) -> Result<(Session, packet::World)> {
+    let session = Session::start(Login::new(
+        account,
+        Some(game),
+        "Lab5065",
+        "admin",
+        "admin",
+    )?)?;
     let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         match session.events.recv_timeout(Duration::from_secs(1)) {

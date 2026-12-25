@@ -6,7 +6,9 @@ param(
     [ValidateRange(1,4)][int]$Body,
     [switch]$CheckAssets,
     [string]$CheckLoginIntro,
-    [switch]$ExperimentalUnicode,
+    [switch]$Modern,
+    [switch]$WebSocket,
+    [string]$TlsCa,
     [string]$CheckUnicode,
     [string]$CheckOnlineWorld,
     [string]$CheckActorAssets,
@@ -41,9 +43,18 @@ if (-not $HelpOnly) {
     if ($PSBoundParameters.ContainsKey('Body')) { $clientArgs += @('--body',"$Body") }
     if ($CheckAssets) { $clientArgs += '--check-assets' }
     if ($CheckLoginIntro) { $clientArgs += @('--check-login-intro',(Resolve-ProjectPath $CheckLoginIntro)) }
-    if ($ExperimentalUnicode) { $clientArgs += '--experimental-unicode' }
+    if ($Modern) { $clientArgs += '--modern' }
+    if ($WebSocket) {
+        if (-not $Modern) { throw '-WebSocket requires -Modern.' }
+        $clientArgs += '--websocket'
+    }
+    if ($TlsCa) {
+        if (-not $Modern) { throw '-TlsCa requires -Modern.' }
+        $caPath = if (Test-Path -LiteralPath $TlsCa) { (Resolve-Path -LiteralPath $TlsCa).Path } else { Resolve-ProjectPath $TlsCa -MustExist }
+        $clientArgs += @('--tls-ca',$caPath)
+    }
     if ($CheckUnicode) {
-        if (-not $ExperimentalUnicode) {throw '-CheckUnicode requires -ExperimentalUnicode.'}
+        if (-not $Modern) {throw '-CheckUnicode requires -Modern.'}
         $clientArgs += @('--check-unicode',(Resolve-ProjectPath $CheckUnicode))
     }
     if ($CheckOnlineWorld) { $clientArgs += @('--check-online-world',(Resolve-ProjectPath $CheckOnlineWorld -MustExist)) }

@@ -43,7 +43,15 @@ pub struct Ranking {
     pub donation_reply: Option<String>,
 }
 impl Ranking {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn receive(&mut self, b: &[u8]) -> Result<bool> {
+        self.receive_with(b, crate::profile::TextEncoding::Gbk)
+    }
+    pub(crate) fn receive_with(
+        &mut self,
+        b: &[u8],
+        encoding: crate::profile::TextEncoding,
+    ) -> Result<bool> {
         packet::sized(b, 2064, 24)?;
         let action = packet::word(b, 4)?;
         match action {
@@ -63,7 +71,10 @@ impl Ranking {
         for _ in 0..count {
             let n = usize::from(*b.get(offset).ok_or("Missing contribution row")?);
             offset += 1;
-            let line = packet::text(b.get(offset..offset + n).ok_or("Short contribution row")?)?;
+            let line = packet::decode_text(
+                b.get(offset..offset + n).ok_or("Short contribution row")?,
+                encoding,
+            )?;
             offset += n;
             if action == 1 {
                 let fields: Vec<_> = line.split_ascii_whitespace().collect();

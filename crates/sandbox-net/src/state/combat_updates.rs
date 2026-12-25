@@ -128,7 +128,11 @@ impl State {
     }
     pub fn nobility(&mut self, bytes: &[u8]) -> Result<()> {
         if crate::packet::word(bytes, 4)? != 3 {
-            if self.social.contribution.receive(bytes)? {
+            if self
+                .social
+                .contribution
+                .receive_with(bytes, self.encoding)?
+            {
                 if crate::packet::word(bytes, 4)? == 1 {
                     self.push_system_notice("Donation received.".into())?;
                 }

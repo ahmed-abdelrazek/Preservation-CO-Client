@@ -67,6 +67,10 @@ pub struct FriendPacket {
 
 impl FriendPacket {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, crate::profile::TextEncoding::Gbk)
+    }
+
+    pub fn decode_with(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
         packet::sized(bytes, 1019, 36)?;
         Ok(Self {
             identity: packet::dword(bytes, 4)?,
@@ -74,27 +78,37 @@ impl FriendPacket {
             online: bytes[9] != 0,
             lookface: packet::dword(bytes, 12)?,
             extra: packet::dword(bytes, 16)?,
-            name: packet::text(packet::fixed(bytes, 20)?)?,
+            name: packet::decode_text(packet::fixed(bytes, 20)?, encoding)?,
         })
     }
 
     pub fn encode(identity: u32, action: u8, name: &str) -> Result<Vec<u8>> {
+        Self::encode_with(identity, action, name, crate::profile::TextEncoding::Gbk)
+    }
+
+    pub fn encode_with(
+        identity: u32,
+        action: u8,
+        name: &str,
+        encoding: crate::profile::TextEncoding,
+    ) -> Result<Vec<u8>> {
         let mut bytes = vec![0_u8; 36];
         bytes[..2].copy_from_slice(&36_u16.to_le_bytes());
         bytes[2..4].copy_from_slice(&1019_u16.to_le_bytes());
         bytes[4..8].copy_from_slice(&identity.to_le_bytes());
         bytes[8] = action;
-        let gbk = packet::legacy(name)?;
-        if gbk.len() > 15 {
-            return Err("Friend name exceeds 15 bytes".into());
-        }
-        bytes[20..20 + gbk.len()].copy_from_slice(&gbk);
+        let encoded = packet::encode_short(name, 15, encoding)?;
+        bytes[20..20 + encoded.len()].copy_from_slice(&encoded);
         Ok(bytes)
     }
 }
 
 impl FriendInfo {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, crate::profile::TextEncoding::Gbk)
+    }
+
+    pub fn decode_with(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
         packet::sized(bytes, 2033, 40)?;
         let syn_and_rank = packet::dword(bytes, 16)?;
         Ok(Self {
@@ -109,7 +123,7 @@ impl FriendInfo {
             ),
             guild_id: syn_and_rank & 0x00ff_ffff,
             guild_rank: (syn_and_rank >> 24) as u8,
-            mate: packet::text(packet::fixed(bytes, 20)?)?,
+            mate: packet::decode_text(packet::fixed(bytes, 20)?, encoding)?,
             is_enemy: bytes[36] != 0,
         })
     }
@@ -127,6 +141,10 @@ pub struct TradeBuddyPacket {
 
 impl TradeBuddyPacket {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, crate::profile::TextEncoding::Gbk)
+    }
+
+    pub fn decode_with(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
         packet::sized(bytes, 2046, 32)?;
         Ok(Self {
             identity: packet::dword(bytes, 4)?,
@@ -134,21 +152,27 @@ impl TradeBuddyPacket {
             online: bytes[9] != 0,
             minutes_left: packet::word(bytes, 10)?,
             extra: packet::dword(bytes, 12)?,
-            name: packet::text(packet::fixed(bytes, 16)?)?,
+            name: packet::decode_text(packet::fixed(bytes, 16)?, encoding)?,
         })
     }
 
     pub fn encode(identity: u32, action: u8, name: &str) -> Result<Vec<u8>> {
+        Self::encode_with(identity, action, name, crate::profile::TextEncoding::Gbk)
+    }
+
+    pub fn encode_with(
+        identity: u32,
+        action: u8,
+        name: &str,
+        encoding: crate::profile::TextEncoding,
+    ) -> Result<Vec<u8>> {
         let mut bytes = vec![0_u8; 32];
         bytes[..2].copy_from_slice(&32_u16.to_le_bytes());
         bytes[2..4].copy_from_slice(&2046_u16.to_le_bytes());
         bytes[4..8].copy_from_slice(&identity.to_le_bytes());
         bytes[8] = action;
-        let gbk = packet::legacy(name)?;
-        if gbk.len() > 15 {
-            return Err("Partner name exceeds 15 bytes".into());
-        }
-        bytes[16..16 + gbk.len()].copy_from_slice(&gbk);
+        let encoded = packet::encode_short(name, 15, encoding)?;
+        bytes[16..16 + encoded.len()].copy_from_slice(&encoded);
         Ok(bytes)
     }
 }
@@ -167,8 +191,15 @@ pub struct WhisperProfile {
 }
 impl WhisperProfile {
     pub fn request(name: &str) -> Result<Vec<u8>> {
-        let name = packet::legacy(name)?;
-        if name.is_empty() || name.len() > 15 || name.contains(&0) {
+        Self::request_with(name, crate::profile::TextEncoding::Gbk)
+    }
+    pub fn request_with(name: &str, encoding: crate::profile::TextEncoding) -> Result<Vec<u8>> {
+        let max_name = match encoding {
+            crate::profile::TextEncoding::Gbk => 15,
+            crate::profile::TextEncoding::Utf8 => 63,
+        };
+        let name = packet::encode_short(name, max_name, encoding)?;
+        if name.is_empty() || name.len() > max_name || name.contains(&0) {
             return Err("Invalid whisper recipient".into());
         }
         let size = 13 + name.len();

@@ -1,6 +1,6 @@
 //! Native NPC conversations. Choices and outcomes remain server-owned.
+use crate::profile::TextEncoding;
 use crate::{Result, packet};
-use encoding_rs::GBK;
 
 #[derive(Clone, Debug)]
 pub struct Message {
@@ -13,6 +13,9 @@ pub struct Message {
 }
 impl Message {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, TextEncoding::Gbk)
+    }
+    pub fn decode_with(bytes: &[u8], encoding: TextEncoding) -> Result<Self> {
         packet::sized(bytes, 2032, 16)?;
         let count = usize::from(bytes[12]);
         if count > 16 {
@@ -29,7 +32,7 @@ impl Message {
             if value.contains(&0) {
                 return Err("Embedded NUL in NPC dialog".into());
             }
-            strings.push(packet::text(value)?);
+            strings.push(packet::decode_text(value, encoding)?);
             cursor += length;
         }
         if cursor + 3 != bytes.len() {
@@ -56,10 +59,10 @@ pub fn contact(identity: u32) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 pub fn answer(link: u8, text: &str, limit: usize) -> Result<Vec<u8>> {
-    let (encoded, _, failed) = GBK.encode(text);
-    if failed || encoded.len() > limit.min(127) || encoded.iter().any(|b| *b < 32) {
-        return Err("NPC input exceeds its original byte limit or encoding".into());
-    }
+    answer_with(link, text, limit, TextEncoding::Gbk)
+}
+pub fn answer_with(link: u8, text: &str, limit: usize, encoding: TextEncoding) -> Result<Vec<u8>> {
+    let encoded = packet::encode_short(text, limit.min(127), encoding)?;
     let mut bytes = vec![0; 16];
     bytes[2..4].copy_from_slice(&2032_u16.to_le_bytes());
     bytes[10] = link;
@@ -383,6 +386,15 @@ impl Conversation {
         Ok(())
     }
     pub fn reply(&mut self, revision: u64, link: u8, text: &str) -> Result<Vec<u8>> {
+        self.reply_with(revision, link, text, TextEncoding::Gbk)
+    }
+    pub fn reply_with(
+        &mut self,
+        revision: u64,
+        link: u8,
+        text: &str,
+        encoding: TextEncoding,
+    ) -> Result<Vec<u8>> {
         if revision != self.view.revision
             || !self.active
             || !self.view.visible
@@ -397,10 +409,11 @@ impl Conversation {
             return Err("NPC did not offer this choice".into());
         }
         let input = self.view.input.as_ref().filter(|i| i.0 == link);
-        let bytes = answer(
+        let bytes = answer_with(
             link,
             if input.is_some() { text } else { "" },
             input.map_or(0, |i| i.1),
+            encoding,
         )?;
         self.view.visible = false;
         self.view.awaiting = true;

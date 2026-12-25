@@ -1,117 +1,203 @@
 use super::*;
 impl Worker {
-    pub(super) fn run(&self, reference: PathBuf, mut login: Login) -> Result<()> {
-        // Read-only native mathematical constants, never execute the reference.
-        if std::fs::metadata(&reference)?.len() > 64 * 1024 * 1024 {
-            return Err("Cipher reference is too large".into());
-        }
-        let seed = crypto::native_seed(&std::fs::read(&reference)?)?;
+    pub(super) fn run(&self, mut login: Login) -> Result<()> {
         super::lock(&self.telemetry, "Telemetry")?.reset();
         self.phase(Phase::ConnectingAccount)?;
-        let mut account = self.connect(login.target)?;
+        let account_stream = self.connect(&login.target)?;
         self.phase(Phase::Authenticating)?;
-        let mut auth_tx = AccountCipher::new(false);
-        auth_tx.inverse(&mut login.packet);
-        account.write_all(&login.packet)?;
-        crate::crypto::wipe_bytes(&mut login.packet);
-        let mut auth_rx = AccountCipher::new(false);
         let account_deadline = Instant::now() + Duration::from_secs(15);
-        let mut redirect = None;
-        // The local compatibility bridge may supply the native calendar before
-        // its redirect. Keep one continuous receive cipher and bound the prelude.
-        for _ in 0..4 {
-            let packet = self.account_packet(&mut account, &mut auth_rx, account_deadline)?;
-            if packet::word(&packet, 2)? == 1033 {
-                super::lock(&self.telemetry, "Telemetry")?.time(&packet, Instant::now())?;
-            } else {
-                redirect = Some(packet);
-                break;
+        let (identity, token, game_endpoint) = match &login.profile {
+            Profile::Legacy => {
+                let seed = crypto::Blowfish::standard();
+                let mut account = account_stream;
+                let mut auth_tx = AccountCipher::new(false);
+                auth_tx.inverse(&mut login.packet);
+                account.write_all(&login.packet)?;
+                crate::crypto::wipe_bytes(&mut login.packet);
+                let mut auth_rx = AccountCipher::new(false);
+                let mut redirect = None;
+                // The local compatibility bridge may supply the native calendar before
+                // its redirect. Keep one continuous receive cipher and bound the prelude.
+                for _ in 0..4 {
+                    let packet =
+                        self.account_packet(&mut account, &mut auth_rx, account_deadline)?;
+                    if packet::word(&packet, 2)? == 1033 {
+                        super::lock(&self.telemetry, "Telemetry")?.time(&packet, Instant::now())?;
+                    } else {
+                        redirect = Some(packet);
+                        break;
+                    }
+                }
+                let redirect = redirect.ok_or("Excessive account calendar prelude")?;
+                packet::sized(&redirect, 1055, 28)?;
+                let identity = packet::dword(&redirect, 4)?;
+                let token = packet::dword(&redirect, 8)?;
+                if identity == 0 {
+                    return Err(crate::NetError::Rejected { code: token });
+                }
+                let ip = std::str::from_utf8(packet::fixed(&redirect, 12)?)?.parse::<IpAddr>()?;
+                let game_address = match &login.game_override {
+                    Some(endpoint) => endpoint.clone(),
+                    None => Endpoint::from(redirect_address(ip)?),
+                };
+                let mut ack = [0; 28];
+                ack[..2].copy_from_slice(&28_u16.to_le_bytes());
+                ack[2..4].copy_from_slice(&1052_u16.to_le_bytes());
+                ack[4..8].copy_from_slice(&identity.to_le_bytes());
+                ack[12..19].copy_from_slice(b"res.dat");
+                auth_tx.inverse(&mut ack);
+                // Some account replacements close immediately after their redirect.
+                // Preserve the native acknowledgement attempt without discarding an
+                // already accepted redirect just because that account socket is gone.
+                let _ = account.write_all(&ack);
+                let _ = account.shutdown(Shutdown::Both);
+
+                self.phase(Phase::ConnectingGame)?;
+                let mut game = self.connect(&game_address)?;
+                self.phase(Phase::KeyExchange)?;
+                let mut bootstrap = crypto::bootstrap(&seed)?;
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let mut first = [0; 15];
+                self.read(&mut game, &mut first, deadline)?;
+                bootstrap.decrypt(&mut first);
+                let declared = packet::dword(&first, 11)? as usize;
+                if !(12..=1024).contains(&declared) || declared + 11 < 15 {
+                    return Err("Invalid game exchange size".into());
+                }
+                let mut hello = vec![0; declared + 11];
+                hello[..15].copy_from_slice(&first);
+                self.read(&mut game, &mut hello[15..], deadline)?;
+                bootstrap.decrypt(&mut hello[15..]);
+                let greeting = packet::greeting(&hello)?;
+                let (public, key) = exchange(&greeting)?;
+                let mut prefix = [0; 7];
+                random(&mut prefix)?;
+                let mut junk = [0; 12];
+                random(&mut junk)?;
+                let mut reply = packet::reply(prefix, &junk, public.as_bytes())?;
+                crypto::bootstrap(&seed)?.encrypt(&mut reply);
+                // Flush the bootstrap reply before using either negotiated direction.
+                game.write_all(&reply)?;
+                let rx = Cfb {
+                    cipher: seed.clone().keyed(&key)?,
+                    iv: greeting.server_iv,
+                    index: 0,
+                };
+                let mut tx = Cfb {
+                    cipher: seed.keyed(&key)?,
+                    iv: greeting.client_iv,
+                    index: 0,
+                };
+                drop(key);
+                let mut admission = vec![0; 28];
+                admission[..2].copy_from_slice(&28_u16.to_le_bytes());
+                admission[2..4].copy_from_slice(&1052_u16.to_le_bytes());
+                admission[4..8].copy_from_slice(&identity.to_le_bytes());
+                admission[8..12].copy_from_slice(&token.to_le_bytes());
+                admission[12..14].copy_from_slice(&123_u16.to_le_bytes());
+                admission[14..16].copy_from_slice(b"EN");
+                admission.extend_from_slice(b"TQClient");
+                tx.encrypt(&mut admission);
+                game.write_all(&admission)?;
+                game.set_read_timeout(Some(Duration::from_millis(10)))?;
+                let started = Instant::now();
+                self.output.replace(Some(Output {
+                    transport: GameTransport::Legacy {
+                        stream: game,
+                        rx: Box::new(rx),
+                        tx: Box::new(tx),
+                    },
+                    started,
+                }));
+                (identity, token, game_address)
             }
-        }
-        let redirect = redirect.ok_or("Excessive account calendar prelude")?;
-        packet::sized(&redirect, 1055, 28)?;
-        let identity = packet::dword(&redirect, 4)?;
-        let token = packet::dword(&redirect, 8)?;
-        if identity == 0 {
-            return Err(crate::NetError::Rejected { code: token });
-        }
-        let mut creation = login
-            .creation
-            .take()
-            .ok_or("Missing creation credentials")?;
-        creation.identity = identity;
-        *super::lock(&self.creation, "Creation state")? = creation;
-        let ip = std::str::from_utf8(packet::fixed(&redirect, 12)?)?.parse::<IpAddr>()?;
-        let game_address = match login.game_override {
-            Some(address) => address,
-            None => redirect_address(ip)?,
+            Profile::Modern(tls) => {
+                let tls_config = crate::tls::client_config(tls)?;
+                let mut account = self.connect_modern(
+                    account_stream,
+                    &login.target,
+                    tls_config.clone(),
+                    tls.websocket,
+                    account_deadline,
+                )?;
+                account.write_all(&login.packet)?;
+                account.flush()?;
+                crate::crypto::wipe_bytes(&mut login.packet);
+                let mut redirect = None;
+                for _ in 0..4 {
+                    let packet = self.plain_packet(&mut account, account_deadline)?;
+                    if packet::word(&packet, 2)? == 1033 {
+                        super::lock(&self.telemetry, "Telemetry")?.time(&packet, Instant::now())?;
+                    } else {
+                        redirect = Some(packet);
+                        break;
+                    }
+                }
+                let redirect = redirect.ok_or("Excessive account calendar prelude")?;
+                packet::sized(&redirect, 1055, 28)?;
+                let identity = packet::dword(&redirect, 4)?;
+                let token = packet::dword(&redirect, 8)?;
+                if identity == 0 {
+                    return Err(crate::NetError::Rejected { code: token });
+                }
+                let game_endpoint = match &login.game_override {
+                    Some(endpoint) => endpoint.clone(),
+                    None => redirect_endpoint(packet::fixed(&redirect, 12)?)?,
+                };
+                let mut ack = [0; 28];
+                ack[..2].copy_from_slice(&28_u16.to_le_bytes());
+                ack[2..4].copy_from_slice(&1052_u16.to_le_bytes());
+                ack[4..8].copy_from_slice(&identity.to_le_bytes());
+                ack[12..19].copy_from_slice(b"res.dat");
+                let _ = account.write_all(&ack).and_then(|()| account.flush());
+                let _ = account.tcp().shutdown(Shutdown::Both);
+
+                self.phase(Phase::ConnectingGame)?;
+                let game_tcp = self.connect(&game_endpoint)?;
+                self.phase(Phase::KeyExchange)?;
+                let game_deadline = Instant::now() + Duration::from_secs(15);
+                let mut game = self.connect_modern(
+                    game_tcp,
+                    &game_endpoint,
+                    tls_config,
+                    tls.websocket,
+                    game_deadline,
+                )?;
+                let mut admission = [0_u8; 28];
+                admission[..2].copy_from_slice(&28_u16.to_le_bytes());
+                admission[2..4].copy_from_slice(&1052_u16.to_le_bytes());
+                admission[4..8].copy_from_slice(&identity.to_le_bytes());
+                admission[8..12].copy_from_slice(&token.to_le_bytes());
+                admission[12..14].copy_from_slice(&123_u16.to_le_bytes());
+                admission[14..16].copy_from_slice(b"EN");
+                game.write_all(&admission)?;
+                game.flush()?;
+                game.tcp()
+                    .set_read_timeout(Some(Duration::from_millis(10)))?;
+                let started = Instant::now();
+                self.output.replace(Some(Output {
+                    transport: GameTransport::Modern(Box::new(game)),
+                    started,
+                }));
+                (identity, token, game_endpoint)
+            }
         };
-        let mut ack = [0; 28];
-        ack[..2].copy_from_slice(&28_u16.to_le_bytes());
-        ack[2..4].copy_from_slice(&1052_u16.to_le_bytes());
-        ack[4..8].copy_from_slice(&identity.to_le_bytes());
-        ack[12..19].copy_from_slice(b"res.dat");
-        auth_tx.inverse(&mut ack);
-        // Some account replacements close immediately after their redirect.
-        // Preserve the native acknowledgement attempt without discarding an
-        // already accepted redirect just because that account socket is gone.
-        let _ = account.write_all(&ack);
-        let _ = account.shutdown(Shutdown::Both);
-        self.phase(Phase::ConnectingGame)?;
-        let mut game = self.connect(game_address)?;
-        self.phase(Phase::KeyExchange)?;
-        let mut bootstrap = crypto::bootstrap(&seed)?;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let mut first = [0; 15];
-        self.read(&mut game, &mut first, deadline)?;
-        bootstrap.decrypt(&mut first);
-        let declared = packet::dword(&first, 11)? as usize;
-        if !(12..=1024).contains(&declared) || declared + 11 < 15 {
-            return Err("Invalid game exchange size".into());
+        let _ = token;
+        let _ = game_endpoint;
+        {
+            let mut creation = login
+                .creation
+                .take()
+                .ok_or("Missing creation credentials")?;
+            creation.identity = identity;
+            *super::lock(&self.creation, "Creation state")? = creation;
         }
-        let mut hello = vec![0; declared + 11];
-        hello[..15].copy_from_slice(&first);
-        self.read(&mut game, &mut hello[15..], deadline)?;
-        bootstrap.decrypt(&mut hello[15..]);
-        let greeting = packet::greeting(&hello)?;
-        let (public, key) = exchange(&greeting)?;
-        let mut prefix = [0; 7];
-        random(&mut prefix)?;
-        let mut junk = [0; 12];
-        random(&mut junk)?;
-        let mut reply = packet::reply(prefix, &junk, public.as_bytes())?;
-        crypto::bootstrap(&seed)?.encrypt(&mut reply);
-        // Flush the bootstrap reply before using either negotiated direction.
-        game.write_all(&reply)?;
-        let mut rx = Cfb {
-            cipher: seed.clone().keyed(&key)?,
-            iv: greeting.server_iv,
-            index: 0,
-        };
-        let mut tx = Cfb {
-            cipher: seed.keyed(&key)?,
-            iv: greeting.client_iv,
-            index: 0,
-        };
-        drop(key);
-        let mut admission = vec![0; 28];
-        admission[..2].copy_from_slice(&28_u16.to_le_bytes());
-        admission[2..4].copy_from_slice(&1052_u16.to_le_bytes());
-        admission[4..8].copy_from_slice(&identity.to_le_bytes());
-        admission[8..12].copy_from_slice(&token.to_le_bytes());
-        admission[12..14].copy_from_slice(&123_u16.to_le_bytes());
-        admission[14..16].copy_from_slice(b"EN");
-        admission.extend_from_slice(b"TQClient");
-        tx.encrypt(&mut admission);
-        game.write_all(&admission)?;
         self.phase(Phase::WaitingForCharacter)?;
-        let started = Instant::now();
-        self.output.replace(Some(Output {
-            stream: game.try_clone()?,
-            cipher: tx,
-            started,
-        }));
-        game.set_read_timeout(Some(Duration::from_millis(10)))?;
+        let started = self
+            .output
+            .borrow()
+            .as_ref()
+            .map_or_else(Instant::now, |o| o.started);
         let mut entry = None;
         let mut character_info: Option<packet::UserInfo> = None;
         let mut items = std::collections::BTreeMap::new();
@@ -136,12 +222,16 @@ impl Worker {
             } else {
                 initialization_deadline
             };
-            let packet = match self.game_packet(&mut game, &mut rx, deadline) {
+            let packet = match self.game_packet(deadline) {
                 Ok(packet) => packet,
                 Err(error) if first_admission && error.is_retryable_io() => {
                     self.active()?;
                     self.output.borrow_mut().take();
-                    let _ = game.shutdown(Shutdown::Both);
+                    if let Ok(mut sock) = self.socket.lock()
+                        && let Some(stream) = sock.take()
+                    {
+                        let _ = stream.shutdown(Shutdown::Both);
+                    }
                     let next = {
                         let mut credentials = super::lock(&self.creation, "Creation state")?;
                         let next = login.fresh_admission(&credentials, false);
@@ -155,12 +245,12 @@ impl Worker {
                         self.active()?;
                         thread::sleep(Duration::from_millis(100));
                     }
-                    return self.run(reference, next);
+                    return self.run(next);
                 }
                 Err(error) => return Err(error),
             };
             if packet::word(&packet, 2)? == 1004 && entry.is_none() {
-                let talk = crate::creation::Talk::decode(&packet)?;
+                let talk = crate::creation::Talk::decode_with(&packet, self.encoding)?;
                 if talk.system() && [2100, 2101].contains(&talk.channel) {
                     let mut creation = super::lock(&self.creation, "Creation state")?;
                     if talk.channel == 2101
@@ -187,9 +277,12 @@ impl Worker {
                                 .try_send(Event::CreationAccepted)
                                 .map_err(|_| "Session event queue unavailable")?;
                             self.output.borrow_mut().take();
-                            let _ = game.shutdown(Shutdown::Both);
-                            drop(game);
-                            return self.run(reference, next);
+                            if let Ok(mut sock) = self.socket.lock()
+                                && let Some(stream) = sock.take()
+                            {
+                                let _ = stream.shutdown(Shutdown::Both);
+                            }
+                            return self.run(next);
                         } else {
                             self.sender
                                 .try_send(Event::CreationRejected(talk.message))
@@ -203,14 +296,17 @@ impl Worker {
                 super::lock(&self.telemetry, "Telemetry")?.time(&packet, Instant::now())?;
             } else if packet::word(&packet, 2)? == 1012 {
                 if let Some(character) = &character_info {
-                    let (name_gbk, _, _) = encoding_rs::GBK.encode(&character.name);
+                    let name_bytes: std::borrow::Cow<'_, [u8]> = match self.encoding {
+                        TextEncoding::Gbk => encoding_rs::GBK.encode(&character.name).0,
+                        TextEncoding::Utf8 => std::borrow::Cow::Borrowed(character.name.as_bytes()),
+                    };
                     let mut junk = [0_u8; 16];
                     random(&mut junk)?;
                     let client_ms = self.timestamp().wrapping_add(1000).max(1);
                     let reply = crate::telemetry::tick_reply(
                         &packet,
                         character.identity,
-                        &name_gbk,
+                        &name_bytes,
                         client_ms,
                         junk,
                     )?;
@@ -219,7 +315,7 @@ impl Worker {
             } else if matches!(packet::word(&packet, 2)?, 1111 | 2050 | 2051) {
                 super::lock(&self.state, "Character state")?.communication(&packet)?;
             } else if packet::word(&packet, 2)? == 1004 {
-                let mut talk = crate::creation::Talk::decode(&packet)?;
+                let mut talk = crate::creation::Talk::decode_with(&packet, self.encoding)?;
                 talk.message = talk.message.replace('~', " ");
                 if talk.channel == 2104 {
                     let mut state = super::lock(&self.state, "Character state")?;
@@ -237,7 +333,7 @@ impl Worker {
                 if entry.is_some() {
                     return Err("Duplicate initial character data".into());
                 }
-                let character = packet::user_info(&packet)?;
+                let character = packet::user_info_with(&packet, self.encoding)?;
                 super::lock(&self.state, "Character state")?.initialize(character.clone())?;
                 let identity = character.identity;
                 super::lock(&self.entities, "Entity state")?.set_local_identity(identity);

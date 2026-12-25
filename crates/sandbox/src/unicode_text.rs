@@ -39,7 +39,7 @@ pub fn enable(assets: &std::path::Path) -> crate::assets::Result<()> {
         let _ = EMOJI_FONT.set(bytes);
     } else {
         eprintln!(
-            "Experimental Unicode uses system emoji fallback; prepare assets/fonts with scripts/windows/unicode-fonts.ps1 or scripts/linux/unicode-fonts.sh for consistent flags/emoji."
+            "Modern mode uses system emoji fallback; prepare assets/fonts with scripts/windows/unicode-fonts.ps1 or scripts/linux/unicode-fonts.sh for consistent flags/emoji."
         );
     }
     ENABLED.store(true, Ordering::Relaxed);
@@ -283,7 +283,7 @@ fn bundled_chat_font_covers_english_arabic_and_mixed_runs() {
 
 pub fn export(directory: &std::path::Path) -> crate::assets::Result<()> {
     if !enabled() {
-        return Err("--check-unicode requires --experimental-unicode".into());
+        return Err("--check-unicode requires --modern".into());
     }
     std::fs::create_dir(directory)?;
     let mut image = RgbaImage::from_pixel(1000, 300, Rgba([25, 35, 45, 255]));

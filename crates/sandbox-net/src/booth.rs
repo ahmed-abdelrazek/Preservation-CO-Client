@@ -4,8 +4,16 @@ use crate::{Result, packet};
 pub const LOCK_WARNING: &str = "This equipment is locked. It can’t be sold in the booth.";
 pub const MAX_BOOTH_ITEMS: usize = 20;
 pub fn validate_hawk(text: &str) -> Result<()> {
-    if text.trim().is_empty() || crate::creation::chat_bytes(text)?.len() > 64 {
-        return Err("Enter a hawk message of 1 to 64 encoded bytes.".into());
+    validate_hawk_with(text, crate::profile::TextEncoding::Gbk)
+}
+pub fn validate_hawk_with(text: &str, encoding: crate::profile::TextEncoding) -> Result<()> {
+    let max_bytes = match encoding {
+        crate::profile::TextEncoding::Gbk => 64,
+        crate::profile::TextEncoding::Utf8 => 192,
+    };
+    if text.trim().is_empty() || crate::creation::chat_bytes_with(text, encoding)?.len() > max_bytes
+    {
+        return Err(format!("Enter a hawk message of 1 to {max_bytes} encoded bytes.").into());
     }
     Ok(())
 }

@@ -3,13 +3,13 @@ use crate::{
     Result,
     crypto::{self, AccountCipher, Cfb},
     packet,
+    profile::{Endpoint, Profile, TextEncoding, TlsConfig},
 };
 use num_bigint::BigUint;
 use std::{
     cell::RefCell,
     io::{Read, Write},
-    net::{IpAddr, Shutdown, SocketAddr, TcpStream},
-    path::PathBuf,
+    net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -71,8 +71,9 @@ impl Phase {
 }
 
 pub struct Login {
-    pub target: SocketAddr,
-    pub game_override: Option<SocketAddr>,
+    pub target: Endpoint,
+    pub game_override: Option<Endpoint>,
+    pub profile: Profile,
     packet: [u8; 52],
     creation: Option<crate::creation::Credentials>,
     realm: [u8; 16],
@@ -92,15 +93,52 @@ impl Login {
         account: &str,
         password: &str,
     ) -> Result<Self> {
-        let account = packet::legacy(account)?;
-        let mut password = packet::legacy(password)?;
-        let realm = packet::legacy(realm)?;
-        if account.is_empty()
-            || password.is_empty()
-            || realm.is_empty()
-            || target.port() == 0
-            || game_override.is_some_and(|a| a.port() == 0)
+        Self::build(
+            Endpoint::from(target),
+            game_override.map(Endpoint::from),
+            Profile::Legacy,
+            realm,
+            account,
+            password,
+        )
+    }
+
+    pub fn modern(
+        target: Endpoint,
+        game_override: Option<Endpoint>,
+        tls: TlsConfig,
+        realm: &str,
+        account: &str,
+        password: &str,
+    ) -> Result<Self> {
+        Self::build(
+            target,
+            game_override,
+            Profile::Modern(tls),
+            realm,
+            account,
+            password,
+        )
+    }
+
+    fn build(
+        target: Endpoint,
+        game_override: Option<Endpoint>,
+        profile: Profile,
+        realm: &str,
+        account: &str,
+        password: &str,
+    ) -> Result<Self> {
+        if !profile.is_websocket()
+            && (target.path.is_some() || game_override.as_ref().is_some_and(|e| e.path.is_some()))
         {
+            return Err("Endpoint paths require --modern --websocket".into());
+        }
+        let encoding = profile.text_encoding();
+        let account = packet::encode_short(account, 15, encoding)?;
+        let mut password = packet::encode_short(password, 15, encoding)?;
+        let realm = packet::encode_short(realm, 15, encoding)?;
+        if account.is_empty() || password.is_empty() || realm.is_empty() {
             crypto::wipe_bytes(&mut password);
             return Err("Enter an account/password and a valid server endpoint".into());
         }
@@ -111,7 +149,11 @@ impl Login {
         bytes[..2].copy_from_slice(&52_u16.to_le_bytes());
         bytes[2..4].copy_from_slice(&1051_u16.to_le_bytes());
         bytes[4..4 + account.len()].copy_from_slice(&account);
-        bytes[20..36].copy_from_slice(&crypto::rc5_encrypt(crypto::PASSWORD_KEY, secret));
+        if profile.is_modern() {
+            bytes[20..36].copy_from_slice(&secret);
+        } else {
+            bytes[20..36].copy_from_slice(&crypto::rc5_encrypt(crypto::PASSWORD_KEY, secret));
+        }
         let mut creation = crate::creation::Credentials {
             password: secret,
             ..Default::default()
@@ -124,6 +166,7 @@ impl Login {
         Ok(Self {
             target,
             game_override,
+            profile,
             packet: bytes,
             creation: Some(creation),
             realm: realm_field,
@@ -143,14 +186,19 @@ impl Login {
         packet[..2].copy_from_slice(&52_u16.to_le_bytes());
         packet[2..4].copy_from_slice(&1051_u16.to_le_bytes());
         packet[4..20].copy_from_slice(&credentials.account);
-        packet[20..36].copy_from_slice(&crypto::rc5_encrypt(
-            crypto::PASSWORD_KEY,
-            credentials.password,
-        ));
+        if self.profile.is_modern() {
+            packet[20..36].copy_from_slice(&credentials.password);
+        } else {
+            packet[20..36].copy_from_slice(&crypto::rc5_encrypt(
+                crypto::PASSWORD_KEY,
+                credentials.password,
+            ));
+        }
         packet[36..52].copy_from_slice(&self.realm);
         Self {
-            target: self.target,
-            game_override: self.game_override,
+            target: self.target.clone(),
+            game_override: self.game_override.clone(),
+            profile: self.profile.clone(),
             packet,
             creation: Some(crate::creation::Credentials {
                 account: credentials.account,
@@ -195,6 +243,7 @@ pub(super) fn lock<'a, T>(
 }
 
 pub struct Session {
+    encoding: TextEncoding,
     repeat: Arc<Mutex<Option<crate::combat::Repeat>>>,
     telemetry: Arc<Mutex<crate::telemetry::Telemetry>>,
     state: Arc<Mutex<crate::state::State>>,
@@ -214,6 +263,7 @@ pub struct Session {
     grid: WalkGrid,
 }
 struct Worker {
+    encoding: TextEncoding,
     repeat: Arc<Mutex<Option<crate::combat::Repeat>>>,
     telemetry: Arc<Mutex<crate::telemetry::Telemetry>>,
     state: Arc<Mutex<crate::state::State>>,
@@ -234,9 +284,51 @@ struct Worker {
     output: RefCell<Option<Output>>,
     portal_deadline: RefCell<Option<Instant>>,
 }
+enum ModernStream {
+    RawTls(rustls::StreamOwned<rustls::ClientConnection, TcpStream>),
+    WebSocket(crate::websocket::WsStream<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+impl ModernStream {
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Self::RawTls(s) => s.get_ref(),
+            Self::WebSocket(ws) => ws.get_ref().get_ref(),
+        }
+    }
+}
+impl Read for ModernStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::RawTls(s) => s.read(buf),
+            Self::WebSocket(ws) => ws.read(buf),
+        }
+    }
+}
+impl Write for ModernStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::RawTls(s) => s.write(buf),
+            Self::WebSocket(ws) => ws.write(buf),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::RawTls(s) => s.flush(),
+            Self::WebSocket(ws) => ws.flush(),
+        }
+    }
+}
+
+enum GameTransport {
+    Legacy {
+        stream: TcpStream,
+        rx: Box<Cfb>,
+        tx: Box<Cfb>,
+    },
+    Modern(Box<ModernStream>),
+}
 struct Output {
-    stream: TcpStream,
-    cipher: Cfb,
+    transport: GameTransport,
     started: Instant,
 }
 fn cancel_attacks(repeat: &Mutex<Option<crate::combat::Repeat>>, commands: &Commands) {
@@ -318,6 +410,14 @@ fn redirect_address(ip: IpAddr) -> Result<SocketAddr> {
     Ok(SocketAddr::new(ip, 5816))
 }
 
+fn redirect_endpoint(raw: &[u8]) -> Result<Endpoint> {
+    let host = std::str::from_utf8(raw)?;
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(Endpoint::from(redirect_address(ip)?));
+    }
+    Endpoint::new(host, 5816)
+}
+
 /// Key material that is overwritten when dropped, including on error paths.
 struct Wiped(Vec<u8>);
 impl std::ops::Deref for Wiped {
@@ -356,7 +456,7 @@ fn exchange(greeting: &packet::Greeting) -> Result<(String, Wiped)> {
     }
     Ok((public, key))
 }
-fn random(bytes: &mut [u8]) -> Result<()> {
+pub(crate) fn random(bytes: &mut [u8]) -> Result<()> {
     #[cfg(windows)]
     {
         #[link(name = "advapi32")]

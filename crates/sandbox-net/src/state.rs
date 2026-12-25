@@ -194,6 +194,7 @@ impl StatusIcon {
 const LUCKY_FLAGS: u64 = 0xC000_0000;
 #[derive(Default)]
 pub struct State {
+    pub(crate) encoding: crate::profile::TextEncoding,
     pub(crate) training: crate::session::training::Training,
     scores_updated: Option<std::time::Instant>,
     team_scan: Option<std::time::Instant>,

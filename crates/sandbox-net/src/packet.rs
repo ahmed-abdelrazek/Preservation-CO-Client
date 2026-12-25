@@ -1,15 +1,30 @@
 //! Bounded native wire fields; no UI or socket ownership.
 use crate::Result;
+use crate::profile::TextEncoding;
 use encoding_rs::GBK;
 
 pub const EMBEDDED_P: &str = "E7A69EBDF105F2A6BBDEAD7E798F76A209AD73FB466431E2E7352ED262F8C558F10BEFEA977DE9E21DCEE9B04D245F300ECCBBA03E72630556D011023F9E857F";
 pub const NATIVE_P: &str = "C87E3BD3B770698EFC62DFD3EA5D80814E07301A564B2271410A349574866DC69EE44E523E85BA371CC5772C97B202B519638962E2EF8CAB127F866929845B43";
-pub fn legacy(text: &str) -> Result<Vec<u8>> {
-    let (bytes, _, failed) = GBK.encode(text);
-    if failed || bytes.len() > 15 || bytes.iter().any(|b| *b == 0 || *b < 32) {
-        return Err("Account, password and realm must fit 15 original-client bytes".into());
+pub fn encode_short(text: &str, max_bytes: usize, encoding: TextEncoding) -> Result<Vec<u8>> {
+    match encoding {
+        TextEncoding::Gbk => {
+            let (bytes, _, failed) = GBK.encode(text);
+            if failed || bytes.len() > max_bytes || bytes.iter().any(|b| *b == 0 || *b < 32) {
+                return Err("Text exceeds original byte limit or encoding".into());
+            }
+            Ok(bytes.into_owned())
+        }
+        TextEncoding::Utf8 => {
+            let bytes = text.as_bytes();
+            if bytes.len() > max_bytes || text.chars().any(char::is_control) {
+                return Err("Text exceeds UTF-8 byte limit or contains control characters".into());
+            }
+            Ok(bytes.to_vec())
+        }
     }
-    Ok(bytes.into_owned())
+}
+pub fn legacy(text: &str) -> Result<Vec<u8>> {
+    encode_short(text, 15, TextEncoding::Gbk)
 }
 pub fn word(bytes: &[u8], offset: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(
@@ -36,10 +51,19 @@ pub fn fixed(bytes: &[u8], offset: usize) -> Result<&[u8]> {
         .position(|b| *b == 0)
         .ok_or("Unterminated fixed text")?])
 }
+pub fn decode_text(bytes: &[u8], encoding: TextEncoding) -> Result<String> {
+    match encoding {
+        TextEncoding::Gbk => GBK
+            .decode_without_bom_handling_and_without_replacement(bytes)
+            .map(|s| s.into_owned())
+            .ok_or("Invalid original text encoding".into()),
+        TextEncoding::Utf8 => std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| "Invalid UTF-8 wire text".into()),
+    }
+}
 pub fn text(bytes: &[u8]) -> Result<String> {
-    GBK.decode_without_bom_handling_and_without_replacement(bytes)
-        .map(|s| s.into_owned())
-        .ok_or("Invalid original text encoding".into())
+    decode_text(bytes, TextEncoding::Gbk)
 }
 pub fn frame(bytes: &[u8], footer: &[u8; 8]) -> Result<Option<usize>> {
     if bytes.len() < 4 {
@@ -266,6 +290,10 @@ impl NpcInfo {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::decode_with(bytes, TextEncoding::Gbk)
+    }
+
+    pub fn decode_with(bytes: &[u8], encoding: TextEncoding) -> Result<Self> {
         // The in-view 2030 and the entry 1109 use the same booth fields,
         // but the latter has two additional u32s after identity (0x484083).
         let kind = word(bytes, 2)?;
@@ -290,7 +318,7 @@ impl NpcInfo {
                 if raw.contains(&0) {
                     return Err("Embedded NUL in NPC name".into());
                 }
-                Some(text(raw)?)
+                Some(decode_text(raw, encoding)?)
             }
             _ => return Err("Invalid native NPC name layout".into()),
         };
@@ -381,8 +409,19 @@ pub struct WorldLocation {
     pub facing: u16,
 }
 pub fn user_info(bytes: &[u8]) -> Result<UserInfo> {
+    user_info_with(bytes, TextEncoding::Gbk)
+}
+pub fn user_info_with(bytes: &[u8], encoding: TextEncoding) -> Result<UserInfo> {
+    let max_len = match encoding {
+        TextEncoding::Gbk => 104,
+        TextEncoding::Utf8 => 1024,
+    };
+    let max_name = match encoding {
+        TextEncoding::Gbk => 15,
+        TextEncoding::Utf8 => 63,
+    };
     sized(bytes, 1006, 74)?;
-    if bytes.len() > 104 || bytes[71] != 2 {
+    if bytes.len() > max_len || bytes[71] != 2 {
         return Err("Invalid user-info string layout".into());
     }
     let mut offset = 72;
@@ -393,10 +432,10 @@ pub fn user_info(bytes: &[u8]) -> Result<UserInfo> {
         let value = bytes
             .get(offset..offset + count)
             .ok_or("Truncated user name")?;
-        if count > 15 || value.contains(&0) {
+        if count > max_name || value.contains(&0) {
             return Err("Invalid original name bound".into());
         }
-        names.push(text(value)?);
+        names.push(decode_text(value, encoding)?);
         offset += count;
     }
     if offset != bytes.len() {

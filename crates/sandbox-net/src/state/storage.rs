@@ -88,12 +88,14 @@ impl State {
                 }
             }
             3 => {
-                if let Some(item) = self.items.remove(&action.identity) {
+                if self
+                    .items
+                    .get(&action.identity)
+                    .is_some_and(|item| item.slot == 0)
+                {
+                    self.items.remove(&action.identity);
                     self.unlocking.remove(&action.identity);
                     self.revision = self.revision.wrapping_add(1);
-                    if [1, 3, 4, 5, 9].contains(&item.slot) {
-                        self.appearance_revision = self.appearance_revision.wrapping_add(1);
-                    }
                 }
             }
             5 | 6 => {

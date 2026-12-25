@@ -754,6 +754,12 @@ fn item_acknowledgements_use_native_slots_and_durability_contexts() {
         (0, 1, revision)
     );
     s.item_action(action(102, 0, 3)).unwrap();
+    // Native 1009/3 (0x4bc08c -> 0x4b0a1c) only deletes bag items (slot == 0);
+    // equipped items ignore 1009/3 and are only removed by 1009/18.
+    let before_rev = (s.revision, s.appearance_revision);
+    s.item_action(action(100, 0, 3)).unwrap();
+    assert_eq!((s.revision, s.appearance_revision), before_rev);
+    assert_eq!(s.items[&100].slot, 4);
     s.item_action(action(100, 4, 18)).unwrap();
     assert!(!s.items.contains_key(&100));
     s.item_action(action(101, 0, 3)).unwrap();

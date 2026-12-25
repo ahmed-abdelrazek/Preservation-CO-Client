@@ -192,7 +192,7 @@ impl View {
             }
             Action::BoothHawkSubmit => {
                 let text = self.social_ui.booth_hawk_input.trim().to_owned();
-                if let Err(e) = sandbox_net::booth::validate_hawk(&text) {
+                if let Err(e) = sandbox_net::booth::validate_hawk_with(&text, self.text_encoding) {
                     self.social_ui.active_input = Some(SocialTextField::BoothHawk);
                     return Command::Notice(e.to_string());
                 }

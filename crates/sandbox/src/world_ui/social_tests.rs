@@ -3,6 +3,35 @@ use super::*;
 use crate::enums::world_ui::TargetPick;
 
 #[test]
+fn booth_hawk_uses_the_active_wire_encoding() {
+    use sandbox_net::profile::TextEncoding;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets, std::env::temp_dir().join("hawk_encoding.ini")).unwrap();
+    for (encoding, message, accepted) in [
+        (TextEncoding::Gbk, "a".repeat(64), true),
+        (TextEncoding::Gbk, "卖".repeat(33), false),
+        (TextEncoding::Gbk, "مرحبا🌟".into(), false),
+        (TextEncoding::Utf8, "مرحبا🌟".into(), true),
+        (TextEncoding::Utf8, "卖".repeat(64), true),
+        (TextEncoding::Utf8, "🌟".repeat(49), false),
+    ] {
+        view.text_encoding = encoding;
+        view.social_ui.booth_hawk_input = message.clone();
+        let result = view.handle_social_action(Action::BoothHawkSubmit);
+        if accepted {
+            assert!(
+                matches!(result, Command::SendChat { channel: 2104, message: sent, .. } if sent == message)
+            );
+        } else {
+            assert!(matches!(result, Command::Notice(_)));
+        }
+    }
+}
+
+#[test]
 fn footer_social_buttons_select_channels_manage_names_and_confirm_broadcasts() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     let Ok(mut assets) = Assets::open(&root) else {

@@ -225,6 +225,7 @@ pub struct View {
     pub screen_move: bool,
     notices: NoticeState,
     pub social_ui: social_panels::SocialUiState,
+    pub text_encoding: sandbox_net::profile::TextEncoding,
     pub craft_ui: crafting::CraftUiState,
     shop_page: usize,
     repair: bool,

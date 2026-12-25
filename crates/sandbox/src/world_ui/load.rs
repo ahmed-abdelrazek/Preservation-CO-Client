@@ -298,6 +298,7 @@ impl View {
             status_tick: 0,
             status_epoch: std::time::Instant::now(),
             social_ui: Default::default(),
+            text_encoding: Default::default(),
             craft_ui: super::crafting::CraftUiState {
                 fuse_table,
                 ..Default::default()

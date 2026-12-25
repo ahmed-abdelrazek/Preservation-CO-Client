@@ -469,6 +469,7 @@ pub(crate) fn run() -> Result<()> {
         autorun_end: None,
         region_tracker,
     };
+    app.world_ui.text_encoding = app.front.profile.text_encoding();
     if check {
         return app.check_preview_combat();
     }

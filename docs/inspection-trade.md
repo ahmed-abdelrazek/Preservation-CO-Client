@@ -399,6 +399,12 @@ and the random check before the speech call show local replay. The
 rewrite uses six seconds visible and fourteen seconds hidden as an estimate,
 with ordinary speech taking priority. No periodic chat packets are sent.
 The store branch returns without broadcasting to existing viewers.
+
+The booth editor and the session validate the same trimmed advertisement
+using the selected wire profile. Legacy keeps the original 64-byte GBK
+limit. The optional modern profile allows 192 UTF-8 bytes on channel 2104.
+This is a client extension for compatible servers. The editor retains its
+64-character limit in both profiles.
 In MsgServer 0x45d64a, action 115 looks up the seller by player ID
 at wire 12 and calls 0x439d9e. This returns a nonempty 2104 message
 only to the requesting viewer. The worker pairs nearby seller tiles

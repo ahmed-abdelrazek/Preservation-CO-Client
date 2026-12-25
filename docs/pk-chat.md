@@ -109,7 +109,9 @@ an open pending tab on delivery or rank receipt. Only a new received
 2500 message ID starts the one-shot Pigeon effect. 3DEffect.ini maps
 9105–9107 to C3 and DDS files under c3/effect/other/Pigeon. The shared
 renderer samples two mesh and two particle layers at the authored 45 ms
-interval over 2.925 seconds. The anchor relative to the slider is estimated.
+interval over 2.925 seconds. Conquer.exe `0x455d84` draws it at (text left,
+text top − 20), at 100%
+([screen effects](actors-combat.md#effects-placed-on-the-screen-december-25)).
 The silent review of the owner's 231353 recording shows the flight and
 sparks at 00:13–16 and the queue notice at 00:22.5.
 

@@ -10,6 +10,9 @@ subsystem.
 
 Primary docs: [actors-combat.md](actors-combat.md), [gem-effects.md](gem-effects.md)
 
+- Drop, impact, hit and death sounds follow the native type, weapon and action
+  tables ([audio evidence](actors-combat.md#drop-impact-hit-death-and-ko-audio-december-24)).
+  Never invent a clip or substitute another action.
 - **December 6 combat follow-up**: native pickup `280`, hit `320`, TME terrain
   sequences and status-driven Cyclone timing. Local pickup presentation starts
   after writing the request; never await a self-echo or use the floor item ID as

@@ -1603,9 +1603,9 @@ initializing a new character clears both clocks. Regressions cover both cases.
 MagicType identity/level, playback type, role/sound/TME dependencies and explicit
 renderer gaps. Playback 2 projectiles are now handled (see "Projectile spells" below); special handlers 98/99, intone presentation
 and unrecognized cast actions remain incomplete. Nonzero TME jitter uses stable
-per-cast sampling instead of native per-tick resampling; the reported Fast Blade
-and Scent Sword sequences have zero jitter. The audited catalog is not proof that
-every skill renders correctly online.
+per-cast sampling instead of native per-tick resampling; among the Fast Blade and
+Scent Sword sequences only one petal row of `swordrain8.tme` has jitter (200 ms).
+The audited catalog is not proof that every skill renders correctly online.
 
 Regression coverage includes camera edges/zoom picking, native status intervals,
 future-step pacing, TME field/offset decoding and persistent effect clock/clear.
@@ -3293,6 +3293,33 @@ The 1022 death result supplies no corpse landing tile. A synchronized capture
 of the original role's position at impact, the observer camera and the
 landing is needed to separate an origin difference from a travel difference.
 
+#### Resolved: an NPC closes the sixth cell (December 25)
+
+The difference is one cell, and the original's code and data explain it.
+Conquer.exe `97ccc327…`.
+
+- **Verified:** when an NPC enters view, `0x4c8f63` writes access 1 on the top
+  layer of cells around it. Both NPC handlers (`0x4e0390` for packet 2030,
+  `0x4e5fdb` for 1109) copy the NPC type into actor+`0x3cc`, which selects the
+  shape: types 1–7, 10 and 29 close a 3x3 block; 9, 15, 16 and 21–23 their own
+  cell; 14 (booth) five cells that turn with its facing (table `0x5360e8`);
+  others none. The knockback walk (`0x4d6b4e`, check `0x4b48a6`) reads that word.
+- **Verified:** map 1038 has `TheBeasts`, type 2, at (81,81) (`cq_dynanpc` 819 in
+  the lab's baseline database). Its block includes (80,82), so a flight from
+  (74,76) stops at (79,81), where both recordings show it.
+- The client now closes the same cells for knockback flights
+  (`npc::closes_cell`). `pheasant_knockback_matches_recorded_landings` checks
+  flight54 with that NPC in place.
+- **Not modelled:** other code reads the same access word, including movement
+  (for example `0x4a62f0` and `0x4dfc69`, not traced further), so the original
+  may also refuse steps next to NPCs; walking here is unchanged. Removing an NPC
+  natively writes 0 over its cells even where the map had 1. Spawns with an
+  identity of 100001–199999 close their own cell. The booth facing is taken
+  from the lookface's last digit (assumed).
+
+Raw output is in `private-validation/rea/2026-12-25-pheasant/`. The sections
+below are the earlier measurements that led here.
+
 #### Shadow measurement
 
 The shadow also ends about one diagonal step above the predicted location.
@@ -3493,9 +3520,8 @@ Measured geometry: five meshes, 1.023 s loop, about 718 px wide (x -369..349, y 
 around its anchor); with the offset its left end sits roughly 90 px right of the moving
 point and the strip runs off the right edge as the window shrinks.
 
-Gaps: that the section offsets are applied by the original's effect engine as pixels is
-inferred (460 is about half of the 924 px travel range, which fits a strip centred 460 px right
-of its left anchor), not read from the engine; the screen-to-world-to-screen snap of
+Gaps: the section offsets are added by the original's effect engine (Role3D `0x10007420`,
+[screen effects](#effects-placed-on-the-screen-december-25)); the screen-to-world-to-screen snap of
 0x48129c/0x481b65 (which could quantise the position to tiles) was not reproduced.
 The renderer submits the indicator after the HUD panels with scene zoom
 applied to its vertices as described above.
@@ -4087,3 +4113,360 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 - **Instant Same-Map Revive (`Conquer.exe 0x4a8294`, `0x4c06dd`, `0x4813e7`)**: Removed the artificial `world_transfer = true` / `revive_transfer_deadline` block in `Command::Revive`; `Event::World` now relocates in-place without a black screen whenever `self.map.id == world.location.map` (snapping back to `portrait_character` human form when `!is_ghost`). Only cross-map revives/teleports enter the `"Connecting to the server... Please wait..."` transfer screen.
 - **Guild Name Resolution (`Conquer.exe 0x4e6c39` -> `0x4c9f53` -> `0x4c9da6`; `MsgServer.exe 0x481491 case 6` -> `0x47620d`)**: `State::guild` (`sandbox-net/src/state.rs`) caches resolved guild names (`guild_names`, bounded 256) and returns `Some(guild_id)` when `1106` arrives with an unknown name so `worker.rs` sends `1107` action `6` (`QUERY_SYN_NAME`). `worker.rs` now handles `1015` subtypes `3 | 21 | 22` (`NAMEACT_SYNDICATE` / ally / enemy) via `RoleEffect::decode` and updates `State::guild_name`, while `app/network.rs` calls `Renderer::reset_label()` (`@label` cache invalidation) whenever `character.guild` or `character.guild_rank` changes (`guild_1106_requests_1107_query_and_caches_1015_syndicate_name`).
 - **Trojan Cyclone (`0x800000`) Attack Speed Consistency (`Conquer.exe 0x4a3891`, `0x4b4b5f`; `MsgServer.exe 0x41e013`)**: `Conquer.exe 0x4a3891` + `0x4b4b5f` accelerate attack actions `401..404, 470, 520, 620` to `2/3` interval under Cyclone (`0x800000`) while `903` magic casts remain unscaled, and `MsgServer.exe` still enforces `cq_magictype.delay_ms` (e.g. `600 ms` on FastBlade `1045` / ScentSword `1046`). `actors::Scene::hero_combat_pose` (`actors.rs`, `renderer/frame.rs`) prevents passive `401` weapon-skill procs (`1105` for Phoenix `5030`, Rage `7020`, etc.) from restarting an active `AttackStarted` swing from `0`, aligns `403` weapon-skill procs (`WideStrike 1250`, `Boreas 5050`, `Snow 5010`) onto the `AttackStarted` Cyclone clock (`cyclone_weapon_procs_do_not_restart_or_extend_hero_swing`), and `Repeat::due_with` (`combat.rs`, `worker.rs`) immediately shortens pending auto-attack deadlines if `0x800000` activates mid-chain (`repeated_attack_deadline_never_bursts_after_a_stall`).
+
+## Drop, impact, hit, death and KO audio (December 24)
+
+REA 7.2.0 static analysis, hashes rechecked: Conquer.exe `97ccc3276d46`,
+GameData.dll `f9201b407c2b`, RoleView.dll `bc675ae6f15b`; raw output in ignored
+`private-validation/rea/`. No live session, listening or visual comparison has
+been run for this section.
+
+### Floor-item drops (Conquer 0x4dcfac, 1101 action 1)
+
+The clip depends on the item type only. Quality does not change it.
+
+| Condition, in order | Clip |
+| --- | --- |
+| 1090000..1091019 (silver piles) | `dropMed.wav` |
+| 1091020 (largest pile) | `dropMoney.wav` |
+| 1088000, 1088001, 1088002 | `bell.wav` |
+| Equipment position (0x4b2a3b) 4 or 5, weapons | `dropequip.wav` |
+| Position 1-3 or 6-8 | `dropequip1.wav` |
+| Position 0 (sort 10), bucket (0x4b2afb) 0 or 10000 | `DropMedicine.wav` |
+| Position 0, bucket 30000 | `DropBook.wav` |
+| Anything else, including gems and garments | `DropItem.wav` |
+
+MsgServer.exe `38c676e1db7e` (file offset 0x878cc) picks the pile type from the
+amount (<=10, <=100, <=1000, <=2000, <=5000, more), so only more than 5000 silver
+plays `dropMoney.wav`. This was read from instruction bytes, not decompiled.
+`dropGem.wav` ships with the client but Conquer.exe never names it.
+
+Native playback is `DXPlaySound(path, x, y, 2000, 0, 100)` and only if
+0x481845(x, y, 2) finds the cell on screen or two cells outside it.
+**Compatibility choice:** the rewrite uses its existing 19-tile gain curve
+instead of the screen test and the 2000 range.
+
+### Action sounds (RoleView 0x10002289, GameData 0x100020c3)
+
+Every non-idle action change of any visible role plays ActionSound at range 3000.
+The key is `body.weapon.action`, then `body.999.action`. No other action is
+substituted. Consequences:
+
+- Players hit (`320`) play `bruise01`-`04`. Creatures map `320` to `none`.
+- A death plays the clip actually chosen by 0x4d68c6 (`330/332/334/336`) or the
+  knockback flight (`340`-`346`, `370`). Creature knockbacks use `blk_monster*`.
+- Player bodies map only `330`, so a player falling with `332/334/336` is silent
+  in the original data. The rewrite matches this.
+
+### Melee impact (Conquer 0x4be685, WeaponEffect.ini)
+
+RoleData slot `+0x7c` (GameData 0x10004213) returns the record; slot `+0x78` is
+the `ActionDelay.ini` record. The key (0x4b52f7) is the attacker's weapon action,
+plus `BodyType * 1000` from Monster.dat for a creature target. All shipped keys
+are below 1000. All 418 entries in the supplied `Monster.dat` have `BodyType=0`,
+so every creature gets the attacker's spark and clip.
+
+| Event, target not the hero | Pair | Delay (default 200 ms) |
+| --- | --- | --- |
+| 1022 kind 2, value > 0 | `HitEffect`, `HitSound` | `WoundDelay` |
+| 1022 kind 2, value 0 | `BlkEffect`, `BlkSound` | `BlockDelay` |
+| 1022 kind 14, id below 1000000 | `BlkEffect`, `BlkSound` | `DieDelay` |
+
+Blows on the hero and arrows (kind 25) have neither. The shipped `Hit` and `Blk`
+values are identical. **Inference:** the weapon code from role-view slot `+0x28`
+equals the ActionSound weapon action the rewrite computes from held items.
+
+### XP kill milestone (Conquer 0x4dc44b)
+
+`KOflash.wav` plays without position when the displayed count is set to exactly
+20, 50 or a multiple of 100. **Hypothesis:** this counter object is the XP KO
+counter; the rewrite uses `xp_ko_count`. The other call site (0x4dc57e, reached
+from 0x4bc622) belongs to a gem-enchant result message and is not implemented.
+
+## Interface, item, weather and firework sounds (December 24)
+
+Static REA analysis of the same frozen `Conquer.exe` (`97ccc3276d46…`) and
+`NDSound.dll` (`9e5bb8fcac74…`). `DXPlaySound` takes path, x, y, range, loop and
+volume; loop `-1` repeats. Nothing here was checked by ear or in a live session.
+
+### Interface and item cues (verified)
+
+| Clip | Native trigger | Address |
+| --- | --- | --- |
+| `AddPoint.wav` | every attribute "+" click, instead of `BtnClick` | 0x44e555, 0x44e5f6, 0x44e697, 0x44e738 |
+| `ChangePage.wav` | shop previous/next page buttons | 0x43e49f, 0x43e526 |
+| `error.wav` | potion refused because its pool is full (HP, else mana) | 0x4b108b |
+| `Open.wav` | training "Start" offer shown | 0x41e17c |
+| `window_close.wav` | either training window hidden | 0x41e17c, 0x444dd6 |
+| `Equip.wav` | equipping into positions 1–8, from the bag or a carried item | 0x474d34, 0x44cb46 |
+| `Unequip.wav` | double-click on an equipment slot | 0x44d4a2 – 0x44d7e4 |
+| `Sell.wav` | sell confirmation click | 0x473444, 0x474418 |
+| `Fix.wav` | repair confirmation click, before any check | 0x472d1b |
+
+The item cues play on the click, not on the server's `1009` reply, so the rewrite
+plays them when it sends the request. Compatibility choices: the rewrite stays
+silent when its own checks stop a request (native `Fix.wav` does not), and keeps
+its existing potion rule, which refuses when either restored pool is full.
+
+`Open.wav`, `window_close.wav`, `leaf.wav` and `worm.wav` are named by the
+executable but are not in the supplied install, loose or in `data.wdf`/`c3.wdf`,
+so the original is silent for them as well. The rewrite keeps the triggers and
+plays them if an install provides the files.
+
+### Gem enchant and fireworks (`1009` replies)
+
+- Action 28 (HP enchant), item found in the bag: the reply dispatcher 0x4bc08c
+  shows the value and calls 0x4dc57e, the second `KOflash.wav` site (verified).
+- Action 26: fireworks, described below (verified).
+
+### Fireworks (December 24)
+
+**Verified** (static, `Conquer.exe` `97ccc3276d46…`):
+
+- The dispatcher 0x4bc08c calls 0x498b92 three times, which reaches 0x496e11 and
+  queues one burst each.
+
+  | Burst | Radius | Delay ms |
+  | --- | --- | --- |
+  | 1 | `rand%160+260` | 0 |
+  | 2 | `rand%120+260` | `rand%300+700` |
+  | 3 | `rand%300+200` | `rand%600+1000` |
+
+  Radius is clamped to 5–400 and the colour is `rand%5+1`, naming `YinFa1`–`YinFa5`
+  in `ani/weather.ani` (nine 16×16 DXT3 frames each, all in `data.wdf`).
+- Each centre is picked on screen (`width/2 - 100 + rand%200`,
+  `height/2 - rand%200`) and converted to map coordinates at launch (0x48129c), so
+  a burst stays put while the camera moves.
+- The client runs a frame at most every 25 ms (near 0x468d1d), and every sprite
+  moves once per frame.
+- 0x496f15: once the delay has passed, the first frame plays `firework1.wav` and
+  adds rings of target points at `r/4` and `r/12`; the next three frames add
+  `r/2`, `2r/3` and `r`. A ring is an ellipse two thirds as tall as it is wide,
+  sampled every 4, 6 (`r` over 300) or 8 (`r` over 500) pixels and mirrored
+  vertically. A burst has at most 1024 sprites.
+- 0x496a41 / 0x496acc: each sprite starts 200 px below the centre and climbs in
+  frame 0, then takes `r/28+2` steps out to its target under a gravity term while
+  its frame advances (up to 7), then falls in frame 8 and fades. The burst and
+  fall stages draw a second copy 10 px down and right.
+
+**Hypothesis:** the draw-call flag (1 while climbing and bursting, 0 while
+falling) has an unknown meaning; the draw position is taken as the sprite's
+top-left corner.
+
+**Compatibility:** the rewrite alpha-blends every sprite, derives the random
+values from the reply's sequence number, steps on its own 25 ms timeline, uses
+its logical viewport as the screen size and applies the scene zoom. A burst that
+could not start within a second of being due is skipped.
+
+**Not checked:** side-by-side comparison with the original, or a live server
+reply in the running client.
+
+### Weather loops (`1016`)
+
+0x4e7814 rejects intensity outside 0–1022 and direction outside 0–359, then turns
+the packet type into an effect number. The renderer's mapping already agreed.
+
+| Packet type | Effect | Loop | Native volume |
+| --- | --- | --- | --- |
+| 2 | 1 rain | `rain.wav` | ramps to intensity×300/512, 55–140 |
+| 3 | 2 snow | `sand.wav` | ramps to intensity×400/200, 20–120 |
+| 5 | appearance+3 (3–10) | `leaf.wav` | ramps to intensity×300/200, 20–120 |
+| 4 | 13 | `sand.wav` | 20 |
+| 7, 8 | appearance+10, appearance+14 | by effect number; 14 and 18 are `sand.wav` | 50 |
+| 9 | 18 | `sand.wav` | 50 |
+| 10 | 19 | `worm.wav` | 30 |
+| 1, 6, 11 and others | none or silent | — | — |
+
+Loops close when the weather clears or changes type. NDSound (0x10001ed0)
+attenuates 0.5 dB per volume step below 100 and clamps higher values to full.
+
+The loop follows the live particle count of the drawn weather (below), so it
+ramps up and down with the picture. Rain, snow and leaves do this natively.
+Effects 13 and 19 change the volume of a clip that is not playing, so they keep
+their starting level, as here. The fliers (effects 14 and 18) start their loop
+at 50 (`0x49a5db`); each time their count then moves, after a second packet or
+while thinning out, `0x49a773` sets it to twice the count, 30 to 120. The client
+does the same (December 25). The effects slider applies to the loop as described in
+[world-ui.md](world-ui.md#effects-volume-focus-and-output-device-december-24),
+with the 0.8 factor used for world cues.
+
+### Weather drawing (December 24)
+
+Static REA 7.2.0 and disassembly of Conquer.exe
+`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`. No original session was watched.
+
+**Verified: packet and lifetime.** 0x4e7814 accepts types 1–11 except 6,
+intensity 0–1022 and direction 0–359 (over 180 means negative). A rejected
+packet changes nothing. 0x498c0c starts an effect and drops the old one at once.
+The same effect again goes to 0x498e4b, which moves the particle count one at a
+time and rolls each particle's direction again. Intensity 0, or a type with no
+effect, thins the weather out (0x498fc4). Frames are at least 25 ms apart.
+Leaving a map releases every effect. Nothing clears it on death or revival.
+
+| Effect | Draws | Count | Placement |
+| --- | --- | --- | --- |
+| 1 rain | 1 px lines, then a `Ripple` or, on closed ground, `RippleWater` | 2–512 (under 2 starts at 20), from 4 | view; splashes on the map |
+| 2 snow | `Snow`, then it lies and fades | 1–512, from 4 | view; lying flakes on the map |
+| 13 sand | streaks, plus 2 px dots from intensity 170 | 100–512, from 10 | view |
+| 3–9 | `Leaf1`–`Leaf6` (8 and 9 share the last), then they lie | 5–200, from 1 | map |
+| 10 | `flying1`, falling and lying like leaves | 5–200, from 1 | map |
+| 11, 12 | nothing | — | — |
+| 14, 18 | `flying1`, `dandelion` | 2 until a second packet, at most 99 | map |
+| 19 | `firebug` | 4 until a second packet, at most 99 | map |
+| 15–17, 20 | nothing (20 is clouds; this install has no cloud art) | — | — |
+
+Native behaviour that looks like a fault, reproduced on purpose:
+
+- Sand at intensity 340 and over draws nothing, but still sounds.
+- Fireflies at 99 never thin out; only leaving the map ends them.
+- Half of the fliers have colour 0 and are never drawn.
+- Most rain drops fall far below the view before landing, so rain looks thinner
+  than its count, and most splashes are off screen.
+
+`weather.rs` and `weather/` hold the formulas. Randomness comes from a seeded
+generator, so the pattern does not match the original drop for drop.
+
+**Compatibility choices:** weather is scaled by the view zoom; a stall skips
+frames after eight; a zero-intensity packet for a different type thins the old
+weather instead of starting the new one; the coloured splash tint is a
+multiplication. **Hypotheses:** the size of the sand dots, and the tint method.
+**Checked:** unit tests for the families, ramps, limits, reset and rejected
+packets; every section frame decodes; headless PNG export
+(`WEATHER_PNG=<folder>`). **Not checked:** the running window, and comparison
+with the original client or a live server.
+
+### Line skill drawing: Fast Blade and Scent Sword (December 24)
+
+Static analysis only. Conquer.exe 97ccc327…, Role3D.dll 439322c2…, GameData.dll
+f9201b40…, RoleView.dll bc675ae6….
+
+Both skills are sort 14, playback 3. `MagicType` record+1444 names one sequence
+per level, read from the archives as `ini/tme/`: `windblade4`, `5`, `6`, `7-1`,
+`8` for Fast Blade and `swordrain4` to `8` for Scent Sword. Target effects are
+`zf2-e001` and `ballblast1`.
+
+**Verified, and already matched by this client:**
+
+- Direction is `0x4b47b8` (the raw sector of `0x481caa`), eight ways. It differs
+  from `direction_towards` only when the target is the caster's own cell.
+- Each row's effect is turned by `(-3 - direction) * 45 * 3.14/180` (`0x487333`).
+  `0x4912ea` hands that to Role3D (vtable +0x2c) as a turn about the vertical
+  axis. The draw (Role3D `0x10007420`) applies it and then the camera tilt,
+  -45 degrees from `ini/graphic.ini`. The effect's +X axis therefore points along
+  the attack in all eight directions.
+- Row offsets (`0x491b55`) are `trunc(step * |row X * 1/32|)` on both axes,
+  where `step` is the quantized direction of length 16 to 32 pixels. The row's Y
+  value is not used. The sequence is anchored at the caster.
+
+**Verified, and fixed:** size. Role3D starts every effect object at scale 1
+(`0x10006500`), the sequence and role-effect paths never change it, and
+GraphicData.dll defaults each part's `Scale%d` to 100 (no `3DEffect.ini` entry
+sets one). See [effect sizes](#effect-sizes-december-25).
+
+**Distance by level.** `MagicType` record+64 is 4, 5, 6, 7 and 8 tiles for levels
+0 to 4 of both skills (SpeedGun 3 to 7). The sequence handler (`0x49271d`) does
+not read it: each level's file is authored to reach in step with it, the farthest
+row at 210, 270, 330, 380 (Scent Sword 390) and 444 (450) units. With the
+quantized offsets above, level 0 therefore draws about 3.3 tiles when the attack
+is straight across or up the screen and 5.7 along a map axis (level 4: 6.9 and
+12.1). The server decides the hits; its table and reach were not compared. The
+click range is the separate record+68 (10, SpeedGun 9) at every level, checked
+by the client as in the original.
+
+**Derived from the above, not seen in a running original:** the swords of Scent
+Sword and the upright half of each wind slash are flat sheets along the attack.
+Attacking straight up or down the screen turns them edge-on, so Scent Sword shows
+only petals and hit effects there, and Fast Blade only its ground squares. No
+billboard handling was found in the meshes or the draw path.
+
+Weapon swing flashes, which also play during these skills, are described in
+[weapon effects](weapon-effects.md#weapon-swing-flashes-december-25).
+
+**Checked:** unit test for size, facing and offsets in all eight directions; a
+headless render of both skills at levels 0 and 4. **Not checked:** the running
+window, and comparison with the original client or a live server.
+
+### Effect sizes (December 25)
+
+Client presentation only; the server sends no size.
+
+The evidence above (`0x10006500`, GraphicData `Scale%d` = 100) applies to every
+standalone `3DEffect.ini` effect, so they are drawn at 100%: skill, hit, status,
+level-up and terrain effects, the Cool burst including the armor-only `-s`
+variants, and map portals and decorative effects. Before this they were drawn at
+75%, except sort 14 casts and the full Trojan phoenix. The phoenix had already
+been matched to a recording at 100%
+([measurements](weapon-effects.md#job-center-wing-measurements-december-23)).
+The noble title keeps the size measured against its reference, 0.9375.
+
+An NPC's `Effect=` is one of these, although the NPC itself is drawn at 75%.
+The NPC enter-view handler `0x4e0390` reads the role record for `lookface / 10`
+and calls `(actor+0x84c)->+0x10(record+0x14, 1)`. `actor+0x84c` is the role
+effect holder, a `Game3DEffect` from Role3D.dll (ctor `0x10006500`, scale
+1, 1, 1); none of the calls on it sets a scale.
+
+**Kept at 75%:**
+
+- Weapon glows and swing flashes, which are bound to the weapon's socket and
+  share the model's scale.
+- The rapid-fire arrow, which is a simple object and not an effect.
+
+#### Effects placed on the screen (December 25)
+
+Static analysis, Conquer.exe 97ccc327… and Role3D.dll 439322c2…. All five are
+`Game3DEffect` holders: `+0x10(name, 1)` adds an effect, `+0x0c(x, y, -1)` draws
+it at a screen position, and `+0x30` (Role3D `0x10006f00`) sets the scale. None
+of the code below calls `+0x30`, so they are drawn at 100%. Role3D `0x10007420`
+adds the `3DEffect.ini` offsets to the position, which also confirms how the XP
+indicator's `OffsetX=460` is used.
+
+| Effect | Holder and draw position | Now |
+| --- | --- | --- |
+| `autorun`, `autorun_end` | The hero's role holder (`0x56e0b0+0x84c`), drawn by the actor draw `0x4a42e3` at the feet, less any height. | 100% at the feet. It was 75% and drawn above the head. |
+| Region banner | Map object `+0x440`, drawn by `0x48e4f0` at (screen width / 2, screen height / 2). | 100% at the centre (was 75%, at 48% of the height). |
+| Broadcast bird | Broadcast bar `+0x3f4` (ctor `0x455b1a`), drawn by `0x455d84` at (text left, text top − 20). | 100% at that anchor (10 px lower than before). Narrow windows still shrink it. |
+| Active XP indicator | `0x4db4ec` | 100% (was 75%); position unchanged. |
+| Monster star | Monster `+0xdb0`, drawn by `0x4b7f52` at the comparison text's left and top. | 100%. **Position not matched:** at that anchor our star covers the first digit, so it stays 14 px left of the text. |
+
+**Checked:** unit test for the bird's anchor; a headless render of the star
+rows. **Not checked:** the running window, and a side by side comparison with
+the original client. In particular the star's position needs an original
+screenshot of a monster with stars under the cursor.
+
+**Not checked:** the running window, and a side by side comparison of any effect
+other than the two cited. Model sizes are covered in the next section.
+
+### Character, monster and NPC sizes (December 25)
+
+Static analysis and original client screenshots. Conquer.exe 97ccc327…,
+RoleView.dll bc675ae6…, Role3D.dll 439322c2…, GameData.dll f9201b40…. The client
+already matched, so nothing changed.
+
+**Verified original:**
+
+- The actor draw (`0x4a42e3`, reached from `0x4b5962`) places the role view
+  (actor+`0x3ec`, slot +`0x0c`) with scale = actor+`0xa8` × 0.75 × 0.01. The
+  0.75 is the float at `0x560f4c`. Its only write (`0x4a6b09`) is the
+  `/rolescale N` chat command, for names ending `[PM]`.
+- actor+`0xa8` is 100 by default (`0x4a33e3`). A transformation takes the
+  TransForm `Scale` (`0x4a4f39`). A monster spawn takes `Monster.dat`
+  `ZoomPercent`, looked up by the monster's name (`0x4ea6cd`; GameData parses it
+  at `0x100024b9`).
+- That one number scales all three axes (RoleView `0x100029ab`, Role3D
+  `0x10005600`). Male, female, small and big bodies have no factor of their own:
+  they differ only by their meshes.
+- NPCs are the same actor class (spawn handler `0x4e5fdb`) and keep 100.
+
+**Compared with screenshots** (1024x768; our software render fitted over the
+original by scale in 2% steps and by position):
+
+- The four player bodies on map 1010, standing, facing 7: best scale 1.00, offset
+  0 to 1 pixel.
+- NPCs Conductress, TCCaptain and GhostMaster, two Guard1 monsters and two
+  Pheasants (`ZoomPercent` 60), in Twin City: best scale 1.00. All sit 3 to 4
+  pixels right of and above the positions predicted from their cells. The shift
+  is common to NPCs and monsters, so it is taken to be that shot's view offset,
+  not a model anchor (inferred).
+
+**Not checked:** transformed players and the running window of this client. Raw
+output is in `private-validation/rea/2026-12-25-role-scale/`.

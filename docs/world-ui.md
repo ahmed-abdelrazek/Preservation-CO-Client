@@ -375,6 +375,35 @@ saved levels. Some posted mouse messages did not register during the
 test. The restore check was repeated from the saved muted profile and
 confirmed the setting changed on disk. This measures mixer output only.
 
+### Effects volume, focus and output device, December 24
+
+Static REA 7.2.0 and disassembly of Conquer.exe 5065 and NDSound.dll
+`9e5bb8fcac7423a4400c4a4c13f96125b6a627c720a4140ec9158617d1be98a1`.
+
+**Verified.** 0x438580 passes a slider's 0–100 value to NDSound; effects default
+to 80 and music to 50. Effects (0x10001ed0) combine it with the sound's own
+volume and take off 0.5 dB per step below 100. 0x100055f0 starts no one-shot when
+either is under 20. Music (0x10002e90) takes off 0.3 dB per step and is silent at
+0. Effect buffers are created (0x10001d30) with flags 0xe0, without global focus,
+so DirectSound mutes them while the window is not focused. The client never calls
+the pause and continue exports.
+
+The rewrite uses both slider curves, silences every effect (one-shots, loops,
+ambient and login cues) when unfocused or below 20, and leaves music playing.
+Full sliders sound as before. Saved values are unchanged.
+
+**Hypothesis:** music played through DirectShow keeps playing when unfocused.
+**Compatibility choices:** loops also stop below 20; each sound's own level is
+still applied linearly; when the output stream dies, the rewrite opens the new
+default device, retrying every three seconds without further log lines. The
+original is not known to recover. With no device at startup the client stays
+silent.
+
+**Checked:** tests for both curves, focus, every effect voice at volume 0 and
+back, login music against cues, and the handling of a lost stream. The Options
+panel was rendered headlessly at 800×600, 1024×768, 1366×768 and 1920×1080.
+**Not checked:** listening, alt-tab and unplugging a real device.
+
 The explicit native GPU warm-up check exports private HUD/status/settings and
 gauge-tooltip PNGs beside its report. Clearly named synthetic gauge fixtures
 exercise partial mana and zero-mana fallback in memory, without sending packets
@@ -449,6 +478,7 @@ December 4 155920 recording demonstrates nearby drops and stable bag positions.
 Native 0x4b0c40 confirms the nine-cell boundary and legality checks, but includes
 a directional preference before a fixed fallback. Random free-cell selection is
 the owner's requested placement policy, not a claim of native uniform randomness.
+A newly shown floor item plays its [native drop clip](actors-combat.md#drop-impact-hit-death-and-ko-audio-december-24).
 Floor items use MapItemIcon art. One click approaches the item's tile and sends
 one pickup request after the last movement step completes. Item disappearance,
 changed coordinates/map/epoch, new movement, focus loss, modals and a 30-second
@@ -963,7 +993,7 @@ Unit tests (`footer_social_buttons_map_to_real_panels_and_channel_cycle`, `socia
 ## December 14 UI Layering, Revive Cursor & Hotbar `Ctrl+F1..F10`
 
 - **Inventory Occludes Path Finding (`world_ui/render.rs`, `layout.rs`, `input.rs`)**: The top-right `Path Finding` button (`path_auto`) is hidden and excluded from `buttons()`/`contains()` while `self.inventory` is open, and opening Inventory closes any open pathfinding menu (`path_open = false`).
-- **KO Counter & Autorun Overlay Under UI Windows (`renderer/frame.rs`)**: `draw_kill_counter` and hero-overhead `autorun_effect` render before `@hud` so Options, Inventory, Status, Shops, and Social panels draw over them.
+- **KO Counter & Autorun Overlay Under UI Windows (`renderer/frame.rs`)**: `draw_kill_counter` and the hero's `autorun_effect` render before `@hud` so Options, Inventory, Status, Shops, and Social panels draw over them. The autorun effect is drawn at the hero's feet at 100% ([screen effects](actors-combat.md#effects-placed-on-the-screen-december-25)).
 - **Revive Hover Cursor (`world_ui/mod.rs`)**: `Action::Revive` and `Action::ReviveHere` are included in `keeps_normal_cursor` (`revive_buttons_keep_normal_cursor`).
 - **Hotkeys** in `app/events.rs` use `hotbar_key_index` so `Ctrl+F1..F10` activates only occupied hotbar slots. Empty slots have no fallback action.
 - **Sitting Stamina Recovery (`MsgServer.exe 0x41d7a2`, SHA-256 `38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`)**: Verified in `MsgServer.exe` `autoheallife_timer`: when alive and below max energy, sitting (`pose == 0xfa` / `250`) recovers `+10` stamina every `1 s`, whereas standing recovers `+3` stamina every `2 s` (`+1.5/sec`). Fast stamina recovery while sitting is authentic original 5065 server behavior.

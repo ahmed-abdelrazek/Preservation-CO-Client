@@ -168,6 +168,10 @@ particles only. The [server grant](#december-5-cool-pose-and-server-granted-vari
 armor-only `warrior-s`, other classes, socket effects, timing, facing
 and color are unchanged. Live observer playback remains unverified.
 
+December 25: native code shows that 100% applies to every standalone effect,
+the armor-only and other-class Cool variants included; see
+[effect sizes](actors-combat.md#effect-sizes-december-25).
+
 ## Weapon padding and class effect orientation (December 22)
 
 The Trojan test used blade 410009 and club 480009. On texture 3601
@@ -381,3 +385,50 @@ filtering whereas these software diagnostics sample nearest texels. The frozen
 7,780-file corpus was verified unchanged. No server, account, inventory or SQL
 baseline was changed, and no automated desktop input was sent. Interactive Cool
 appearance and transfer duration remain to be checked in the updated game.
+
+## Weapon swing flashes (December 25)
+
+Static analysis only. Conquer.exe 97ccc327…, RoleView.dll bc675ae6…,
+GameData.dll f9201b40…, Role3D.dll 439322c2…, C3_CORE_DLL.dll 16ea2e10….
+Client presentation only: the server sends the item id, whose last digits are
+the level and quality, and the action.
+
+**Verified:**
+
+- Conquer.exe `0x4a3b3b` calls RoleView `SetAction` (`0x10002289`) with the
+  flash flag on every action change. The initial call (`0x4a464f`) passes none.
+- For each equipped part, RoleView `0x10001f99` splits the item id into
+  `look.type.suffix` and asks GameData `0x10001d49` for
+  `look.action.type.suffix` in `ini/Action3DEffect.ini`, falling back to `999`
+  wildcards. `none` clears the part's effects.
+- Weapons of quality 6 to 9 have `Flash…` rows for attacks 401 to 403; type 421
+  also has them for casts 900, 901 and 903. Two-handed types 510 to 580 with
+  suffix 9 have `none` rows for actions 300 to 341.
+- Role3D `0x10004bc0` attaches the effect to the weapon's socket, does not
+  restart one already playing there, and removes it after one cycle. Each is one
+  layer, no delay, 41 ms per frame, usually 101 frames (4.1 s).
+- The effect is a `SHAP` line on the blade. `Shape_Draw` (`0x10013ae0`) draws a
+  ribbon through the places that line has been: it remembers `segments` lines,
+  adds five steps between neighbours, keeps the blade length, and runs the
+  texture from 0 at the oldest to 0.95 at the newest. So the ribbon shows while
+  the weapon moves, including later swings within the 4.1 s.
+- Type 430 rows add a glow model to the line. `Flash56029`, `56030`, `56035`
+  and `56036` point at a file holding only a camera, so they draw nothing.
+
+**Compatibility choices:**
+
+- The original adds one remembered line per drawn frame and its frame rate is
+  not established. The effect's 41 ms frame interval is used instead, so the
+  ribbon's length does not depend on the display's refresh rate.
+- Remembered lines are relative to the role, so walking does not stretch a
+  ribbon that is still playing.
+
+**Open:** the `999.999` glow rows and the armor rows (actions 100, 501, 510) are
+not read from this table; the weapon glows are still drawn from the item id, and
+`none` does not hide them. Ribbons inside those permanent glows still follow only
+their own motion, not the weapon's.
+
+**Checked:** unit tests for the lookup, the ribbon steps, start, restart, expiry
+and weapon change; every shipped `Flash` row loads; a headless render of dual
+swords swinging. **Not checked:** the running window, and comparison with the
+original client or a live server.

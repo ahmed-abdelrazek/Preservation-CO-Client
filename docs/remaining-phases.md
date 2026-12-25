@@ -133,8 +133,8 @@ differences with timestamps and retain a reproducible case for each open gap.
   against five and six steps. Test the composed map and a blocked final cell.
 - [x] **4.1 Pheasant poses** Compare [wing movement and landing](actors-combat.md#pheasant-wing-poses-december-22)
   relative to the shadow in the original diagonal flight.
-- [ ] **4.1 Pheasant** Resolve the [32-pixel vertical difference](actors-combat.md#shadow-measurement)
-  by checking the original role tile and last collision result at impact.
+- [x] **4.1 Pheasant** Resolve the [32-pixel vertical difference](actors-combat.md#resolved-an-npc-closes-the-sixth-cell-december-25):
+  an NPC closes the sixth landing cell, as the original's code shows.
 - [x] **4.1 assets** Sample six NPC types, three monsters and three more
   player forms in [eight directions](actors-combat.md#twin-city-arrival-and-appearance-samples-december-22).
   Document the [missing form 367 motions](content-coverage.md#transform-367-motion-family).
@@ -382,6 +382,7 @@ and update the current task at the top.
 
 | Task and date | Build and lab | Expected and observed | Check type and result | Evidence | Next action |
 |---|---|---|---|---|---|
+| 8.2/8.3 weather and sound settings · Dec 24 | 03129c1 + local changes, Windows GNU build | Original weather art and motion replace placeholder dots. Both sliders follow the native curves, effects mute when unfocused, a lost device is reopened | 🟢 PASSED · static analysis, tests and headless images only. Open: listening, alt-tab, unplugging, live weather | [weather](actors-combat.md#weather-drawing-december-24), [sound](world-ui.md#effects-volume-focus-and-output-device-december-24) | Listen and compare with the original |
 | 4.2 Phoenix size · Dec 23 | Offline Windows, Job Center (48,62) | 229 px on both male bodies vs 224 recorded, previously 164 on body 3 | 🟢 PASSED · wing span | [Matched floor](weapon-effects.md#job-center-wing-measurements-december-23) | Check residual brightness and live observer playback |
 | 4.2 Phoenix GPU · Dec 23 | 03129c1 + local changes, offline Windows probe | Before resizing, isolated centers within 4 px of the original midpoints on bodies 3 and 4. Neither burst repeated | 🟢 PASSED · GPU readback and software tests | [GPU comparison](weapon-effects.md#windows-gpu-phoenix-comparison-december-23) | See Job Center comparison above |
 | 4.2 Phoenix · Dec 22 | 03129c1 + local tests, recording 014848 | Both bursts brighten after the floor flash and fade by 2.5 s. Software centers differ by 5–20 px | 🟢 PASSED · timing and one-cell placement check | [phoenix](weapon-effects.md#two-recorded-phoenix-bursts-december-22) | Match GPU brightness and position |

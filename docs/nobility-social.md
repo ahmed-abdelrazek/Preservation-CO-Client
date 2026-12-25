@@ -65,7 +65,8 @@ letter4. Local promotion uses 0x4b8028. The rewrite starts the world
 clock once the actor and its effects are available. It also plays on
 first receipt of a positive local rank. At unit scale the exported King
 script covered 157 pixels compared with about 198 in the supplied
-images. The world effects use a measured 1.25 scale before scene zoom.
+images. The world effects use a measured 1.25 times that before scene zoom,
+which is 0.9375 of the authored size.
 The hover fit allows extra space for the transparent particle bounds.
 These sizes are visual approximations. The letter offsets follow
 3DEffect.ini, including -145 for King and -167 for Queen. Equipment

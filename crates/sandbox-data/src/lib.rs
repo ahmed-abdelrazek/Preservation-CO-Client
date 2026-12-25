@@ -1,9 +1,11 @@
 // Source: @digitalm1nd on x.com / _dek on Discord — Preservation Conquer project — https://discord.gg/CvKPXEHYRY
 pub mod action_delay;
+pub mod action_effect;
 pub mod audio;
 pub mod c3;
 mod content;
 pub mod dat;
+pub mod drop_sound;
 pub mod enums;
 pub mod experience;
 pub mod ini;
@@ -20,5 +22,7 @@ pub mod terrain_magic;
 mod tq_archive_hash;
 pub mod wdf;
 pub mod weapon_action;
+pub mod weapon_effect;
+pub mod weather_sound;
 pub use content::{ContentError, ContentSource, VirtualPath};
 pub use reader::SliceReader;

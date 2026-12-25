@@ -2,6 +2,10 @@ use super::*;
 impl View {
     pub fn address_player(&mut self, name: String) {
         self.social_ui.chat_recipient = name;
+        self.social_ui
+            .recipient_cursor
+            .move_to_end(&self.social_ui.chat_recipient);
+        self.sync_footer_field_scroll(super::social_panels::SocialTextField::Recipient);
         self.handle_social_action(Action::ChatInputFocus);
         self.revision = self.revision.wrapping_add(1);
     }

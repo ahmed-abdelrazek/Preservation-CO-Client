@@ -176,6 +176,15 @@ impl View {
             (Action::BroadcastCancel, [552., y, 45., 22.], "Button151"),
         ]
     }
+    pub(super) fn footer_field_rect(&self, field: SocialTextField) -> Option<[f32; 4]> {
+        let dx = ((self.width - 1024) / 2) as f32;
+        let dy = (self.height - 768) as f32;
+        match field {
+            SocialTextField::Recipient => Some([122. + dx, 699. + dy, 90., 21.]),
+            SocialTextField::Chat => Some([316. + dx, 699. + dy, 323., 21.]),
+            _ => None,
+        }
+    }
     pub(super) fn draw_composer(&self, image: &mut RgbaImage) {
         let ui = &self.social_ui;
         let dx = ((self.width - 1024) / 2) as f32;
@@ -184,17 +193,13 @@ impl View {
         let write = |image: &mut RgbaImage, s: &str, x: f32, y: f32, c| {
             crate::labels::write_chat(image, &font, s, [x + dx, y], 12., c)
         };
-        for (field, text, x, width) in [
-            (SocialTextField::Recipient, &ui.chat_recipient, 121., 91.),
-            (SocialTextField::Chat, &ui.chat_input, 315., 324.),
+        for (field, text) in [
+            (SocialTextField::Recipient, &ui.chat_recipient),
+            (SocialTextField::Chat, &ui.chat_input),
         ] {
-            self.draw_field(
-                image,
-                field,
-                text,
-                [x + dx + 1., 699. + dy, width - 1., 21.],
-                &font,
-            );
+            if let Some(rect) = self.footer_field_rect(field) {
+                self.draw_field(image, field, text, rect, &font);
+            }
         }
         if ui.face_page.is_some() {
             fill_rect(image, [576. + dx, 580. + dy, 226., 116.], [0, 0, 0, 150]);

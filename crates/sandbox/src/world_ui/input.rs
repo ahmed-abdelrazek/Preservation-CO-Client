@@ -82,6 +82,16 @@ impl View {
             );
         } else if self.pressed == Some(Action::ChatSlider) {
             self.chat_slider_at(p[1]);
+        } else if matches!(
+            self.pressed,
+            Some(Action::ChatInputFocus | Action::RecipientFocus)
+        ) {
+            let field = if self.pressed == Some(Action::ChatInputFocus) {
+                social_panels::SocialTextField::Chat
+            } else {
+                social_panels::SocialTextField::Recipient
+            };
+            self.footer_field_hit(field, p[0], true);
         }
     }
     fn slider_at(&mut self, action: Action, x: f32) {
@@ -140,6 +150,56 @@ impl View {
         }
         if self.hover != Some(Action::BankAmount) {
             self.bank_focus = false;
+        }
+        let keeps_text_focus = matches!(
+            self.hover,
+            Some(
+                Action::ChatInputFocus
+                    | Action::RecipientFocus
+                    | Action::SendChat
+                    | Action::Faces
+                    | Action::Face(_)
+                    | Action::FacePage(_)
+                    | Action::FaceHelp
+                    | Action::ChatChannel
+                    | Action::PickChannel(_)
+                    | Action::ChatRecipients
+                    | Action::PickRecipient(_)
+                    | Action::SaveRecipient
+                    | Action::TradeSilverFocus
+                    | Action::TradeEmoneyFocus
+                    | Action::GuildBulletinFocus
+                    | Action::BoothHawkFocus
+                    | Action::BoothPriceMode(_)
+                    | Action::PromptInput
+                    | Action::Contribution(1602)
+                    | Action::Communication(
+                        communication::Control::Input
+                            | communication::Control::BlockName
+                            | communication::Control::Compose
+                            | communication::Control::Send
+                            | communication::Control::Emotes
+                            | communication::Control::Emote(_)
+                            | communication::Control::Turn(_)
+                    )
+            )
+        );
+        if !keeps_text_focus {
+            self.clear_text_focus();
+        }
+        if matches!(
+            self.hover,
+            Some(Action::ChatInputFocus | Action::RecipientFocus)
+        ) {
+            let field = if self.hover == Some(Action::ChatInputFocus) {
+                self.social_ui.recipient_cursor.clear_selection();
+                social_panels::SocialTextField::Chat
+            } else {
+                self.social_ui.chat_cursor.clear_selection();
+                social_panels::SocialTextField::Recipient
+            };
+            self.social_ui.active_input = Some(field);
+            self.footer_field_hit(field, self.cursor[0], false);
         }
         if self.path_open
             && !matches!(

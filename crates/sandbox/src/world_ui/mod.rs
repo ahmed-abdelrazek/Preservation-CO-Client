@@ -439,6 +439,7 @@ mod social_input;
 mod social_overlays;
 mod social_panels;
 mod team_panel;
+pub(crate) mod text_edit;
 mod trade_and_messages;
 mod trade_panel;
 

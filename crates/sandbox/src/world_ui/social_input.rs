@@ -109,10 +109,15 @@ impl View {
             }
             Action::FaceHelp => self.show_help(40),
             Action::Face(id) if id < 62 => {
-                if self.social_ui.chat_input.chars().count() <= 117 {
-                    self.social_ui.chat_input.push_str(&format!("#{id:02}"));
-                }
+                self.social_ui.chat_cursor.insert(
+                    &mut self.social_ui.chat_input,
+                    &format!("#{id:02}"),
+                    true,
+                    false,
+                    120,
+                );
                 self.social_ui.active_input = Some(SocialTextField::Chat);
+                self.sync_footer_field_scroll(SocialTextField::Chat);
                 Command::None
             }
             Action::ChatChannel => {
@@ -145,7 +150,11 @@ impl View {
             Action::PickRecipient(i) if self.social_ui.recipients_open => {
                 if let Some(name) = self.social_ui.saved_names.get(i) {
                     self.social_ui.chat_recipient = name.clone();
+                    self.social_ui
+                        .recipient_cursor
+                        .move_to_end(&self.social_ui.chat_recipient);
                     self.social_ui.active_input = Some(SocialTextField::Chat);
+                    self.sync_footer_field_scroll(SocialTextField::Recipient);
                 }
                 self.social_ui.recipients_open = false;
                 Command::None
@@ -189,6 +198,10 @@ impl View {
                     {
                         self.social_ui.saved_names.remove(i);
                         self.social_ui.chat_recipient.clear();
+                        self.social_ui
+                            .recipient_cursor
+                            .move_to_end(&self.social_ui.chat_recipient);
+                        self.social_ui.recipient_scroll = 0.0;
                         if let Err(e) = self.save_names() {
                             return Command::Notice(format!("Could not save chat names: {e}"));
                         }
@@ -213,6 +226,8 @@ impl View {
                     ui.active_input = Some(SocialTextField::Chat);
                 }
                 ui.chat_input.clear();
+                ui.chat_cursor.move_to_end(&ui.chat_input);
+                ui.chat_scroll = 0.0;
                 ui.chat_sent_history.retain(|entry| entry != &text);
                 ui.chat_sent_history.insert(0, text.clone());
                 ui.chat_sent_history.truncate(20);
@@ -246,11 +261,15 @@ impl View {
                 if ui.chat_history_index + 1 < len {
                     ui.chat_history_index += 1;
                 }
+                ui.chat_cursor.move_to_end(&ui.chat_input);
+                self.sync_footer_field_scroll(SocialTextField::Chat);
                 self.revision = self.revision.wrapping_add(1);
             }
         } else if ui.chat_history_index > 0 && ui.chat_history_index - 1 < len {
             ui.chat_history_index -= 1;
             ui.chat_input = ui.chat_sent_history[ui.chat_history_index].clone();
+            ui.chat_cursor.move_to_end(&ui.chat_input);
+            self.sync_footer_field_scroll(SocialTextField::Chat);
             self.revision = self.revision.wrapping_add(1);
         }
         true
@@ -260,10 +279,33 @@ impl View {
         let Some(field) = self.social_ui.active_input else {
             return false;
         };
+        if matches!(field, SocialTextField::Chat | SocialTextField::Recipient) {
+            let changed = match field {
+                SocialTextField::Chat => self.social_ui.chat_cursor.insert(
+                    &mut self.social_ui.chat_input,
+                    text,
+                    true,
+                    false,
+                    120,
+                ),
+                SocialTextField::Recipient => self.social_ui.recipient_cursor.insert(
+                    &mut self.social_ui.chat_recipient,
+                    text,
+                    false,
+                    false,
+                    15,
+                ),
+                _ => false,
+            };
+            if changed {
+                self.sync_footer_field_scroll(field);
+                self.revision = self.revision.wrapping_add(1);
+            }
+            return true;
+        }
         let (target, digits_only, limit) = match field {
             SocialTextField::Prompt => (&mut self.social_ui.digits.0, true, 10),
-            SocialTextField::Recipient => (&mut self.social_ui.chat_recipient, false, 15),
-            SocialTextField::Chat => (&mut self.social_ui.chat_input, false, 120),
+            SocialTextField::Recipient | SocialTextField::Chat => unreachable!(),
             SocialTextField::Whisper => (&mut self.social_ui.whisper_input, false, 120),
             SocialTextField::Board => (&mut self.social_ui.comm.draft, false, 120),
             SocialTextField::Blacklist => (&mut self.social_ui.blacklist_input, false, 15),
@@ -295,10 +337,27 @@ impl View {
         let Some(field) = self.social_ui.active_input else {
             return false;
         };
+        if matches!(field, SocialTextField::Chat | SocialTextField::Recipient) {
+            let changed = match field {
+                SocialTextField::Chat => self
+                    .social_ui
+                    .chat_cursor
+                    .backspace(&mut self.social_ui.chat_input, true),
+                SocialTextField::Recipient => self
+                    .social_ui
+                    .recipient_cursor
+                    .backspace(&mut self.social_ui.chat_recipient, false),
+                _ => false,
+            };
+            if changed {
+                self.sync_footer_field_scroll(field);
+                self.revision = self.revision.wrapping_add(1);
+            }
+            return true;
+        }
         let target = match field {
             SocialTextField::Prompt => &mut self.social_ui.digits.0,
-            SocialTextField::Recipient => &mut self.social_ui.chat_recipient,
-            SocialTextField::Chat => &mut self.social_ui.chat_input,
+            SocialTextField::Recipient | SocialTextField::Chat => unreachable!(),
             SocialTextField::Whisper => &mut self.social_ui.whisper_input,
             SocialTextField::Board => &mut self.social_ui.comm.draft,
             SocialTextField::Blacklist => &mut self.social_ui.blacklist_input,
@@ -390,6 +449,8 @@ impl View {
             return true;
         }
         if self.social_ui.active_input.take().is_some() {
+            self.social_ui.chat_cursor.clear_selection();
+            self.social_ui.recipient_cursor.clear_selection();
             self.revision = self.revision.wrapping_add(1);
             return true;
         }
@@ -402,5 +463,232 @@ impl View {
             return true;
         }
         false
+    }
+
+    pub(super) fn sync_footer_field_scroll(&mut self, field: SocialTextField) {
+        let Some(rect) = self.footer_field_rect(field) else {
+            return;
+        };
+        let font = crate::labels::chat_row_font().unwrap_or_else(|_| self.font.clone());
+        match field {
+            SocialTextField::Chat => {
+                let (positions, total) =
+                    super::chat_text::field_positions(&font, &self.social_ui.chat_input, true);
+                let caret = super::text_edit::snap_boundary(
+                    &self.social_ui.chat_input,
+                    self.social_ui.chat_cursor.caret,
+                    true,
+                );
+                let caret_x = positions
+                    .iter()
+                    .find(|(i, _)| *i == caret)
+                    .map_or(total, |p| p.1);
+                self.social_ui.chat_scroll = super::chat_text::field_scroll_left(
+                    &self.social_ui.chat_input,
+                    rect[2],
+                    total,
+                    caret_x,
+                    self.social_ui.chat_scroll,
+                );
+            }
+            SocialTextField::Recipient => {
+                let (positions, total) =
+                    super::chat_text::field_positions(&font, &self.social_ui.chat_recipient, false);
+                let caret = super::text_edit::snap_boundary(
+                    &self.social_ui.chat_recipient,
+                    self.social_ui.recipient_cursor.caret,
+                    false,
+                );
+                let caret_x = positions
+                    .iter()
+                    .find(|(i, _)| *i == caret)
+                    .map_or(total, |p| p.1);
+                self.social_ui.recipient_scroll = super::chat_text::field_scroll_left(
+                    &self.social_ui.chat_recipient,
+                    rect[2],
+                    total,
+                    caret_x,
+                    self.social_ui.recipient_scroll,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn footer_field_hit(&mut self, field: SocialTextField, cursor_x: f32, drag: bool) {
+        let Some(rect) = self.footer_field_rect(field) else {
+            return;
+        };
+        let font = crate::labels::chat_row_font().unwrap_or_else(|_| self.font.clone());
+        let local_x = cursor_x - rect[0];
+        let changed = match field {
+            SocialTextField::Chat => {
+                let prev = self.social_ui.chat_cursor;
+                let idx = super::chat_text::hit_index_at(
+                    &font,
+                    &self.social_ui.chat_input,
+                    rect[2],
+                    self.social_ui.chat_cursor.caret,
+                    self.social_ui.chat_scroll,
+                    local_x,
+                    true,
+                );
+                self.social_ui.chat_cursor.set_from_pointer(
+                    &self.social_ui.chat_input,
+                    idx,
+                    drag,
+                    true,
+                );
+                self.social_ui.chat_cursor != prev
+            }
+            SocialTextField::Recipient => {
+                let prev = self.social_ui.recipient_cursor;
+                let idx = super::chat_text::hit_index_at(
+                    &font,
+                    &self.social_ui.chat_recipient,
+                    rect[2],
+                    self.social_ui.recipient_cursor.caret,
+                    self.social_ui.recipient_scroll,
+                    local_x,
+                    false,
+                );
+                self.social_ui.recipient_cursor.set_from_pointer(
+                    &self.social_ui.chat_recipient,
+                    idx,
+                    drag,
+                    false,
+                );
+                self.social_ui.recipient_cursor != prev
+            }
+            _ => false,
+        };
+        if changed {
+            self.sync_footer_field_scroll(field);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    pub fn handle_edit_move(&mut self, dir: super::text_edit::MoveDir, extend: bool) -> bool {
+        let Some(field) = self.social_ui.active_input else {
+            return false;
+        };
+        match field {
+            SocialTextField::Chat => {
+                self.social_ui.chat_cursor.move_cursor(
+                    &self.social_ui.chat_input,
+                    dir,
+                    extend,
+                    true,
+                );
+                self.sync_footer_field_scroll(field);
+                self.revision = self.revision.wrapping_add(1);
+                true
+            }
+            SocialTextField::Recipient => {
+                self.social_ui.recipient_cursor.move_cursor(
+                    &self.social_ui.chat_recipient,
+                    dir,
+                    extend,
+                    false,
+                );
+                self.sync_footer_field_scroll(field);
+                self.revision = self.revision.wrapping_add(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn handle_edit_delete(&mut self) -> bool {
+        let Some(field) = self.social_ui.active_input else {
+            return false;
+        };
+        let changed = match field {
+            SocialTextField::Chat => self
+                .social_ui
+                .chat_cursor
+                .delete(&mut self.social_ui.chat_input, true),
+            SocialTextField::Recipient => self
+                .social_ui
+                .recipient_cursor
+                .delete(&mut self.social_ui.chat_recipient, false),
+            _ => return false,
+        };
+        if changed {
+            self.sync_footer_field_scroll(field);
+            self.revision = self.revision.wrapping_add(1);
+        }
+        true
+    }
+
+    pub fn handle_edit_select_all(&mut self) -> bool {
+        let Some(field) = self.social_ui.active_input else {
+            return false;
+        };
+        match field {
+            SocialTextField::Chat => {
+                self.social_ui
+                    .chat_cursor
+                    .select_all(&self.social_ui.chat_input);
+                self.sync_footer_field_scroll(field);
+                self.revision = self.revision.wrapping_add(1);
+                true
+            }
+            SocialTextField::Recipient => {
+                self.social_ui
+                    .recipient_cursor
+                    .select_all(&self.social_ui.chat_recipient);
+                self.sync_footer_field_scroll(field);
+                self.revision = self.revision.wrapping_add(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn handle_edit_copy(&self) -> Option<String> {
+        match self.social_ui.active_input? {
+            SocialTextField::Chat => self
+                .social_ui
+                .chat_cursor
+                .selected_text(&self.social_ui.chat_input, true)
+                .map(str::to_owned),
+            SocialTextField::Recipient => self
+                .social_ui
+                .recipient_cursor
+                .selected_text(&self.social_ui.chat_recipient, false)
+                .map(str::to_owned),
+            _ => None,
+        }
+    }
+
+    pub fn handle_edit_cut(&mut self) -> Option<String> {
+        let field = self.social_ui.active_input?;
+        let cut = match field {
+            SocialTextField::Chat => self
+                .social_ui
+                .chat_cursor
+                .cut(&mut self.social_ui.chat_input, true),
+            SocialTextField::Recipient => self
+                .social_ui
+                .recipient_cursor
+                .cut(&mut self.social_ui.chat_recipient, false),
+            _ => None,
+        };
+        if cut.is_some() {
+            self.sync_footer_field_scroll(field);
+            self.revision = self.revision.wrapping_add(1);
+        }
+        cut
+    }
+
+    pub fn handle_edit_paste(&mut self, text: &str) -> bool {
+        let Some(field) = self.social_ui.active_input else {
+            return false;
+        };
+        match field {
+            SocialTextField::Chat | SocialTextField::Recipient => self.handle_social_text(text),
+            _ => false,
+        }
     }
 }

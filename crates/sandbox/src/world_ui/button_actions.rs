@@ -34,6 +34,14 @@ impl View {
         }
         if matches!(
             pressed,
+            Some(Action::ChatInputFocus | Action::RecipientFocus)
+        ) {
+            self.social_ui.chat_cursor.finish_pointer();
+            self.social_ui.recipient_cursor.finish_pointer();
+            return Command::None;
+        }
+        if matches!(
+            pressed,
             Some(Action::Music | Action::Sound | Action::ChatSlider | Action::FpsLimit)
         ) {
             return Command::None;

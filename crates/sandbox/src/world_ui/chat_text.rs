@@ -40,6 +40,89 @@ fn width(font: &fontdue::Font, text: &str) -> f32 {
         })
         .sum()
 }
+pub(super) fn field_positions(
+    font: &fontdue::Font,
+    text: &str,
+    emotes: bool,
+) -> (Vec<(usize, f32)>, f32) {
+    let mut positions = Vec::with_capacity(text.len() + 1);
+    positions.push((0, 0.0));
+    let mut x = 0.0;
+    let mut pos = 0;
+    let use_shaping = shaping::applies(text) && !(emotes && runs(text).any(|p| face(p).is_some()));
+    while pos < text.len() {
+        let next = super::text_edit::step_right(text, pos, emotes);
+        if next <= pos {
+            break;
+        }
+        let token = &text[pos..next];
+        if use_shaping {
+            if let Some(cx) = shaping::caret(text, next, 12., Style::Chat) {
+                x = cx;
+            } else {
+                x += width(font, token);
+            }
+        } else {
+            x += width(font, token);
+        }
+        positions.push((next, x));
+        pos = next;
+    }
+    let total = if use_shaping {
+        width(font, text).max(x)
+    } else {
+        x
+    };
+    (positions, total)
+}
+
+fn position_at(positions: &[(usize, f32)], index: usize) -> f32 {
+    positions
+        .iter()
+        .find(|(i, _)| *i == index)
+        .map_or_else(|| positions.last().map_or(0.0, |p| p.1), |p| p.1)
+}
+
+pub(super) fn field_scroll_left(
+    text: &str,
+    w: f32,
+    total_width: f32,
+    caret_x: f32,
+    prev_scroll: f32,
+) -> f32 {
+    let rtl = shaping::rtl(text, 12., Style::Chat);
+    let max_x = (w - 2.0).max(0.0);
+    if total_width <= max_x {
+        return if rtl { max_x - total_width } else { 0.0 };
+    }
+    let mut left = prev_scroll;
+    if left + caret_x < 0.0 {
+        left = -caret_x;
+    } else if left + caret_x > max_x {
+        left = max_x - caret_x;
+    }
+    left.clamp(max_x - total_width, 0.0)
+}
+
+pub(super) fn hit_index_at(
+    font: &fontdue::Font,
+    text: &str,
+    w: f32,
+    caret: usize,
+    prev_scroll: f32,
+    local_x: f32,
+    emotes: bool,
+) -> usize {
+    let (positions, total) = field_positions(font, text, emotes);
+    let caret_x = position_at(&positions, caret);
+    let left = field_scroll_left(text, w, total, caret_x, prev_scroll);
+    let target_x = local_x - left;
+    positions
+        .iter()
+        .min_by(|(_, a), (_, b)| (a - target_x).abs().total_cmp(&(b - target_x).abs()))
+        .map_or(0, |(idx, _)| *idx)
+}
+
 impl View {
     pub(super) fn draw_face(&self, image: &mut RgbaImage, id: u8, x: f32, y: f32) {
         if let Some(frames) = self.art.get(&format!("ICON{id}")) {
@@ -87,16 +170,39 @@ impl View {
         } else {
             text
         };
-        let rtl = shaping::rtl(text, 12., Style::Chat);
-        let len = width(font, text);
-        let caret = if text.contains('#') {
-            if rtl { 0. } else { len }
-        } else {
-            shaping::caret(text, text.len(), 12., Style::Chat).unwrap_or(len)
+        let (cursor, prev_scroll, emotes) = match field {
+            SocialTextField::Chat => (self.social_ui.chat_cursor, self.social_ui.chat_scroll, true),
+            SocialTextField::Recipient => (
+                self.social_ui.recipient_cursor,
+                self.social_ui.recipient_scroll,
+                false,
+            ),
+            _ => (
+                super::text_edit::EditCursor {
+                    caret: text.len(),
+                    anchor: None,
+                },
+                0.0,
+                matches!(field, SocialTextField::Whisper),
+            ),
         };
-        let left = if rtl { w - 2. - len } else { 0. };
-        let left = left.clamp(-caret, w - 2. - caret);
+        let (positions, total) = field_positions(font, text, emotes);
+        let caret_idx = super::text_edit::snap_boundary(text, cursor.caret, emotes);
+        let caret = position_at(&positions, caret_idx);
+        let left = field_scroll_left(text, w, total, caret, prev_scroll);
         let mut field_image = RgbaImage::new(w as u32, h as u32);
+        if focused && let Some(sel) = cursor.selection(text, emotes) {
+            let x0 = (left + position_at(&positions, sel.start)).clamp(0.0, w);
+            let x1 = (left + position_at(&positions, sel.end)).clamp(0.0, w);
+            let (sx, sw) = (x0.min(x1), (x1 - x0).abs());
+            if sw >= 1.0 {
+                super::social_panels::fill_rect(
+                    &mut field_image,
+                    [sx, 3.0, sw, (h - 6.0).max(12.0)],
+                    [51, 153, 255, 190],
+                );
+            }
+        }
         let saved = field == SocialTextField::Recipient && self.saved_index().is_some();
         self.chat_line(
             &mut field_image,
@@ -106,12 +212,13 @@ impl View {
             if saved { [255, 0, 0] } else { [255; 3] },
         );
         if focused {
+            let cx = (left + caret)
+                .round()
+                .clamp(0.0, (w as u32).saturating_sub(1) as f32) as u32;
             for row in 4..17 {
-                field_image.put_pixel(
-                    (left + caret).round().max(0.) as u32,
-                    row,
-                    image::Rgba([255; 4]),
-                );
+                if row < field_image.height() && cx < field_image.width() {
+                    field_image.put_pixel(cx, row, image::Rgba([255; 4]));
+                }
             }
         }
         image::imageops::overlay(image, &field_image, x as i64, y as i64);

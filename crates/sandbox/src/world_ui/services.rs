@@ -359,6 +359,20 @@ impl View {
             || self.bank_focus && matches!(self.panel, Some(Panel::Warehouse(_)))
             || self.social_ui.active_input.is_some()
     }
+    pub fn editing_binding(&self) -> bool {
+        self.binding_edit.is_some()
+    }
+    pub fn clear_text_focus(&mut self) {
+        let had_focus =
+            self.social_ui.active_input.take().is_some() || std::mem::take(&mut self.bank_focus);
+        let had_sel = self.social_ui.chat_cursor.anchor.is_some()
+            || self.social_ui.recipient_cursor.anchor.is_some();
+        self.social_ui.chat_cursor.clear_selection();
+        self.social_ui.recipient_cursor.clear_selection();
+        if had_focus || had_sel {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
     pub fn bank_text(&mut self, text: &str, backspace: bool) {
         if self.social_ui.active_input.is_some() {
             if backspace {

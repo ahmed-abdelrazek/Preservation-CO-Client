@@ -145,6 +145,15 @@ impl ApplicationHandler for App {
             {
                 self.npc_dialog.insert(&text);
             }
+            WindowEvent::Ime(Ime::Commit(text))
+                if self.focused
+                    && self.front.page == frontend::Page::World
+                    && !self.front.has_modal()
+                    && self.world_ui.editing()
+                    && !self.npc_dialog.input_focused =>
+            {
+                self.world_ui.bank_text(&text, false);
+            }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(focused) => {
                 if let Some(cursors) = &mut self.cursors {

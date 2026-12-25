@@ -7,6 +7,7 @@ mod app;
 mod assets;
 mod audio;
 mod character;
+mod clipboard;
 mod currency;
 mod cursors;
 mod display_scale;

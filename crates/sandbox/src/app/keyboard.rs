@@ -102,9 +102,55 @@ impl App {
             }
         }
         if self.front.page == frontend::Page::World
+            && self.world_ready
+            && !self.front.has_modal()
+            && !self.world_ui.modal()
+            && !self.npc_dialog.input_focused
+            && !self.world_ui.editing_binding()
+            && !event.repeat
+            && let PhysicalKey::Code(code) = event.physical_key
+            && let Some(index) = hotbar_key_index(
+                code,
+                self.modifiers.control_key(),
+                self.modifiers.alt_key(),
+                |i| self.world_ui.hotbar.slots[i].is_some(),
+            )
+        {
+            let command = self.world_ui.activate_hotbar(index);
+            self.world_ui_command(command, event_loop);
+            return;
+        }
+        if self.front.page == frontend::Page::World
             && self.world_ui.editing()
             && !self.front.has_modal()
         {
+            let ctrl = self.modifiers.control_key() && !self.modifiers.alt_key();
+            if ctrl && let PhysicalKey::Code(code) = event.physical_key {
+                if !event.repeat {
+                    match code {
+                        KeyCode::KeyC => {
+                            if let Some(text) = self.world_ui.handle_edit_copy() {
+                                crate::clipboard::set_text(&text);
+                            }
+                        }
+                        KeyCode::KeyX => {
+                            if let Some(text) = self.world_ui.handle_edit_cut() {
+                                crate::clipboard::set_text(&text);
+                            }
+                        }
+                        KeyCode::KeyV => {
+                            if let Some(text) = crate::clipboard::get_text() {
+                                self.world_ui.handle_edit_paste(&text);
+                            }
+                        }
+                        KeyCode::KeyA => {
+                            self.world_ui.handle_edit_select_all();
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
             if !event.repeat
                 || (self.world_ui.chat_editing()
                     && !matches!(
@@ -112,12 +158,32 @@ impl App {
                         PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape)
                     ))
             {
+                let shift = self.modifiers.shift_key();
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
                         let command = self.world_ui.accept();
                         self.world_ui_command(command, event_loop);
                     }
                     PhysicalKey::Code(KeyCode::Backspace) => self.world_ui.bank_text("", true),
+                    PhysicalKey::Code(KeyCode::Delete) => {
+                        self.world_ui.handle_edit_delete();
+                    }
+                    PhysicalKey::Code(KeyCode::ArrowLeft) => {
+                        self.world_ui
+                            .handle_edit_move(crate::world_ui::text_edit::MoveDir::Left, shift);
+                    }
+                    PhysicalKey::Code(KeyCode::ArrowRight) => {
+                        self.world_ui
+                            .handle_edit_move(crate::world_ui::text_edit::MoveDir::Right, shift);
+                    }
+                    PhysicalKey::Code(KeyCode::Home) => {
+                        self.world_ui
+                            .handle_edit_move(crate::world_ui::text_edit::MoveDir::Home, shift);
+                    }
+                    PhysicalKey::Code(KeyCode::End) => {
+                        self.world_ui
+                            .handle_edit_move(crate::world_ui::text_edit::MoveDir::End, shift);
+                    }
                     PhysicalKey::Code(KeyCode::ArrowDown) => {
                         self.world_ui.handle_social_history(true);
                     }
@@ -156,18 +222,6 @@ impl App {
             return;
         }
         match event.physical_key {
-            PhysicalKey::Code(code)
-                if !event.repeat
-                    && let Some(index) = hotbar_key_index(
-                        code,
-                        self.modifiers.control_key(),
-                        self.modifiers.alt_key(),
-                        |i| self.world_ui.hotbar.slots[i].is_some(),
-                    ) =>
-            {
-                let command = self.world_ui.activate_hotbar(index);
-                self.world_ui_command(command, event_loop);
-            }
             PhysicalKey::Code(code) if !event.repeat && format!("{code:?}").starts_with("Key") => {
                 let name = format!("{code:?}");
                 if let Some(key) = name.as_bytes().get(3).copied()

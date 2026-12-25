@@ -142,6 +142,9 @@ impl App {
         if self.front.online && self.is_dead() {
             return;
         }
+        if !self.world_ui.contains(self.cursor, self.viewport()) {
+            self.world_ui.clear_text_focus();
+        }
         self.world_ui.close_pk_menu();
         if self.npc_dialog.contains(self.cursor, self.viewport()) && !self.world_ui.modal() {
             return;
@@ -353,6 +356,9 @@ impl App {
             return;
         }
         self.world_ui.close_pk_menu();
+        if state == ElementState::Pressed {
+            self.world_ui.clear_text_focus();
+        }
         if self.npc_dialog.contains(self.cursor, self.viewport()) || self.npc_pressed.is_some() {
             let hit = self.npc_dialog.hit(self.cursor, self.viewport());
             if state == ElementState::Pressed {

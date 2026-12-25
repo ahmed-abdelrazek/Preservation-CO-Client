@@ -7,6 +7,17 @@ use std::collections::BTreeMap;
 pub const LEVEL_UP_MESSAGE: &str = "Congratulations! You've leveled up!";
 pub const LEVEL_UP_EFFECT: &str = "LevelUp";
 pub const LEVEL_UP_SOUND: &str = "sound/levelup.wav";
+const DROP_CAPACITY: usize = 64;
+const CUE_CAPACITY: usize = 8;
+
+/// A server reply that the original client answers with a sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceCue {
+    /// `1009/28`: an owned item was enchanted with a gem.
+    Enchanted,
+    /// `1009/26`: three fireworks.
+    Fireworks,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatMessage {
@@ -84,6 +95,10 @@ pub struct Snapshot {
     pub skills: Vec<crate::combat::Skill>,
     pub guild: Option<crate::guild::Guild>,
     pub ground: Vec<crate::ground::Item>,
+    /// Newly appeared floor items, oldest first, for one-shot drop cues.
+    pub drops: Vec<(u64, std::time::Instant, crate::ground::Item)>,
+    /// Recent server replies with a sound, oldest first.
+    pub cues: Vec<(u64, std::time::Instant, ServiceCue)>,
     pub messages: Vec<ChatMessage>,
     pub broadcasts: Vec<ChatMessage>,
     pub warehouse: Option<crate::warehouse::Warehouse>,
@@ -91,6 +106,8 @@ pub struct Snapshot {
     pub unlocking: BTreeMap<u32, u32>,
     pub inspected_equipment: Option<InspectedEquipment>,
     pub weather: Option<packet::Weather>,
+    /// Counts `1016` packets, so a repeat of the same one is still seen.
+    pub weather_packets: u32,
     pub social: crate::friends::SocialLists,
     pub team: crate::team::TeamState,
     pub trade: crate::trade::TradeState,
@@ -201,6 +218,10 @@ pub struct State {
     guild: Option<crate::guild::Guild>,
     guild_queries: std::collections::BTreeSet<u32>,
     ground: BTreeMap<u32, crate::ground::Item>,
+    drops: std::collections::VecDeque<(u64, std::time::Instant, crate::ground::Item)>,
+    drop_sequence: u64,
+    cues: std::collections::VecDeque<(u64, std::time::Instant, ServiceCue)>,
+    cue_sequence: u64,
     messages: Vec<ChatMessage>,
     broadcasts: Vec<ChatMessage>,
     message_sequence: u64,
@@ -210,6 +231,8 @@ pub struct State {
     unlocking: BTreeMap<u32, u32>,
     inspected_equipment: Option<InspectedEquipment>,
     pub weather: Option<packet::Weather>,
+    /// Counts `1016` packets, so a repeat of the same one is still seen.
+    pub weather_packets: u32,
     social: crate::friends::SocialLists,
     team: crate::team::TeamState,
     pub trade: crate::trade::TradeState,
@@ -375,6 +398,17 @@ impl State {
                 if self.ground.len() >= 1024 && !self.ground.contains_key(&item.identity) {
                     // Over the visibility bound: ignore the extra item rather than end the session.
                     return Ok(());
+                }
+                if !self.ground.contains_key(&item.identity) {
+                    if self.drops.len() >= DROP_CAPACITY {
+                        self.drops.pop_front();
+                    }
+                    self.drop_sequence += 1;
+                    self.drops.push_back((
+                        self.drop_sequence,
+                        std::time::Instant::now(),
+                        item.clone(),
+                    ));
                 }
                 self.ground.insert(item.identity, item);
                 self.revision = self.revision.wrapping_add(1);

@@ -398,6 +398,7 @@ fn ground_lifecycle_and_server_messages_are_bounded_and_coalesced() {
     let revision = s.revision;
     s.ground(item).unwrap();
     assert_eq!(s.revision, revision);
+    assert_eq!(s.drops.len(), 1, "a re-sent item stays silent");
     raw[18] = 3;
     s.ground(crate::ground::Item::decode(&raw).unwrap())
         .unwrap();
@@ -406,6 +407,17 @@ fn ground_lifecycle_and_server_messages_are_bounded_and_coalesced() {
     s.ground(crate::ground::Item::decode(&raw).unwrap())
         .unwrap();
     assert!(s.ground.is_empty());
+    assert_eq!(s.drops.len(), 1, "updates and removal queue no drop");
+    for id in 0..80_u32 {
+        raw[4..8].copy_from_slice(&(100 + id).to_le_bytes());
+        raw[18] = 1;
+        s.ground(crate::ground::Item::decode(&raw).unwrap())
+            .unwrap();
+    }
+    assert_eq!(s.drops.len(), 64);
+    assert_eq!(s.drops.back().unwrap().0, 81);
+    s.storage_clear();
+    assert!(s.drops.is_empty());
     for n in 0..40 {
         s.message(n.to_string()).unwrap();
     }
@@ -829,3 +841,42 @@ fn proposals_require_a_named_peer_and_local_recipient() {
 mod attributes;
 #[path = "state/progression.rs"]
 mod progression;
+
+#[test]
+fn enchant_and_firework_replies_queue_bounded_cues() {
+    let hero = packet::UserInfo {
+        identity: 42,
+        name: "Hero".into(),
+        mate: String::new(),
+        lookface: 2001,
+        level: 70,
+        profession: 10,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    };
+    let mut state = State::default();
+    state.initialize(hero.clone()).unwrap();
+    state.item(item(7, 1_000_000, 0)).unwrap();
+    let reply = |identity, kind| crate::items::Action {
+        identity,
+        parameter: 0,
+        kind,
+        timestamp: 0,
+    };
+    state.item_action(reply(8, 28)).unwrap();
+    assert!(state.snapshot().unwrap().cues.is_empty(), "unowned item");
+    state.item_action(reply(7, 28)).unwrap();
+    state.item_action(reply(1, 26)).unwrap();
+    let cues = state.snapshot().unwrap().cues;
+    assert_eq!(
+        cues.iter().map(|cue| (cue.0, cue.2)).collect::<Vec<_>>(),
+        [(1, ServiceCue::Enchanted), (2, ServiceCue::Fireworks)]
+    );
+    for _ in 0..20 {
+        state.item_action(reply(1, 26)).unwrap();
+    }
+    assert_eq!(state.snapshot().unwrap().cues.len(), CUE_CAPACITY);
+    state.initialize(hero).unwrap();
+    assert!(state.snapshot().unwrap().cues.is_empty());
+}

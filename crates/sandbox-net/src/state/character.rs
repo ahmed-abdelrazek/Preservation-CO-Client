@@ -19,6 +19,8 @@ impl State {
         self.guild = None;
         self.guild_queries.clear();
         self.ground.clear();
+        self.drops.clear();
+        self.cues.clear();
         self.messages.clear();
         self.sent_chat.clear();
         self.broadcasts.clear();
@@ -204,6 +206,8 @@ impl State {
             skills: self.skills.values().cloned().collect(),
             guild: self.guild.clone(),
             ground: self.ground.values().cloned().collect(),
+            drops: self.drops.iter().cloned().collect(),
+            cues: self.cues.iter().copied().collect(),
             messages: self.messages.clone(),
             broadcasts: self.broadcasts.clone(),
             warehouse: self.warehouse.clone(),
@@ -211,6 +215,7 @@ impl State {
             unlocking: self.unlocking.clone(),
             inspected_equipment: self.inspected_equipment.clone(),
             weather: self.weather,
+            weather_packets: self.weather_packets,
             social: self.social.clone(),
             team: self.team.clone(),
             trade: self.trade.clone(),

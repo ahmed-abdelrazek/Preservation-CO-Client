@@ -12,6 +12,7 @@ impl State {
         self.clear_inspected_equipment();
         if !self.ground.is_empty() {
             self.ground.clear();
+            self.drops.clear();
             self.revision = self.revision.wrapping_add(1);
         }
         if self.weather.take().is_some() {
@@ -151,8 +152,20 @@ impl State {
                     self.appearance_revision = self.appearance_revision.wrapping_add(1);
                 }
             }
+            26 => self.push_cue(ServiceCue::Fireworks),
+            28 if self.items.contains_key(&action.identity) => {
+                self.push_cue(ServiceCue::Enchanted);
+            }
             _ => {}
         }
         Ok(())
+    }
+    fn push_cue(&mut self, cue: ServiceCue) {
+        if self.cues.len() >= super::CUE_CAPACITY {
+            self.cues.pop_front();
+        }
+        self.cue_sequence += 1;
+        self.cues
+            .push_back((self.cue_sequence, std::time::Instant::now(), cue));
     }
 }

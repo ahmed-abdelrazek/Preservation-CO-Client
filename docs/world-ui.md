@@ -1369,3 +1369,20 @@ established the following HUD and panel parity fixes:
   `State::item_action` restricts `1009/3` (`RemoveInventory`) to bag items
   (`slot == 0`), matching `0x4b0a1c`, so equipped items (`slot 1..=9`) are
   removed only by `1009/18` and never dropped by a non-native `1009/3`.
+- **Death preserves selected footer skill (`Conquer.exe` `0x46ba10`, `0x4751c5` case `0x431`, `0x45fe50`)**:
+  `+0x9007c` holds the selected regular footer skill across death/ghost states while
+  darkening/disabling casting until revived.
+- **NPC dialog portrait placement (`Conquer.exe` `0x4593b6`, `Dialog23`)**:
+  `0x4593b6` ignores packet `2032/4`'s `data` position word and renders a `64×64`
+  avatar at fixed inner coordinates inside `DialogTask.dds` (works identically for
+  both TQServer and Redux `data = 0`).
+- **NPC idle and hover/click animations (`RoleView.dll` `0x1000328f`, `0x1000347b`, `0x100034af`, `0x10003648`; `GameData.dll` `0x100036a6`)**:
+  `npc.ini` provides `StandByMotion` (`+0x58`), `BlazeMotion` (`+0x5c`), and `RestMotion` (`+0x60`).
+  On pointer hit-test or click, `C3DNpc::Draw` plays `BlazeMotion` once (subject to a `20 s`
+  cooldown) and returns to `StandByMotion`; after each `StandByMotion` cycle, `rand() % 30 == 15`
+  plays `RestMotion` once.
+- **Footer chat & recipient editing + `F1`–`F10` dispatch (`Conquer.exe` `0x46dec5`)**:
+  `VK_F1..VK_F10` dispatch hotbar shortcuts directly without requiring chat to be unfocused;
+  clicking outside an edit control clears text focus, and both `Chat` and `Recipient` fields
+  support caret movement (`Left`/`Right`/`Home`/`End`), `Delete`, `Shift+Arrow` selection,
+  mouse click/drag selection, and `Ctrl+C`/`Ctrl+V`/`Ctrl+X`/`Ctrl+A`.

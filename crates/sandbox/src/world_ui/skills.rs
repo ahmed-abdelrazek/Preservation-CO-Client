@@ -85,7 +85,13 @@ impl View {
             stamina: d.number(120),
         })
     }
-    pub fn skill_selectable_for(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
+    /// Whether `id` can remain in the footer skill slot across updates
+    /// (preserves regular skills across death/ghost, per Conquer.exe 0x46ba10).
+    pub(super) fn skill_retainable_for(
+        &self,
+        status: &sandbox_net::state::Snapshot,
+        id: u16,
+    ) -> bool {
         let Some(skill) = status.skills.iter().find(|s| s.identity == id) else {
             return false;
         };
@@ -98,17 +104,6 @@ impl View {
         };
         if !definition.visible()
             || definition.target_flags() & 8 != 0
-            || status.is_ghost()
-            || status
-                .attributes
-                .get(&26)
-                .is_some_and(|flags| flags & 0x20 != 0)
-            || status
-                .attributes
-                .get(&0)
-                .copied()
-                .unwrap_or(u64::from(status.character.health))
-                == 0
             || sandbox_net::combat::validate_equipment(id, &status.items).is_err()
             || definition.category() == 1 && !status.xp_ready()
         {
@@ -124,6 +119,21 @@ impl View {
                     [4, 5].contains(&i.slot)
                 }) && (family == subtype || subtype == 420 && family == 421)
             })
+    }
+
+    pub fn skill_selectable_for(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
+        !status.is_ghost()
+            && !status
+                .attributes
+                .get(&26)
+                .is_some_and(|flags| flags & 0x20 != 0)
+            && status
+                .attributes
+                .get(&0)
+                .copied()
+                .unwrap_or(u64::from(status.character.health))
+                != 0
+            && self.skill_retainable_for(status, id)
     }
     pub(super) fn skill_icon(&self, image: &mut RgbaImage, id: u16, rect: [f32; 4]) {
         let key = format!("@skill/{id}");

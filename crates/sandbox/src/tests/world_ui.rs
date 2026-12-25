@@ -280,7 +280,7 @@ fn conceal_arrow_press_has_no_yellow_border_and_flashes_when_unread() {
     assert!(!view.social_ui.comm.strip.conceal_flashing());
 }
 
-fn test_snapshot() -> sandbox_net::state::Snapshot {
+pub(super) fn test_snapshot() -> sandbox_net::state::Snapshot {
     sandbox_net::state::Snapshot {
         xp_started: None,
         status_icons: Vec::new(),

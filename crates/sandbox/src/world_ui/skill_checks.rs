@@ -304,12 +304,14 @@ impl View {
         self.selected_skill = Some(1000);
         fixture.character.lookface = 980_001_003;
         self.update(fixture.clone());
-        if self.selected_skill.is_some()
+        if self.selected_skill != Some(1000)
+            || self.skill_selectable_for(&fixture, 1000)
             || !self.tray_buttons().is_empty()
             || !self.revive_buttons().is_empty()
         {
             return Err(
-                "Ghost appearance alone must suppress skills without starting revive".into(),
+                "Ghost appearance alone must darken/suppress skills without clearing footer slot or starting revive"
+                    .into(),
             );
         }
         fixture.attributes.insert(26, 0x400);

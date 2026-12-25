@@ -65,7 +65,9 @@ Primary docs: [actors-combat.md](actors-combat.md), [gem-effects.md](gem-effects
   without replacing the regular footer skill. Disabled/passive skills are dark
   and silent in both UI locations, except that a click in the Status Skills tab
   shows any skill's description (owner, December 12); they never become the
-  active skill or cast. Clear an unusable/removed selection. Skill and weapon
+  active skill or cast. Preserve the selected regular footer skill across
+  death/ghost (darkened until revived), and clear only an unlearned/removed or
+  weapon-mismatched selection. Skill and weapon
   rows keep the normal cursor, and the weapon/skill info boxes change only on
   click. Native `1025` proficiency and owned `109`/`110` removal are
   server-driven, not local awards.

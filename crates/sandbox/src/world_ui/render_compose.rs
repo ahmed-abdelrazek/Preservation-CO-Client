@@ -152,14 +152,6 @@ impl View {
                     &mut image,
                     &self.font,
                     &text,
-                    [276.0, y + 1.0],
-                    15.0,
-                    [0, 0, 0],
-                );
-                crate::labels::write_sized(
-                    &mut image,
-                    &self.font,
-                    &text,
                     [275.0, y],
                     15.0,
                     [1, 245, 70],
@@ -168,14 +160,6 @@ impl View {
                     && at.elapsed() < std::time::Duration::from_secs(2)
                 {
                     let gain = format!("+{delta}");
-                    crate::labels::write_sized(
-                        &mut image,
-                        &self.font,
-                        &gain,
-                        [366.0, y + 1.0],
-                        15.0,
-                        [0, 0, 0],
-                    );
                     crate::labels::write_sized(
                         &mut image,
                         &self.font,

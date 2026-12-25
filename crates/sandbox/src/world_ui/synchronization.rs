@@ -58,7 +58,7 @@ impl View {
         self.craft_ui.prune(&status.items);
         if self
             .selected_skill
-            .is_some_and(|id| !self.skill_selectable_for(&status, id))
+            .is_some_and(|id| !self.skill_retainable_for(&status, id))
         {
             self.selected_skill = None;
             self.revision = self.revision.wrapping_add(1);

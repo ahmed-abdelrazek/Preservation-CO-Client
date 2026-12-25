@@ -2,17 +2,15 @@ use super::*;
 impl View {
     pub fn rebuild(&mut self) {
         let w = self.background.width();
-        let position = self.page.portrait.map_or(0, |(_, p)| p);
-        let portrait = self.portrait.as_ref().map(|p| {
-            (
-                p.width(),
-                p.height(),
-                [
-                    (position & 65535).min(w.saturating_sub(p.width() + 160)),
-                    (position >> 16).min(80),
-                ],
-            )
-        });
+        // Conquer.exe 0x4593b6 ignores 2032/4's position data and always draws a
+        // 64x64 avatar at fixed inner offsets inside DialogTask.dds. Align inside
+        // the 12px gold frame with the choices column (x=18) and description top (y=16).
+        const PORTRAIT_SIZE: u32 = 64;
+        const PORTRAIT_ORIGIN: [u32; 2] = [18, 16];
+        let portrait = self
+            .portrait
+            .as_ref()
+            .map(|_| (PORTRAIT_SIZE, PORTRAIT_SIZE, PORTRAIT_ORIGIN));
         let page = self.display_page();
         let plan = layout(&page, &self.input, w, portrait, self.local_page, |c| {
             self.font.metrics(c, 14.).advance_width
@@ -72,9 +70,9 @@ impl View {
         if let (Some(p), Some((_, _, xy))) = (&self.portrait, portrait) {
             let p = image::imageops::resize(
                 p,
-                p.width() * 2,
-                p.height() * 2,
-                image::imageops::FilterType::Nearest,
+                PORTRAIT_SIZE * 2,
+                PORTRAIT_SIZE * 2,
+                image::imageops::FilterType::Lanczos3,
             );
             image::imageops::overlay(
                 &mut self.image,

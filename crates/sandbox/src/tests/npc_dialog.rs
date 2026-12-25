@@ -125,3 +125,64 @@ fn hovering_choice_keeps_normal_cursor_while_close_uses_button_cursor() {
     assert!(view.hovered());
     assert!(view.close_hovered());
 }
+
+#[test]
+fn portrait_stays_inside_dialog_frame_regardless_of_server_position_data() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets).unwrap();
+    view.replace(
+        &mut assets,
+        Snapshot {
+            revision: 1,
+            visible: true,
+            text: "Welcome!".into(),
+            portrait: None,
+            options: vec![(1, "Ok".into())],
+            ..Default::default()
+        },
+    );
+    let baseline_corner = view.image.get_pixel(4, 4).0;
+    for (rev, data) in [(2, 0), (3, 10 | (10 << 16))] {
+        view.replace(
+            &mut assets,
+            Snapshot {
+                revision: rev,
+                visible: true,
+                text: "Welcome!".into(),
+                portrait: Some((1, data)),
+                options: vec![(1, "Ok".into())],
+                ..Default::default()
+            },
+        );
+        // Top-left gold frame (x=2, y=2 -> 4,4 at 2x) must remain untouched.
+        assert_eq!(view.image.get_pixel(4, 4).0, baseline_corner);
+        // Portrait occupies [18..82, 16..80] in 1x space -> [36..164, 32..160] at 2x.
+        let mut non_bg = 0;
+        for y in 36..156 {
+            for x in 40..160 {
+                if view.image.get_pixel(x, y).0[3] > 0 {
+                    non_bg += 1;
+                }
+            }
+        }
+        assert!(non_bg > 500, "Expected portrait pixels inside dialog");
+    }
+    let l = layout(
+        &Snapshot {
+            text: "Welcome!".into(),
+            portrait: Some((1, 0)),
+            options: vec![(1, "Ok".into())],
+            ..Default::default()
+        },
+        "",
+        542,
+        Some((64, 64, [18, 16])),
+        0,
+        |_| 7.,
+    );
+    assert!(l.text[0].1[0] >= 94.0);
+    assert!(l.choices[0].2[1] >= 90.0);
+}

@@ -409,8 +409,13 @@ impl Renderer {
                     blend: effect.timing.blend,
                 });
             }
-            let playing = self.flashes.entry(actor.spawn.identity).or_default();
-            for trail in playing.update(model, pose.action, pose.progress, pose.facing, now) {
+            let trails = if self.warming {
+                Vec::new()
+            } else {
+                let playing = self.flashes.entry(actor.spawn.identity).or_default();
+                playing.update(model, pose.action, pose.progress, pose.facing, now)
+            };
+            for trail in trails {
                 let Some(texture) = self.texture(assets, &trail.texture) else {
                     continue;
                 };

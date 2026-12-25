@@ -345,9 +345,12 @@ impl Renderer {
             started,
         );
         let cool = character.cool_sample(player.action, player.action_elapsed, player.cool_echo);
-        let trails =
+        let trails = if self.warming {
+            Vec::new()
+        } else {
             self.hero_flashes
-                .update(character, action, action_progress, attack_facing, started);
+                .update(character, action, action_progress, attack_facing, started)
+        };
         let mut hero_meshes_bounds = [
             f32::INFINITY,
             f32::INFINITY,

@@ -19,6 +19,10 @@ use std::{
 const RESTART: f32 = 0.05;
 /// Native `Shape_SetSegment` `0x10013a70`: steps drawn per remembered position.
 const STEPS: u32 = 5;
+/// `C3_CORE_DLL.dll 0x10013ae0` (`Shape_Draw`) records one blade position per rendered frame;
+/// 60 Hz frame spacing replaces the INI's 41 ms effect interval so trails collapse promptly
+/// when an attack ends.
+const RIBBON_STEP_SECONDS: f32 = 1.0 / 60.0;
 
 pub struct FlashEffect {
     pub name: String,
@@ -52,8 +56,21 @@ pub(super) fn load(
     let mut loaded: HashMap<(String, usize), Option<Arc<FlashEffect>>> = HashMap::new();
     let mut flashes = Vec::new();
     for weapon in weapons {
+        let two_hand_super_clear = matches!(
+            (weapon.item / 1000) % 1000,
+            510 | 530 | 540 | 560 | 561 | 580
+        ) && (239..=339).contains(&(weapon.item % 1000))
+            && weapon.item % 10 == 9;
         for &action in &actions {
-            let effect = match table.get(weapon.item, action) {
+            let row = table.get(weapon.item, action).or_else(|| {
+                // `Action3DEffect.ini` stops its `=none` clear rows at `.229` for 2H weapons;
+                // mirror `.229` clear rules to `.239..=339` so returning to idle drops the flash.
+                two_hand_super_clear
+                    .then(|| table.get(weapon.item / 1000 * 1000 + 229, action))
+                    .flatten()
+                    .filter(|e| matches!(e, Effect::Clear))
+            });
+            let effect = match row {
                 None => continue,
                 Some(Effect::Clear) => None,
                 Some(Effect::Play(name)) => {
@@ -219,9 +236,7 @@ impl Playing {
                 };
                 let current = model.vertices(part, seconds, action, facing, progress);
                 let segments = motion.bone_count - 1;
-                // The original remembers one position per drawn frame; its frame rate
-                // is not established, so the effect's own frame interval stands in.
-                let step = timing.interval_ms / 1000.;
+                let step = RIBBON_STEP_SECONDS;
                 history.push_back((now, [current[0].0, current[1].0]));
                 // Keep one sample older than the ribbon reaches, to interpolate from.
                 while history.len() > 2 && age(history[1].0) > segments as f32 * step {

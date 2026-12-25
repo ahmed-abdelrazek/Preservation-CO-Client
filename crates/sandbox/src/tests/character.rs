@@ -362,6 +362,57 @@ fn a_refined_weapon_flashes_once_when_a_swing_starts() {
     );
 }
 
+#[test]
+fn super_wand_clears_flash_on_combat_idle() {
+    use super::flashes::{Playing, load};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/Action3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut role = Character::load_preview(&mut assets, 1, 10).unwrap();
+    let effects = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    let mut weapon = role.weapons[0].clone();
+    for wand in [561_239, 561_339] {
+        weapon.item = wand;
+        let flashes = load(&mut assets, &effects, &textures, &[weapon.clone()]).unwrap();
+        assert!(
+            flashes
+                .iter()
+                .any(|f| f.action == 401
+                    && f.effect.as_ref().is_some_and(|e| e.name == "Flash56146")),
+            "wand {wand} should load Flash56146 on Attack"
+        );
+        assert!(
+            flashes
+                .iter()
+                .any(|f| f.action == 300 && f.effect.is_none()),
+            "wand {wand} should clear flashes on CombatIdle"
+        );
+        role.flashes = flashes;
+        let mut playing = Playing::default();
+        let start = std::time::Instant::now();
+        let at = |s: f32| start + std::time::Duration::from_secs_f32(s);
+        playing.update(&role, Action::Idle, None, 0., at(0.0));
+        assert!(
+            !playing
+                .update(&role, Action::Attack, Some(0.1), 0., at(0.05))
+                .is_empty()
+        );
+        assert!(
+            playing
+                .update(&role, Action::CombatIdle, None, 0., at(0.3))
+                .is_empty()
+        );
+        assert!(
+            playing
+                .update(&role, Action::Jump, Some(0.2), 0., at(0.4))
+                .is_empty()
+        );
+    }
+}
+
 /// Every shipped action row loads, apart from the four whose model file holds
 /// only a camera and so draws nothing.
 #[test]

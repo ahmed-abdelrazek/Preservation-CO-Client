@@ -418,9 +418,18 @@ the level and quality, and the action.
 
 **Compatibility choices:**
 
-- The original adds one remembered line per drawn frame and its frame rate is
-  not established. The effect's 41 ms frame interval is used instead, so the
-  ribbon's length does not depend on the display's refresh rate.
+- `Shape_Draw` (`C3_CORE_DLL.dll 0x10013ae0`) appends one remembered blade line
+  per drawn frame. The client uses a 60 Hz frame step (`1 / 60` s, replacing
+  the INI's 41 ms effect interval) so attack ribbons collapse promptly when a
+  swing ends without depending on high-refresh monitor rates.
+- `renderer/frame.rs` and `renderer/actor_draws.rs` skip flash updates while
+  `self.warming` is true so `warm_scene` stepping through `Action::ALL` does
+  not trigger attack flashes before live rendering starts.
+- `Action3DEffect.ini` omits `=none` clear rows above suffix `.229` on two-handed
+  weapons (`510`/`530`/`540`/`560`/`561`/`580`, including level 120–130 Super
+  Wands `561239..561339`). `flashes::load` mirrors `.229` `=none` clear rules
+  to `.239..=339` (`% 10 == 9`) so returning to `CombatIdle` (`300`) or
+  non-attack actions drops `Flash56146` instead of lingering for 4.14 s.
 - Remembered lines are relative to the role, so walking does not stretch a
   ribbon that is still playing.
 

@@ -42,7 +42,13 @@ fn required<'a>(section: &'a IniSection, key: &str) -> Result<&'a str, String> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("Missing Server.dat property {key}"))
 }
-fn legacy(s: &str) -> Result<String, String> {
+fn legacy(s: &str, utf8: bool) -> Result<String, String> {
+    if utf8 {
+        if s.len() > 1024 || s.chars().any(|c| c == '\0') {
+            return Err("Invalid or oversized Server.dat text".into());
+        }
+        return Ok(s.to_owned());
+    }
     let bytes = s
         .chars()
         .map(|c| u8::try_from(c as u32).map_err(|_| "Invalid legacy INI byte"))
@@ -60,6 +66,10 @@ fn asset(s: &str) -> Result<String, String> {
 }
 impl ServerCatalog {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        Self::parse_with_encoding(bytes, false)
+    }
+
+    pub fn parse_with_encoding(bytes: &[u8], utf8: bool) -> Result<Self, String> {
         if bytes.len() > 4 * 1024 * 1024 {
             return Err("Server.dat exceeds size bound".into());
         }
@@ -94,13 +104,13 @@ impl ServerCatalog {
                 return Err("Server count exceeds bound".into());
             }
             let name = property(header, &format!("GroupName{g}"))?
-                .map(legacy)
+                .map(|s| legacy(s, utf8))
                 .transpose()?
                 .unwrap_or_else(|| movie.trim_end_matches(".swf").to_owned());
             let mut servers = Vec::new();
             for s in 1..=count {
-                let name = legacy(required(group, &format!("Server{s}"))?)?;
-                let wire_name = legacy(required(group, &format!("ServerName{s}"))?)?;
+                let name = legacy(required(group, &format!("Server{s}"))?, utf8)?;
+                let wire_name = legacy(required(group, &format!("ServerName{s}"))?, utf8)?;
                 let address = required(group, &format!("Ip{s}"))?.to_owned();
                 if address.len() > 253
                     || !address.is_ascii()
@@ -114,7 +124,10 @@ impl ServerCatalog {
                 if port == 0 {
                     return Err("Invalid server port".into());
                 }
-                let hint = legacy(property(group, &format!("HintWord{s}"))?.unwrap_or(""))?;
+                let hint = legacy(
+                    property(group, &format!("HintWord{s}"))?.unwrap_or(""),
+                    utf8,
+                )?;
                 // Optional repository lab override; original catalogs omit it.
                 let game_endpoint = match (
                     property(group, &format!("GameIp{s}"))?,

@@ -101,7 +101,11 @@ impl View {
         }
         self.add_panel_buttons(&mut b);
         if self.inventory {
-            b.push((Action::Inventory, [924.0, 447.0, 62.0, 20.0], "Button121"));
+            b.push((
+                Action::CloseInventory,
+                [924.0, 447.0, 62.0, 20.0],
+                "Button121",
+            ));
             b.push((Action::InventoryHelp, [799.0, 447.0, 62.0, 20.0], "Button4"));
             b.push((
                 Action::Credit,

@@ -1,15 +1,14 @@
 use super::*;
 use image::Rgba;
 #[test]
-fn fit_uses_one_camera_and_rejects_invalid_bounds() {
-    let fit = Fit::from_bounds([-20.0, -200.0, 120.0, 10.0]).unwrap();
-    for p in [[-20.0, -200.0, 1.0], [120.0, 10.0, 1.0]] {
-        let (q, _, _) = fit.vertex(p, [0.0; 2], 1.0);
-        assert!(q[0] >= 3.9 && q[0] <= SIZE[0] as f32 - 3.9);
-        assert!(q[1] >= 3.9 && q[1] <= SIZE[1] as f32 - 3.9);
-    }
-    assert!(Fit::from_bounds([f32::NAN, 0.0, 1.0, 1.0]).is_err());
-    assert!(Fit::from_bounds([2.0, 0.0, 1.0, 1.0]).is_err());
+fn fit_uses_fixed_native_scale_anchor_and_rejects_invalid_bounds() {
+    let fit = Fit::native_for_bounds([-20.0, -200.0, 120.0, 10.0], 1.0).unwrap();
+    let (feet, _, _) = fit.vertex([0.0, 0.0, 1.0], [0.0; 2], 1.0);
+    assert_eq!(feet, [ANCHOR[0], ANCHOR[1], 1.0]);
+    let (head, _, _) = fit.vertex([0.0, -100.0, 1.0], [0.0; 2], 1.0);
+    assert!((head[1] - (ANCHOR[1] - 100.0 * NATIVE_SCALE)).abs() < 0.01);
+    assert!(Fit::native_for_bounds([f32::NAN, 0.0, 1.0, 1.0], 1.0).is_err());
+    assert!(Fit::native_for_bounds([2.0, 0.0, 1.0, 1.0], 1.0).is_err());
 }
 #[test]
 fn additive_effects_respect_actor_depth_without_writing_it() {

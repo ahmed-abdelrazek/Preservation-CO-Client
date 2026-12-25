@@ -15,6 +15,16 @@ impl View {
         })
     }
 
+    pub(super) fn equip_rank_art(rank: u32, female: bool) -> &'static str {
+        Self::rank_art(rank, female).unwrap_or("White")
+    }
+
+    pub(super) fn draw_noble_equipment(&self, image: &mut RgbaImage, rank: u32, female: bool) {
+        let name = Self::equip_rank_art(rank, female);
+        self.art(image, &format!("nob_{name}64"), 0, 45, 145);
+        self.art(image, &format!("nob_{name}Font64"), 0, 92, 124);
+    }
+
     pub(super) fn draw_noble_badge(
         &self,
         image: &mut RgbaImage,

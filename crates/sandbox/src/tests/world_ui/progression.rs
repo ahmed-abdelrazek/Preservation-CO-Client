@@ -67,6 +67,18 @@ fn path_finding_menu_cascades_on_hover_and_routes_direct_and_sub_targets() {
 fn warehouse_includes_native_bottom_help_and_close_buttons() {
     let buttons = warehouse_base_buttons();
     assert!(
+        buttons.iter().any(|(a, r, art)| *a == Action::WithdrawMoney
+            && *r == [46.0, 119.0, 58.0, 20.0]
+            && *art == "Button181"),
+        "Warehouse must expose Withdraw on the left [161-1619]"
+    );
+    assert!(
+        buttons.iter().any(|(a, r, art)| *a == Action::DepositMoney
+            && *r == [150.0, 119.0, 58.0, 20.0]
+            && *art == "Button180"),
+        "Warehouse must expose Deposit on the right [161-1621]"
+    );
+    assert!(
         buttons.iter().any(|(a, r, art)| *a == Action::Help
             && *r == [44.0, 413.0, 46.0, 24.0]
             && *art == "Button4"),
@@ -79,6 +91,62 @@ fn warehouse_includes_native_bottom_help_and_close_buttons() {
         "Warehouse must expose bottom Close button [161-1624]"
     );
     assert_eq!(View::panel_topic(Some(Panel::Warehouse(8))), 17);
+}
+
+#[test]
+fn exp_bar_toggles_green_inline_readout_on_click_without_hover_tooltip() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view =
+        View::load(&mut assets, std::env::temp_dir().join("exp_click_test.ini")).unwrap();
+    let mut state = sandbox_net::state::State::default();
+    state
+        .initialize(sandbox_net::packet::UserInfo {
+            identity: 1,
+            name: "Test".into(),
+            mate: "None".into(),
+            lookface: 1003,
+            hair: 0,
+            health: 100,
+            level: 10,
+            profession: 15,
+            raw: vec![0; 71],
+        })
+        .unwrap();
+    let mut b = vec![0_u8; 24];
+    b[..2].copy_from_slice(&24_u16.to_le_bytes());
+    b[2..4].copy_from_slice(&1017_u16.to_le_bytes());
+    b[4..8].copy_from_slice(&1_u32.to_le_bytes());
+    b[8..12].copy_from_slice(&1_u32.to_le_bytes());
+    b[12..16].copy_from_slice(&5_u32.to_le_bytes());
+    b[16..24].copy_from_slice(&4200_u64.to_le_bytes());
+    state.receive(&b).unwrap();
+    view.update(state.snapshot().unwrap());
+
+    assert!(!view.tooltip_allowed(Action::Experience));
+    assert!(!view.exp_visible);
+    view.press([150.0, 728.0], [1024.0, 768.0]);
+    view.release();
+    assert!(view.exp_visible);
+
+    let character = Character::load(&mut assets, 1).unwrap();
+    let (img, _) = view.render(&character);
+    let has_green = (275..360).any(|x| {
+        (675..695).any(|y| {
+            let p = img.get_pixel(x, y).0;
+            p[1] > 200 && p[0] < 40 && p[2] < 100
+        })
+    });
+    assert!(
+        has_green,
+        "Expected bright green #01F546 EXP readout above footer"
+    );
+
+    view.press([150.0, 728.0], [1024.0, 768.0]);
+    view.release();
+    assert!(!view.exp_visible);
 }
 
 #[test]

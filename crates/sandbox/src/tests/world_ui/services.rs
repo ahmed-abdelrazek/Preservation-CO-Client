@@ -613,7 +613,10 @@ fn sound_cues_follow_the_pressed_button_and_a_refused_potion() {
     hero.attributes
         .extend([(0, 100), (1, 100), (2, 10), (3, 10)]);
     view.update(hero);
-    assert!(matches!(view.item_command(9, None), Command::None));
+    assert!(matches!(
+        view.item_command(9, None),
+        Command::Notice(ref msg) if msg == "Your HP is full."
+    ));
     assert!(view.take_refusal());
     assert!(!view.take_refusal(), "one refusal, one sound");
 }

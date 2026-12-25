@@ -77,35 +77,25 @@ impl View {
         }
     }
     pub(super) fn draw_drop(&self, image: &mut RgbaImage) {
-        let Some((id, _)) = self.drop_confirmation else {
+        if self.drop_confirmation.is_none() {
             return;
-        };
-        let dx = i64::from(self.width - 1024) / 2;
-        let dy = i64::from(self.height - 768) / 2;
-        let dim = RgbaImage::from_pixel(self.width, self.height, image::Rgba([0, 0, 0, 150]));
-        image::imageops::overlay(image, &dim, 0, 0);
-        self.art(image, "Dialog15", 0, 367 + dx, 329 + dy);
-        let name = self
-            .status
-            .as_ref()
-            .and_then(|s| s.items.iter().find(|i| i.identity == id))
-            .map(|i| self.catalog.name(i.kind))
-            .unwrap_or_else(|| "this item".into());
-        crate::labels::write(
-            image,
-            &self.font,
-            &format!("Drop {name}?"),
-            [385.0 + dx as f32, 350.0 + dy as f32],
-            [255, 80, 80],
-        );
+        }
+        let [x, y, ..] = self.invite_rect();
+        self.art(image, "Dialog15", 0, x as i64, y as i64);
+        let text = "Are you sure you want to drop it?";
+        let width = text.chars().count() as f32 * 6.0;
+        let tx = x + 10.0 + ((275.0 - width) * 0.5).max(0.0);
+        crate::labels::write(image, &self.font, text, [tx, y + 16.0], [255, 255, 0]);
         for (action, r, art) in self.buttons() {
-            self.art(
-                image,
-                art,
-                usize::from(self.pressed == Some(action)),
-                r[0] as i64 + dx,
-                r[1] as i64,
-            );
+            if !art.is_empty() {
+                self.art(
+                    image,
+                    art,
+                    usize::from(self.pressed == Some(action)),
+                    r[0] as i64,
+                    r[1] as i64,
+                );
+            }
         }
     }
 }

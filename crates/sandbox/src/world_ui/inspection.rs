@@ -81,10 +81,10 @@ impl View {
         Some((
             inspected.target,
             [
-                left + (x + 50.) * sx,
-                top + (y + 109.) * sy,
-                140. * sx,
-                195. * sy,
+                left + (x + 35.) * sx,
+                top + (y + 52.) * sy,
+                200. * sx,
+                260. * sy,
             ],
         ))
     }

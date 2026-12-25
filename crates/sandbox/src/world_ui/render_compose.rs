@@ -142,6 +142,50 @@ impl View {
                     }
                 }
             }
+            if self.exp_visible {
+                let text = self.experience_values().map_or_else(
+                    || format!("EXP: {}", self.value(5)),
+                    |(v, m)| format_level_exp_display(v, m),
+                );
+                let y = 675.0 + shift as f32;
+                crate::labels::write_sized(
+                    &mut image,
+                    &self.font,
+                    &text,
+                    [276.0, y + 1.0],
+                    15.0,
+                    [0, 0, 0],
+                );
+                crate::labels::write_sized(
+                    &mut image,
+                    &self.font,
+                    &text,
+                    [275.0, y],
+                    15.0,
+                    [1, 245, 70],
+                );
+                if let Some((delta, at)) = self.exp_gain
+                    && at.elapsed() < std::time::Duration::from_secs(2)
+                {
+                    let gain = format!("+{delta}");
+                    crate::labels::write_sized(
+                        &mut image,
+                        &self.font,
+                        &gain,
+                        [366.0, y + 1.0],
+                        15.0,
+                        [0, 0, 0],
+                    );
+                    crate::labels::write_sized(
+                        &mut image,
+                        &self.font,
+                        &gain,
+                        [365.0, y],
+                        15.0,
+                        [1, 245, 70],
+                    );
+                }
+            }
             self.draw_panels(&mut image, character);
             self.draw_controls(&mut image);
             if let Some((tip, rect)) = self.hover_tooltip(character) {

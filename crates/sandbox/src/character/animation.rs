@@ -129,7 +129,12 @@ impl Character {
         effect: &crate::weapon_effects::ParticleEffect,
         seconds: f32,
     ) -> Vec<ParticleVertex> {
-        self.particles_in_view(effect, seconds, Action::Idle, (0.0, None, 0.0))
+        self.particles_in_view(
+            effect,
+            seconds,
+            Action::Idle,
+            (0.0, None, -15.0_f32.to_radians()),
+        )
     }
     pub(super) fn particles_in_view(
         &self,
@@ -219,7 +224,12 @@ impl Character {
         )
     }
     pub fn portrait_vertices(&self, part: &Part, seconds: f32) -> Vec<([f32; 3], [f32; 2])> {
-        self.vertices_in_view(part, seconds, Action::Idle, (0.0, None, 0.0))
+        self.vertices_in_view(
+            part,
+            seconds,
+            Action::Idle,
+            (0.0, None, -15.0_f32.to_radians()),
+        )
     }
     pub(super) fn vertices_in_view(
         &self,

@@ -6,8 +6,12 @@ use crate::{
     weapon_effects::Blend,
 };
 use image::RgbaImage;
-pub const SIZE: [u32; 2] = [140, 195];
-pub const ORIGIN: [i64; 2] = [51, 160];
+pub const SIZE: [u32; 2] = [200, 260];
+pub const ORIGIN: [i64; 2] = [40, 120];
+/// Conquer.exe `0x44c398` -> `0x4ad244`: `FUN_004ad244(&hero, x + 80, y + 225, 150, -15)`.
+const ANCHOR: [f32; 2] = [80.0, 225.0];
+/// Fixed 150% portrait zoom (`150 * 0.7 / 100.0 = 1.05` over `0.75` base `vertices_in_view` scale).
+const NATIVE_SCALE: f32 = 1.05 / 0.75;
 #[derive(Clone, Copy)]
 pub struct Fit {
     scale: f32,
@@ -21,7 +25,8 @@ impl Fit {
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
         ];
-        // Fit the idle cycle once. Per-frame refitting would make breathing resize the body.
+        // Validate non-empty finite portrait geometry across the idle cycle, then
+        // apply the fixed native 150% zoom and feet anchor instead of auto-fitting.
         for sample in 0..32 {
             let seconds = character.duration(Action::Idle).as_secs_f32() * sample as f32 / 32.0;
             for part in character.parts.iter().filter(|p| p.effect.is_none()) {
@@ -33,20 +38,15 @@ impl Fit {
                 }
             }
         }
-        Self::from_bounds(bounds)
+        Self::native_for_bounds(bounds, character.display_scale)
     }
-    fn from_bounds(bounds: [f32; 4]) -> Result<Self> {
+    fn native_for_bounds(bounds: [f32; 4], display_scale: f32) -> Result<Self> {
         if !bounds.iter().all(|v| v.is_finite()) || bounds[2] < bounds[0] || bounds[3] < bounds[1] {
             return Err("Invalid equipment portrait bounds".into());
         }
-        let scale = ((SIZE[0] as f32 - 8.0) / (bounds[2] - bounds[0]).max(1.0))
-            .min((SIZE[1] as f32 - 8.0) / (bounds[3] - bounds[1]).max(1.0));
         Ok(Self {
-            scale,
-            offset: [
-                (SIZE[0] as f32 - (bounds[2] - bounds[0]) * scale) * 0.5 - bounds[0] * scale,
-                (SIZE[1] as f32 - (bounds[3] - bounds[1]) * scale) * 0.5 - bounds[1] * scale,
-            ],
+            scale: NATIVE_SCALE / display_scale.max(0.05),
+            offset: ANCHOR,
         })
     }
     fn vertex(self, p: [f32; 3], uv: [f32; 2], opacity: f32) -> crate::character::ParticleVertex {

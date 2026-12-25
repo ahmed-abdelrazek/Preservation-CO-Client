@@ -7,8 +7,18 @@ impl View {
             .is_none_or(|old| old.character.identity != status.character.identity)
         {
             self.social_ui = Default::default();
+            self.exp_visible = false;
+            self.exp_gain = None;
             self.load_names(status.character.identity);
             self.load_communication(status.character.identity);
+        } else if let Some(old) = &self.status
+            && let (Some(prev), Some(next)) = (
+                old.attributes.get(&5).copied(),
+                status.attributes.get(&5).copied(),
+            )
+            && next > prev
+        {
+            self.exp_gain = Some((next - prev, std::time::Instant::now()));
         }
         if let Some(Panel::Warehouse(id)) = self.panel
             && self.sash_rows(id).is_some()
@@ -248,6 +258,8 @@ impl View {
     pub fn clear(&mut self) {
         self.social_ui = Default::default();
         self.xp_dismissed = false;
+        self.exp_visible = false;
+        self.exp_gain = None;
         self.skills_open = false;
         self.broadcasts_open = false;
         self.path_open = false;

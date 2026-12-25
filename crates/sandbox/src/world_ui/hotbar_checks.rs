@@ -247,15 +247,16 @@ impl View {
         self.hotbar.slots[2] = Some(crate::hotbar::Binding::Consumable(mana));
         let previous_effect = self.activation;
         self.take_refusal();
-        for index in [1, 2] {
+        for (index, expected_notice) in [(1, "Your HP is full."), (2, "Your MP is full.")] {
             let p = point(self, Action::Hotbar(index as u8))?;
-            if !matches!(self.activate_hotbar(index), Command::None)
-                || !matches!(self.right_click(p, viewport), Command::None)
-                || self.activation != previous_effect
+            if !matches!(self.activate_hotbar(index), Command::Notice(ref msg) if msg == expected_notice)
+                || self.activation == previous_effect
+                || !self.take_refusal()
+                || !matches!(self.right_click(p, viewport), Command::Notice(ref msg) if msg == expected_notice)
                 || !self.take_refusal()
             {
                 return Err(
-                    "Full HP/mana potion must send no command, notice or new effect".into(),
+                    "Full HP/mana potion must animate, refuse with error cue, and send no item request".into(),
                 );
             }
         }
@@ -298,7 +299,7 @@ impl View {
         std::fs::write(
             directory.join("hotbar-checks.json"),
             serde_json::to_vec_pretty(
-                &serde_json::json!({"socketsOpened":false,"livePlayerChanged":false,"syntheticConsumables":true,"allTenActionButtons":true,"dragActionsToAllTenSlots":true,"heldDragCapture":true,"keyboardAndRightClickDispatch":true,"shortcutNormalCursor":true,"actionPanelPointingHand":true,"shortcutSwap":true,"consumableUsesCurrentOwnedIdentity":true,"exhaustedConsumableSendsNothing":true,"fullHealthAndManaSilent":true,"originalItemUseFrames":9,"itemUseFrameMilliseconds":50,"escapeClosesActions":true}),
+                &serde_json::json!({"socketsOpened":false,"livePlayerChanged":false,"syntheticConsumables":true,"allTenActionButtons":true,"dragActionsToAllTenSlots":true,"heldDragCapture":true,"keyboardAndRightClickDispatch":true,"shortcutNormalCursor":true,"actionPanelPointingHand":true,"shortcutSwap":true,"consumableUsesCurrentOwnedIdentity":true,"exhaustedConsumableSendsNothing":true,"fullHealthAndManaRefuseSoundAndItemUseAnim":true,"originalItemUseFrames":9,"itemUseFrameMilliseconds":50,"escapeClosesActions":true}),
             )?,
         )?;
         Ok(())

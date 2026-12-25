@@ -199,7 +199,7 @@ impl App {
             } else if !ui && over_dialog {
                 if self.npc_dialog.text_hovered() {
                     cursors::Kind::Text
-                } else if self.npc_dialog.hovered() {
+                } else if self.npc_dialog.close_hovered() {
                     cursors::Kind::Button
                 } else {
                     cursors::Kind::Normal

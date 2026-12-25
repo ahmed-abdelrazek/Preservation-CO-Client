@@ -258,6 +258,173 @@ fn wider_footer_continues_native_edge_rows_without_seams_or_stretching_controls(
         ));
     }
 }
+
+#[test]
+fn conceal_arrow_press_has_no_yellow_border_and_flashes_when_unread() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets, std::env::temp_dir().join("conceal_test.ini")).unwrap();
+    let character = Character::load(&mut assets, 1).unwrap();
+    view.pressed = Some(Action::Communication(communication::Control::Conceal));
+    let (img, _) = view.render(&character);
+    // The Conceal button sits at (610, 653, 18, 27); its bottom-right pixel must not have the yellow down border.
+    assert_ne!(img.get_pixel(610 + 17, 653 + 26).0, [245, 208, 120, 255]);
+
+    view.pressed = None;
+    assert!(!view.social_ui.comm.strip.conceal_flashing());
+    view.communication_action(communication::Control::Conceal);
+    assert!(view.social_ui.comm.strip.conceal_flashing());
+    view.communication_action(communication::Control::Conceal);
+    assert!(!view.social_ui.comm.strip.conceal_flashing());
+}
+
+fn test_snapshot() -> sandbox_net::state::Snapshot {
+    sandbox_net::state::Snapshot {
+        xp_started: None,
+        status_icons: Vec::new(),
+        xp_active_started: None,
+        xp_active_since: None,
+        skills: Vec::new(),
+        proficiencies: Vec::new(),
+        guild: None,
+        ground: Vec::new(),
+        drops: Vec::new(),
+        cues: Vec::new(),
+        messages: Vec::new(),
+        warehouse: None,
+        nobility: None,
+        revision: 1,
+        appearance_revision: 1,
+        character: sandbox_net::packet::UserInfo {
+            identity: 1,
+            name: "Fixture".into(),
+            mate: String::new(),
+            lookface: 1003,
+            level: 130,
+            profession: 15,
+            hair: 0,
+            health: 0,
+            raw: vec![0; 71],
+        },
+        attributes: std::collections::BTreeMap::new(),
+        items: Vec::new(),
+        attribute_trailer: Vec::new(),
+        online_training_points: 0,
+        system_notices: Vec::new(),
+        xp_ko_count: 0,
+        xp_ko_bonus: None,
+        normal_ko_count: 0,
+        revive_started: None,
+        broadcasts: Vec::new(),
+        unlocking: Default::default(),
+        inspected_equipment: None,
+        weather: None,
+        weather_packets: 0,
+        social: Default::default(),
+        team: Default::default(),
+        trade: Default::default(),
+        booth: Default::default(),
+        pk_mode: 3,
+        board: Default::default(),
+        queue: Vec::new(),
+        whispers: Vec::new(),
+        broadcast_rank: None,
+        blacklist: Vec::new(),
+        pending_prompt: None,
+    }
+}
+
+#[test]
+fn equipment_tab_draws_nobility_crest_title_and_native_portrait_anchor() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view =
+        View::load(&mut assets, std::env::temp_dir().join("equip_nob_test.ini")).unwrap();
+    let character = Character::load(&mut assets, 1).unwrap();
+    let mut snap = test_snapshot();
+    snap.nobility = Some(sandbox_net::battle_power::Nobility {
+        identity: 1,
+        donation: 0,
+        bonus: 12,
+        ranking: 1,
+        raw: Vec::new(),
+    });
+    view.update(snap);
+    view.panel = Some(Panel::Equipment);
+    let (img, _) = view.render(&character);
+    // [135-1566] nob_Infante64 at (45, 145) and [135-1619] nob_InfanteFont64 at (92, 124).
+    assert!(img.get_pixel(45 + 20, 145 + 25)[3] > 0);
+    assert!(img.get_pixel(92 + 30, 124 + 15)[3] > 0);
+    // Rank 0 uses White crest and WhiteFont64.
+    assert_eq!(View::equip_rank_art(0, false), "White");
+    assert_eq!(View::equip_rank_art(12, true), "Infanta");
+    assert_eq!(
+        view.portrait_rect([1024., 768.]),
+        Some([40.0, 120.0, 200.0, 260.0])
+    );
+}
+
+#[test]
+fn full_hp_and_mp_potions_play_item_use_animation_and_refuse_sound() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets, std::env::temp_dir().join("full_pot_test.ini")).unwrap();
+    let mut snap = test_snapshot();
+    snap.attributes
+        .extend([(0, 100), (1, 100), (2, 50), (3, 50)]);
+    let mut raw = [0_u8; 44];
+    raw[0] = 44;
+    raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+    raw[4..8].copy_from_slice(&1001_u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&1_000_000_u32.to_le_bytes()); // Vanilla (+HP)
+    raw[16] = 1;
+    snap.items
+        .push(sandbox_net::packet::ItemInfo::decode(&raw).unwrap());
+    raw[4..8].copy_from_slice(&1002_u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&1_001_000_u32.to_le_bytes()); // Agrypnotic (+MP)
+    snap.items
+        .push(sandbox_net::packet::ItemInfo::decode(&raw).unwrap());
+    view.update(snap);
+    view.hotbar.slots[0] = Some(crate::hotbar::Binding::Consumable(1_000_000));
+    view.hotbar.slots[1] = Some(crate::hotbar::Binding::Consumable(1_001_000));
+
+    view.take_refusal();
+    let cmd_hp = view.activate_hotbar(0);
+    assert!(matches!(cmd_hp, Command::Notice(ref msg) if msg == "Your HP is full."));
+    assert!(view.take_refusal());
+    assert!(matches!(view.activation, Some((0, _))));
+
+    let cmd_mp = view.activate_hotbar(1);
+    assert!(matches!(cmd_mp, Command::Notice(ref msg) if msg == "Your MP is full."));
+    assert!(view.take_refusal());
+    assert!(matches!(view.activation, Some((1, _))));
+}
+
+#[test]
+fn drop_confirmation_buttons_keep_centered_rect_in_widescreen() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view =
+        View::load(&mut assets, std::env::temp_dir().join("drop_rect_test.ini")).unwrap();
+    view.set_viewport([1366.0, 768.0]);
+    view.drop_confirmation = Some((42, 1));
+    for (action, rect, _) in view.buttons() {
+        if matches!(action, Action::ConfirmDrop | Action::CancelDrop) {
+            assert_eq!(
+                placed_rect(view.panel, view.inventory, view.width, action, rect),
+                rect
+            );
+        }
+    }
+}
 #[test]
 fn gauge_fraction_preserves_the_original_74_row_registration() {
     let mut image = RgbaImage::new(128, 128);
@@ -519,4 +686,29 @@ fn the_broadcast_bird_starts_twenty_pixels_above_the_ticker_text() {
     let [x, y, _, height] = viewport_rect(viewport);
     let top = y + (view.broadcast_row_y() - 20.) * height / view.height as f32;
     assert_eq!(anchor, [x, top]);
+}
+
+#[test]
+fn footer_items_button_shows_no_inventory_tooltip_when_inventory_is_open() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("inv-tooltip-{}.json", std::process::id()));
+    let mut view = View::load(&mut assets, path).unwrap();
+    let viewport = [1024., 768.];
+    view.set_viewport(viewport);
+    view.inventory = true;
+
+    assert!(!view.tooltip_allowed(Action::Inventory));
+    assert!(view.tooltip_allowed(Action::CloseInventory));
+
+    let (_, close_rect, _) = view
+        .buttons()
+        .into_iter()
+        .find(|(action, _, _)| *action == Action::CloseInventory)
+        .unwrap();
+    view.press([close_rect[0] + 4., close_rect[1] + 4.], viewport);
+    view.release_at(false);
+    assert!(!view.inventory);
 }

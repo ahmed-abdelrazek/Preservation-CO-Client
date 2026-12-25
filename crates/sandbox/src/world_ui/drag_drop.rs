@@ -172,19 +172,24 @@ impl View {
         if item.slot == 0 && crate::item_catalog::slot(item.kind) == 0 {
             let recovery = self.catalog.recovery(item.kind);
             let capacity = self.display_capacities();
-            if recovery
-                .iter()
-                .enumerate()
-                .filter(|(_, n)| **n > 0)
-                .any(|(i, _)| {
-                    s.attributes
-                        .get(&[0, 2][i])
-                        .zip(capacity[i])
-                        .is_some_and(|(current, maximum)| *current >= maximum)
-                })
-            {
+            let full_notice = if recovery[0] > 0 {
+                s.attributes
+                    .get(&0)
+                    .zip(capacity[0])
+                    .is_some_and(|(current, maximum)| *current >= maximum)
+                    .then_some("Your HP is full.")
+            } else if recovery[1] > 0 {
+                s.attributes
+                    .get(&2)
+                    .zip(capacity[1])
+                    .is_some_and(|(current, maximum)| *current >= maximum)
+                    .then_some("Your MP is full.")
+            } else {
+                None
+            };
+            if let Some(notice) = full_notice {
                 self.refused.set(true);
-                return Command::None;
+                return Command::Notice(notice.into());
             }
         }
         let result = if item.slot != 0 {
@@ -412,6 +417,9 @@ impl View {
                 return Command::None;
             }
             if floor && item.slot == 0 {
+                if let Some(msg) = self.catalog.drop_blocked_notice(&item) {
+                    return Command::Notice(msg.into());
+                }
                 if !self.catalog.confirm_drop(&item) {
                     return Command::Drop {
                         revision: s.revision,

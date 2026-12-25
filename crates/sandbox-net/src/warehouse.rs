@@ -11,6 +11,32 @@ impl Item {
     pub fn color(&self) -> u16 {
         u16::from(self.raw.get(23).copied().unwrap_or(3))
     }
+    /// Projects a 24-byte `MsgPackage` row into a 1008 `ItemInfo` for tooltip and icon display.
+    pub fn preview(&self) -> packet::ItemInfo {
+        let mut raw = [0_u8; 44];
+        raw[..2].copy_from_slice(&44_u16.to_le_bytes());
+        raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+        raw[4..8].copy_from_slice(&self.identity.to_le_bytes());
+        raw[8..12].copy_from_slice(&self.kind.to_le_bytes());
+        raw[16] = self.raw.get(8).copied().unwrap_or(0);
+        raw[24] = self.raw.get(9).copied().unwrap_or(0);
+        raw[25] = self.raw.get(10).copied().unwrap_or(0);
+        raw[26] = self.raw.get(11).copied().unwrap_or(0);
+        raw[27] = self.raw.get(12).copied().unwrap_or(0);
+        raw[28] = self.raw.get(13).copied().unwrap_or(0);
+        raw[29] = self.raw.get(14).copied().unwrap_or(0);
+        raw[30] = self.raw.get(16).copied().unwrap_or(0);
+        let color = self.color();
+        raw[40..42].copy_from_slice(&color.to_le_bytes());
+        packet::ItemInfo {
+            identity: self.identity,
+            kind: self.kind,
+            mode: raw[16],
+            slot: 0,
+            color,
+            raw,
+        }
+    }
 }
 #[derive(Clone, Debug, Default)]
 pub struct Warehouse {

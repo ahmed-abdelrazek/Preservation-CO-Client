@@ -359,7 +359,6 @@ impl View {
                 | Action::Mana
                 | Action::Xp
                 | Action::Stamina
-                | Action::Experience
                 | Action::WalkRunToggle
                 | Action::MinimapToggle
                 | Action::InspectEquipment

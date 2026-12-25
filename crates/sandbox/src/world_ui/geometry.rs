@@ -96,6 +96,8 @@ pub(super) fn placed_rect(
             | Action::Contribution(_)
             | Action::PromptAccept
             | Action::PromptDecline
+            | Action::ConfirmDrop
+            | Action::CancelDrop
             | Action::PartnerTimer(_)
             | Action::TrialPage(_)
             | Action::UnlockItem(_)

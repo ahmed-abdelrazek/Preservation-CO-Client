@@ -6,8 +6,10 @@ fn combat_wear_updates_the_equipped_blade_tooltip_without_reloading_its_model() 
 
     let catalog = Catalog {
         professions: HashMap::new(),
+        weapon_skills: HashMap::new(),
         floor_paths: HashMap::new(),
         additions: HashMap::new(),
+        item_prices: Default::default(),
         items: HashMap::new(),
         shops: HashMap::new(),
         paths: HashMap::new(),
@@ -79,6 +81,7 @@ fn ordinary_drops_are_immediate_but_upgraded_unknown_and_special_profiles_confir
         amount: [0; 2],
         sockets: [0; 2],
         plus: 0,
+        subtype: String::new(),
         description: String::new(),
         requirements: [0; 4],
         req_sex: 0,
@@ -92,8 +95,10 @@ fn ordinary_drops_are_immediate_but_upgraded_unknown_and_special_profiles_confir
     };
     let c = Catalog {
         professions: HashMap::new(),
+        weapon_skills: HashMap::new(),
         floor_paths: HashMap::new(),
         additions: HashMap::new(),
+        item_prices: Default::default(),
         items: HashMap::from([(1000000, meta)]),
         shops: HashMap::new(),
         paths: HashMap::new(),
@@ -122,9 +127,59 @@ fn ordinary_drops_are_immediate_but_upgraded_unknown_and_special_profiles_confir
     raw[28] = 1;
     let upgraded = sandbox_net::packet::ItemInfo::decode(&raw).unwrap();
     assert!(c.confirm_drop(&upgraded));
-    raw[8..12].copy_from_slice(&721080_u32.to_le_bytes());
-    let unknown = sandbox_net::packet::ItemInfo::decode(&raw).unwrap();
-    assert!(c.confirm_drop(&unknown));
+
+    // Ordinary items outside special/rare rules drop immediately without confirmation.
+    raw[28] = 0;
+    for kind in [
+        1_000_000_u32, // Vanilla potion
+        721_080,       // MoonBox
+        2_100_097,     // SmallCPCard
+        700_001,       // Normal PhoenixGem
+        410_015,       // Normal Blade
+        410_016,       // Refined Blade
+        725_001,       // Skillbook
+    ] {
+        raw[8..12].copy_from_slice(&kind.to_le_bytes());
+        assert!(
+            !c.confirm_drop(&sandbox_net::packet::ItemInfo::decode(&raw).unwrap()),
+            "expected direct drop for {kind}"
+        );
+    }
+
+    // Rare/special items require drop confirmation.
+    for kind in [
+        700_002_u32, // Refined gem
+        700_003,     // Super gem
+        410_017,     // Unique Blade
+        410_018,     // Elite Blade
+        410_019,     // Super Blade
+        710_001,     // 710xxx
+        1_088_000,   // DragonBall
+        1_088_001,   // Meteor
+        1_088_002,   // MeteorTear
+        721_509,
+        1_100_003, // SashS
+    ] {
+        raw[8..12].copy_from_slice(&kind.to_le_bytes());
+        assert!(
+            c.confirm_drop(&sandbox_net::packet::ItemInfo::decode(&raw).unwrap()),
+            "expected drop confirmation for {kind}"
+        );
+    }
+
+    // Suspicious or locked items are blocked from dropping outright.
+    raw[8..12].copy_from_slice(&410_015_u32.to_le_bytes());
+    raw[36] = 1;
+    assert!(
+        c.drop_blocked_notice(&sandbox_net::packet::ItemInfo::decode(&raw).unwrap())
+            .is_some()
+    );
+    raw[36] = 0;
+    raw[38] = 1;
+    assert!(
+        c.drop_blocked_notice(&sandbox_net::packet::ItemInfo::decode(&raw).unwrap())
+            .is_some()
+    );
 }
 #[test]
 fn native_offhand_professions_and_explicit_drop_slots_do_not_change_default_use() {
@@ -145,8 +200,10 @@ fn native_offhand_professions_and_explicit_drop_slots_do_not_change_default_use(
 fn dyed_armor_icons_use_native_color_prefixes_and_normal_hat_fallback() {
     let c = Catalog {
         professions: HashMap::new(),
+        weapon_skills: HashMap::new(),
         floor_paths: HashMap::new(),
         additions: HashMap::new(),
+        item_prices: Default::default(),
         items: HashMap::new(),
         shops: HashMap::new(),
         icons: HashMap::new(),
@@ -175,6 +232,7 @@ fn attack_reach_comes_from_the_equipped_bow_and_defaults_to_adjacent() {
         amount: [0; 2],
         sockets: [0; 2],
         plus: 0,
+        subtype: String::new(),
         description: String::new(),
         requirements: [0; 4],
         req_sex: 0,
@@ -188,8 +246,10 @@ fn attack_reach_comes_from_the_equipped_bow_and_defaults_to_adjacent() {
     };
     let c = Catalog {
         professions: HashMap::new(),
+        weapon_skills: HashMap::new(),
         floor_paths: HashMap::new(),
         additions: HashMap::new(),
+        item_prices: Default::default(),
         items: HashMap::from([(500003, item(8)), (420239, item(1)), (500009, item(0))]),
         shops: HashMap::new(),
         paths: HashMap::new(),
@@ -229,6 +289,7 @@ fn combat_display_halves_base_offhand_before_full_upgrade_and_gem_bonuses() {
         name: "Synthetic".into(),
         level: 1,
         price: 0,
+        subtype: String::new(),
         description: String::new(),
         cp_price: 0,
         amount: [0; 2],
@@ -246,13 +307,15 @@ fn combat_display_halves_base_offhand_before_full_upgrade_and_gem_bonuses() {
     };
     let catalog = Catalog {
         professions: HashMap::new(),
+        weapon_skills: HashMap::new(),
         floor_paths: HashMap::new(),
+        item_prices: Default::default(),
         items: HashMap::from([
             (111003, meta([0, 0, 10, 20, 30])),
             (410005, meta([100, 200, 0, 0, 0])),
             (480005, meta([80, 160, 0, 0, 0])),
         ]),
-        additions: HashMap::from([((444000, 3), [10, 20, 30, 40])]),
+        additions: HashMap::from([((444000, 3), [0, 10, 20, 30, 40, 0, 0])]),
         shops: HashMap::new(),
         paths: HashMap::new(),
         icons: HashMap::new(),
@@ -314,6 +377,7 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
         amount: [100, 100],
         sockets: [0; 2],
         plus: 0,
+        subtype: String::new(),
         description: "A shield.".into(),
         requirements: [20, 0, 50, 20],
         req_sex: 0,
@@ -332,8 +396,10 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
     };
     let catalog = Catalog {
         professions: HashMap::from([(20, "Warrior".into())]),
+        weapon_skills: HashMap::new(),
         floor_paths: HashMap::from([(3_900_003, "data/MapItemIcon/3900003.dds".into())]),
         additions: HashMap::new(),
+        item_prices: Default::default(),
         items: HashMap::from([(900_003, shield()), (700013, gem)]),
         shops: HashMap::new(),
         paths: HashMap::from([
@@ -382,8 +448,8 @@ fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
             .map(|l| l.color)
             .unwrap()
     };
-    let red = [255, 48, 48];
-    let white = [240, 240, 240];
+    let red = [255, 0, 0];
+    let white = [255, 255, 255];
     assert_eq!(color_of("Class:"), red);
     assert_eq!(color_of("Level:"), red);
     assert_eq!(color_of("Strength:"), white);
@@ -417,4 +483,96 @@ fn job_center_promo_merchant_shop_has_cp_promotion_items_and_prices() {
             "scaled item {id} CP price {cp} should be between DragonBall (215) and +6 Stone (2916)"
         );
     }
+}
+
+#[test]
+fn native_item_and_hotbar_tooltips_match_5065_colors_and_remaining_rules() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = Catalog::load(&mut assets).unwrap();
+
+    let make = |kind: u32, cur: u16, max: u16, plus: u8, bless: u8, enchant: u8, gems: [u8; 2]| {
+        let mut raw = [0_u8; 44];
+        raw[..2].copy_from_slice(&44_u16.to_le_bytes());
+        raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+        raw[4..8].copy_from_slice(&1_u32.to_le_bytes());
+        raw[8..12].copy_from_slice(&kind.to_le_bytes());
+        raw[12..14].copy_from_slice(&cur.to_le_bytes());
+        raw[14..16].copy_from_slice(&max.to_le_bytes());
+        raw[16] = 1;
+        raw[24..26].copy_from_slice(&gems);
+        raw[28] = plus;
+        raw[29] = bless;
+        raw[30] = enchant;
+        sandbox_net::packet::ItemInfo::decode(&raw).unwrap()
+    };
+
+    // SuperKingOfSword (+12, -7%, 255 enchant, 2x Super Phoenix)
+    let sword = make(420339, 7099, 7099, 12, 7, 255, [3, 3]);
+    let lines = catalog.tooltip(&sword, None);
+    assert_eq!(lines[0].text, "SuperKingOfSword(+12) (Sword)");
+    assert_eq!(lines[0].color, [235, 229, 127]);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text == "Weapon Skill: SwordLevel 12")
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text == "Socket Gem 1: Super Phoenix" && l.color == [125, 249, 131])
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text == "Damage -7%" && l.color == [248, 116, 9])
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.text == "Enchanted HP: 255" && l.color == [243, 226, 80])
+    );
+
+    // SmallCPCard (2100097) is not equipment and omits Dura.: 0/0
+    let cp_card = make(2100097, 0, 0, 0, 0, 0, [0, 0]);
+    let cp_lines = catalog.tooltip(&cp_card, None);
+    assert_eq!(cp_lines[0].text, "SmallCPCard");
+    assert_eq!(cp_lines[0].color, [255, 255, 255]);
+    assert!(!cp_lines.iter().any(|l| l.text.starts_with("Dura.:")));
+
+    // Consumable Ginseng (1002010) on hotbar: Amount: 1, HP: +..., Remaining red < 4 / white >= 4
+    let ginseng = make(1002010, 1, 1, 0, 0, 0, [0, 0]);
+    let hotbar_one = catalog.tooltip_options(&ginseng, None, true, Some(1));
+    assert_eq!(hotbar_one[0].text, "Ginseng (Drug)");
+    assert!(hotbar_one.iter().any(|l| l.text.starts_with("HP: +")));
+    assert!(hotbar_one.iter().any(|l| l.text == "Amount: 1"));
+    assert!(
+        hotbar_one
+            .iter()
+            .any(|l| l.text == "Remaining: 1" && l.color == [255, 0, 0])
+    );
+    let hotbar_four = catalog.tooltip_options(&ginseng, None, true, Some(4));
+    assert!(
+        hotbar_four
+            .iter()
+            .any(|l| l.text == "Remaining: 4" && l.color == [255, 255, 255])
+    );
+
+    // Warehouse preview omits Dura. while keeping full stats/colors
+    let mut row = vec![0_u8; 24];
+    row[..4].copy_from_slice(&99_u32.to_le_bytes());
+    row[4..8].copy_from_slice(&420339_u32.to_le_bytes());
+    row[13] = 12;
+    row[14] = 7;
+    row[16] = 255;
+    row[23] = 3;
+    let stored = sandbox_net::warehouse::Item {
+        identity: 99,
+        kind: 420339,
+        raw: row,
+    };
+    let wh_lines = catalog.tooltip_options(&stored.preview(), None, false, None);
+    assert_eq!(wh_lines[0].text, "SuperKingOfSword(+12) (Sword)");
+    assert!(!wh_lines.iter().any(|l| l.text.starts_with("Dura.:")));
+    assert!(wh_lines.iter().any(|l| l.text == "Damage -7%"));
 }

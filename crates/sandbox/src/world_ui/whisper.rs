@@ -65,7 +65,7 @@ impl WhisperStrip {
         self.active = Some(peer.id);
         *input = std::mem::take(&mut peer.draft);
     }
-    pub(super) fn remember(&mut self, name: &str, lookface: u32, unread: bool) {
+    pub(in crate::world_ui) fn remember(&mut self, name: &str, lookface: u32, unread: bool) {
         if let Some(index) = self
             .avatars
             .iter()
@@ -112,6 +112,12 @@ impl WhisperStrip {
             .iter()
             .find(|a| a.id == id)
             .map(|a| a.name.clone())
+    }
+    pub(in crate::world_ui) fn conceal_flashing(&self) -> bool {
+        self.concealed
+    }
+    pub(super) fn unread_flash(&self) -> u64 {
+        self.flash
     }
     pub(super) fn reveal(&mut self) {
         self.concealed = false;
@@ -262,10 +268,13 @@ impl View {
     }
     pub(in crate::world_ui) fn flash_whispers(&mut self) {
         let strip = &mut self.social_ui.comm.strip;
-        let tick = (self.status_epoch.elapsed().as_millis() / 300) as u64;
+        let step_ms = if strip.conceal_flashing() { 100 } else { 300 };
+        let tick = (self.status_epoch.elapsed().as_millis() / step_ms) as u64;
         if strip.flash != tick {
             strip.flash = tick;
-            if !strip.concealed && strip.avatars.iter().any(|a| a.unread) {
+            if strip.conceal_flashing()
+                || (!strip.concealed && strip.avatars.iter().any(|a| a.unread))
+            {
                 self.revision = self.revision.wrapping_add(1);
             }
         }

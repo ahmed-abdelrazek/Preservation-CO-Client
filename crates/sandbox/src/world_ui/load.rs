@@ -207,6 +207,8 @@ impl View {
                 .collect(),
             xp_dismissed: false,
             xp_row_logged: None,
+            exp_visible: false,
+            exp_gain: None,
             skills_open: false,
             skills: Browse {
                 category: 2,

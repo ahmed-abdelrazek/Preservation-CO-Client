@@ -30,10 +30,6 @@ impl View {
                 100
             };
             let stamina_text = format!("Stamina: {stamina} / {stamina_max}");
-            let experience_text = self.experience_values().map_or_else(
-                || format!("EXP: {}", self.value(5)),
-                |(v, m)| format_level_exp_tooltip(v, m),
-            );
             let gauge_text = if matches!(action, Action::Health | Action::Mana) {
                 let index = usize::from(action == Action::Mana);
                 let current = self
@@ -56,8 +52,29 @@ impl View {
                 None
             };
             let mut item_lines = if let Action::Hotbar(index) = action {
-                self.bound_item(usize::from(index))
-                    .map(|i| self.catalog.tooltip(i, self.status.as_ref()))
+                self.bound_item(usize::from(index)).map(|i| {
+                    let count = self.status.as_ref().map_or(0, |s| {
+                        s.items
+                            .iter()
+                            .filter(|owned| owned.slot == 0 && owned.kind == i.kind)
+                            .count()
+                    });
+                    self.catalog
+                        .tooltip_options(i, self.status.as_ref(), true, Some(count))
+                })
+            } else if let Action::Stored(id) = action {
+                self.status
+                    .as_ref()
+                    .and_then(|s| s.warehouse.as_ref())
+                    .and_then(|w| w.items.iter().find(|i| i.identity == id))
+                    .map(|i| {
+                        self.catalog.tooltip_options(
+                            &i.preview(),
+                            self.status.as_ref(),
+                            false,
+                            None,
+                        )
+                    })
             } else if let Action::Item(id) | Action::UnlockItem(id) = action {
                 self.status
                     .as_ref()
@@ -225,10 +242,12 @@ impl View {
                 Action::Health | Action::Mana => gauge_text.as_deref().unwrap_or(""),
                 Action::Xp => xp_text.as_str(),
                 Action::Stamina => stamina_text.as_str(),
-                Action::Experience => experience_text.as_str(),
                 Action::Status => "Character status",
                 Action::Settings => "Options",
-                Action::Close | Action::CloseTop | Action::CloseBattlePower => "Close",
+                Action::Close
+                | Action::CloseTop
+                | Action::CloseBattlePower
+                | Action::CloseInventory => "Close",
                 Action::RoleTab => "Character information",
                 Action::Details => "Detailed information",
                 Action::Base => "Basic information",
@@ -393,7 +412,11 @@ impl View {
                     },
                 );
                 if item_tip {
-                    selection_border(&mut tip, [0., 0., width as f32, height as f32]);
+                    border_rgba(
+                        &mut tip,
+                        [0., 0., width as f32, height as f32],
+                        image::Rgba([204, 204, 204, 255]),
+                    );
                 } else if status_tip {
                     border_rgba(
                         &mut tip,
@@ -442,6 +465,14 @@ impl View {
                         u16::from(i.color),
                         [4., 5., 64., 64.],
                     );
+                } else if let Action::Stored(id) = action
+                    && let Some(i) = self
+                        .status
+                        .as_ref()
+                        .and_then(|s| s.warehouse.as_ref())
+                        .and_then(|w| w.items.iter().find(|i| i.identity == id))
+                {
+                    self.item_icon(&mut tip, i.kind, i.color(), [4., 5., 64., 64.]);
                 } else if let Action::Offer(kind) = action {
                     self.item_icon(&mut tip, kind, 3, [4., 5., 64., 64.]);
                 }

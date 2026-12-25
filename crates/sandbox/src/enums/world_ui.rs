@@ -109,6 +109,7 @@ pub enum Action {
     SimpleShadow,
     Help,
     Inventory,
+    CloseInventory,
     Equipment,
     Item(u32),
     Allocate(u8),

@@ -115,20 +115,22 @@ pub(super) fn path_tooltip_origin(
     [x, y]
 }
 /// Returns the fixed controls for the native Warehouse dialog (`[0-161]` / `Dialog18`).
-pub(super) fn warehouse_base_buttons() -> [(Action, [f32; 4], &'static str); 8] {
+pub(super) fn warehouse_base_buttons() -> [(Action, [f32; 4], &'static str); 6] {
     [
         (Action::BankAmount, [127.0, 152.0, 77.0, 16.0], ""),
-        (Action::DepositMoney, [46.0, 119.0, 58.0, 20.0], "Button180"),
         (
             Action::WithdrawMoney,
-            [150.0, 119.0, 58.0, 20.0],
+            [46.0, 119.0, 58.0, 20.0],
             "Button181",
+        ),
+        (
+            Action::DepositMoney,
+            [150.0, 119.0, 58.0, 20.0],
+            "Button180",
         ),
         (Action::CloseTop, [241.0, 85.0, 14.0, 13.0], "Button5"),
         (Action::Close, [156.0, 413.0, 62.0, 20.0], "Button3"),
         (Action::Help, [44.0, 413.0, 46.0, 24.0], "Button4"),
-        (Action::ShopPrevious, [232.0, 352.0, 17.0, 17.0], ""),
-        (Action::ShopNext, [232.0, 386.0, 17.0, 17.0], ""),
     ]
 }
 
@@ -165,7 +167,17 @@ pub(super) fn format_proficiency_exp_line(experience: u32, required: Option<u32>
     }
 }
 
+/// Formats the click-toggled HUD experience readout (`StrRes.ini` 100135 and 10020).
+pub(super) fn format_level_exp_display(current: u64, maximum: u64) -> String {
+    if maximum == 0 {
+        "EXP: 0".to_owned()
+    } else {
+        format!("EXP: {:.3}%", current as f64 / maximum as f64 * 100.0)
+    }
+}
+
 /// Formats the HUD experience bar tooltip line.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn format_level_exp_tooltip(current: u64, maximum: u64) -> String {
     if maximum == 0 {
         format!("EXP: {current} (maximum level)")

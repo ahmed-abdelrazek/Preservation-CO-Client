@@ -9,7 +9,7 @@ impl View {
             || self.inventory
             || matches!(
                 self.panel,
-                Some(Panel::Equipment | Panel::Trade | Panel::Booth)
+                Some(Panel::Equipment | Panel::Trade | Panel::Booth | Panel::Warehouse(_))
             )
             || self.inspection().is_some()
     }
@@ -71,6 +71,47 @@ impl View {
             }
         }
         let local_count = controls.len();
+        let warehouse_slots: Vec<([f32; 4], sandbox_net::packet::ItemInfo)> =
+            if let Some(Panel::Warehouse(id)) = self.panel
+                && let Some(w) = self
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.warehouse.as_ref())
+                    .filter(|w| w.npc == id)
+            {
+                let sash = self.sash_rows(id);
+                w.items
+                    .iter()
+                    .skip(self.shop_page * 20)
+                    .take(sash.map_or(20, |rows| rows * 3))
+                    .enumerate()
+                    .map(|(i, item)| {
+                        let rect = if sash.is_some() {
+                            [
+                                16. + (i % 3) as f32 * 42.,
+                                103. + (i / 3) as f32 * 42.,
+                                40.,
+                                40.,
+                            ]
+                        } else {
+                            [
+                                20.0 + (i % 5) as f32 * 43.0,
+                                233.0 + (i / 5) as f32 * 43.0,
+                                40.0,
+                                40.0,
+                            ]
+                        };
+                        (rect, item.preview())
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        controls.extend(
+            warehouse_slots
+                .iter()
+                .map(|(rect, item)| (0, *rect, Some(item))),
+        );
         let booth = self.booth_slots();
         controls.extend(booth.iter().map(|(rect, item)| (0, *rect, Some(item))));
         if self.panel == Some(Panel::Trade) {

@@ -106,3 +106,54 @@ fn social_ui_state_and_channel_labels_work_headlessly() {
     assert!(state.active_input.is_none());
     assert!(state.target_pick.is_none());
 }
+
+#[test]
+fn footer_chat_history_cycles_up_to_twenty_sent_entries_with_arrows() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view =
+        View::load(&mut assets, std::env::temp_dir().join("chat_hist_test.ini")).unwrap();
+    view.social_ui.active_input = Some(SocialTextField::Chat);
+    for i in 1..=22 {
+        view.handle_social_text(&format!("msg {i}"));
+        assert!(matches!(
+            view.handle_social_enter(),
+            Command::SendChat { .. }
+        ));
+    }
+    assert_eq!(view.social_ui.chat_sent_history.len(), 20);
+    assert_eq!(view.social_ui.chat_sent_history[0], "msg 22");
+    assert_eq!(view.social_ui.chat_sent_history[19], "msg 3");
+
+    // Re-sending an existing entry moves it to index 0 without duplicating.
+    view.handle_social_text("msg 10");
+    assert!(matches!(
+        view.handle_social_enter(),
+        Command::SendChat { .. }
+    ));
+    assert_eq!(view.social_ui.chat_sent_history[0], "msg 10");
+    assert_eq!(
+        view.social_ui
+            .chat_sent_history
+            .iter()
+            .filter(|s| s.as_str() == "msg 10")
+            .count(),
+        1
+    );
+
+    // Down arrow cycles newest -> older; Up arrow cycles back toward newer.
+    assert!(view.handle_social_history(true));
+    assert_eq!(view.social_ui.chat_input, "msg 10");
+    assert!(view.handle_social_history(true));
+    assert_eq!(view.social_ui.chat_input, "msg 22");
+    assert!(view.handle_social_history(true));
+    assert_eq!(view.social_ui.chat_input, "msg 21");
+    assert!(view.handle_social_history(false));
+    assert_eq!(view.social_ui.chat_input, "msg 21");
+    assert!(view.handle_social_history(false));
+    assert_eq!(view.social_ui.chat_input, "msg 22");
+    assert!(view.handle_social_history(false));
+    assert_eq!(view.social_ui.chat_input, "msg 10");
+}

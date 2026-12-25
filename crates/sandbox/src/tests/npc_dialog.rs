@@ -75,3 +75,53 @@ fn picking_uses_both_axes_and_the_dynamic_panel_transform() {
         [255, 255, 255]
     );
 }
+#[test]
+fn hovering_choice_keeps_normal_cursor_while_close_uses_button_cursor() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = crate::assets::Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets).unwrap();
+    view.replace(
+        &mut assets,
+        Snapshot {
+            revision: 1,
+            visible: true,
+            text: "Where do you want to go?".into(),
+            options: vec![(1, "Twin City".into()), (255, "Just passing by.".into())],
+            ..Default::default()
+        },
+    );
+    let viewport = [1024., 768.];
+    let rect = view.rect(viewport);
+    let (_, choice_rect) = view
+        .rows
+        .iter()
+        .find(|(hit, _)| *hit == Hit::Choice(1))
+        .unwrap();
+    view.pointer(
+        [
+            rect[0] + (choice_rect[0] + 4.) * rect[2] / view.size.0 as f32,
+            rect[1] + (choice_rect[1] + 4.) * rect[3] / view.size.1 as f32,
+        ],
+        viewport,
+    );
+    assert!(view.hovered());
+    assert!(!view.close_hovered());
+    assert!(!view.text_hovered());
+
+    let (_, close_rect) = view
+        .rows
+        .iter()
+        .find(|(hit, _)| *hit == Hit::Close)
+        .unwrap();
+    view.pointer(
+        [
+            rect[0] + (close_rect[0] + 4.) * rect[2] / view.size.0 as f32,
+            rect[1] + (close_rect[1] + 4.) * rect[3] / view.size.1 as f32,
+        ],
+        viewport,
+    );
+    assert!(view.hovered());
+    assert!(view.close_hovered());
+}

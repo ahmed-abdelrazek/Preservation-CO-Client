@@ -339,18 +339,15 @@ impl View {
             }) || self.status.is_none()
                 && (character.weapons.len() > 1 || matches!(character.profession, Some(20 | 40)))
             {
-                self.art(image, "Image160", 0, 95, 369);
+                self.art(image, "Image160", 0, 96, 368);
             }
             self.draw_badge(image);
-            if let Some(s) = &self.status
-                && let Some(n) = &s.nobility
-            {
-                self.draw_noble_badge(
+            if let Some(s) = &self.status {
+                let rank = s.nobility.as_ref().map_or(0, |n| n.bonus);
+                self.draw_noble_equipment(
                     image,
-                    n.bonus,
+                    rank,
                     matches!(s.character.lookface % 10000, 2001 | 2002),
-                    38,
-                    165,
                 );
             }
             equipment_background = Some(image.clone());
@@ -412,12 +409,29 @@ impl View {
                     [128.0, 152.0],
                     [255, 255, 255],
                 );
-                if let Some(w) = self
+                let w = self
                     .status
                     .as_ref()
                     .and_then(|s| s.warehouse.as_ref())
-                    .filter(|w| w.npc == id)
-                {
+                    .filter(|w| w.npc == id);
+                let pages = w.map_or(0, |w| w.items.len().div_ceil(20));
+                crate::labels::write_sized(
+                    image,
+                    &self.font,
+                    &(self.shop_page + 1).to_string(),
+                    [10.0, 65.0 + 168.0],
+                    12.0,
+                    [255, 255, 255],
+                );
+                crate::labels::write_sized(
+                    image,
+                    &self.font,
+                    &pages.to_string(),
+                    [10.0, 65.0 + 324.0],
+                    12.0,
+                    [255, 255, 255],
+                );
+                if let Some(w) = w {
                     let balance = w
                         .balance
                         .map_or_else(|| "--".to_owned(), crate::currency::text);

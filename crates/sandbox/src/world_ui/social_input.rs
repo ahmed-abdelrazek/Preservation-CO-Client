@@ -213,6 +213,10 @@ impl View {
                     ui.active_input = Some(SocialTextField::Chat);
                 }
                 ui.chat_input.clear();
+                ui.chat_sent_history.retain(|entry| entry != &text);
+                ui.chat_sent_history.insert(0, text.clone());
+                ui.chat_sent_history.truncate(20);
+                ui.chat_history_index = 0;
                 Command::SendChat {
                     channel: ui.chat_channel,
                     recipient: ui.chat_recipient.trim().to_owned(),
@@ -221,6 +225,35 @@ impl View {
             }
             other => self.community_action(other),
         }
+    }
+
+    pub fn handle_social_history(&mut self, down: bool) -> bool {
+        if self.social_ui.active_input != Some(SocialTextField::Chat) {
+            return false;
+        }
+        let ui = &mut self.social_ui;
+        let len = ui.chat_sent_history.len();
+        if len == 0 {
+            return true;
+        }
+        if down {
+            if ui.chat_history_index < len {
+                if ui.chat_history_index == 0 && ui.chat_input == ui.chat_sent_history[0] && len > 1
+                {
+                    ui.chat_history_index = 1;
+                }
+                ui.chat_input = ui.chat_sent_history[ui.chat_history_index].clone();
+                if ui.chat_history_index + 1 < len {
+                    ui.chat_history_index += 1;
+                }
+                self.revision = self.revision.wrapping_add(1);
+            }
+        } else if ui.chat_history_index > 0 && ui.chat_history_index - 1 < len {
+            ui.chat_history_index -= 1;
+            ui.chat_input = ui.chat_sent_history[ui.chat_history_index].clone();
+            self.revision = self.revision.wrapping_add(1);
+        }
+        true
     }
 
     pub fn handle_social_text(&mut self, text: &str) -> bool {

@@ -78,6 +78,7 @@ impl View {
         })
     }
     pub fn activate_hotbar(&mut self, index: usize) -> Command {
+        let mut had_bound_item = false;
         let command = match self.hotbar.slots.get(index).copied().flatten() {
             Some(crate::hotbar::Binding::Skill(id)) => {
                 // Never route shortcuts through the immediate self-cast path.
@@ -89,12 +90,19 @@ impl View {
                 Command::None
             }
             Some(crate::hotbar::Binding::Social(action)) => Command::Social(action),
-            Some(crate::hotbar::Binding::Consumable(_)) => self
-                .bound_item(index)
-                .map_or(Command::None, |item| self.item_command(item.identity, None)),
+            Some(crate::hotbar::Binding::Consumable(_)) => {
+                if let Some(item) = self.bound_item(index) {
+                    had_bound_item = true;
+                    self.item_command(item.identity, None)
+                } else {
+                    Command::None
+                }
+            }
             None => Command::None,
         };
-        if matches!(command, Command::Item { kind: 4, .. }) {
+        if matches!(command, Command::Item { kind: 4, .. })
+            || (had_bound_item && self.refused.get())
+        {
             self.activation = Some((index, std::time::Instant::now()));
         }
         command

@@ -168,17 +168,18 @@ impl View {
             return buttons;
         }
         if self.drop_confirmation.is_some() {
-            let dy = ((self.height - 768) / 2) as f32;
+            let [x, y, ..] = self.invite_rect();
             return vec![
+                (Action::MarketBackground, self.invite_rect(), ""),
                 (
                     Action::ConfirmDrop,
-                    [413.0, 390.0 + dy, 62.0, 20.0],
-                    "Button0",
+                    [x + 149.0, y + 72.0, 39.0, 22.0],
+                    "Button150",
                 ),
                 (
                     Action::CancelDrop,
-                    [535.0, 390.0 + dy, 62.0, 20.0],
-                    "Button7",
+                    [x + 219.0, y + 72.0, 39.0, 22.0],
+                    "Button151",
                 ),
             ];
         }

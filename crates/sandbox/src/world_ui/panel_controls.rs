@@ -151,17 +151,25 @@ impl View {
             }
             Some(Panel::Warehouse(id)) => {
                 let sash = self.sash_rows(id);
+                let w = self
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.warehouse.as_ref())
+                    .filter(|w| w.npc == id);
                 if sash.is_some() {
                     b.push((Action::CloseTop, [135., 87., 14., 13.], "Button5"));
                 } else {
                     b.extend(warehouse_base_buttons());
+                    if w.is_some_and(|w| w.items.len() > 20) || self.shop_page > 0 {
+                        b.push((
+                            Action::ShopPrevious,
+                            [232.0, 352.0, 17.0, 17.0],
+                            "Button203",
+                        ));
+                        b.push((Action::ShopNext, [232.0, 386.0, 17.0, 17.0], "Button204"));
+                    }
                 }
-                if let Some(w) = self
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.warehouse.as_ref())
-                    .filter(|w| w.npc == id)
-                {
+                if let Some(w) = w {
                     for (i, item) in w
                         .items
                         .iter()

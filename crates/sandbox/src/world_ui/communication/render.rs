@@ -28,6 +28,8 @@ impl View {
             let down = self.pressed == Some(Action::Communication(a));
             let frame = if button.selected && matches!(a, Category(_)) {
                 2
+            } else if a == Conceal && c.strip.conceal_flashing() {
+                usize::from(c.strip.unread_flash() % 2 == 1 || down)
             } else {
                 usize::from(button.selected || down)
             };
@@ -388,7 +390,11 @@ impl View {
                 _ => {}
             }
             if (button.selected && matches!(a, LogFilter(_) | Row(_)))
-                || down && !matches!(a, Background | Window | List | HelpWindow | HelpTrack)
+                || down
+                    && !matches!(
+                        a,
+                        Background | Window | List | HelpWindow | HelpTrack | Conceal | More
+                    )
             {
                 border_rgba(image, r, image::Rgba([245, 208, 120, 255]));
             }

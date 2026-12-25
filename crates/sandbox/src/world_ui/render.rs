@@ -349,6 +349,14 @@ impl View {
         }
         let now = std::time::Instant::now();
         self.update_notice_strip(now);
+        if self.exp_gain.is_some_and(|(_, at)| {
+            now.saturating_duration_since(at) >= std::time::Duration::from_secs(2)
+        }) {
+            self.exp_gain = None;
+            if self.exp_visible {
+                self.revision = self.revision.wrapping_add(1);
+            }
+        }
         let revive_locked = self
             .status
             .as_ref()

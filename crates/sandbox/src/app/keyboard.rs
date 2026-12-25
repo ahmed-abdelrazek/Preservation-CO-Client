@@ -118,6 +118,12 @@ impl App {
                         self.world_ui_command(command, event_loop);
                     }
                     PhysicalKey::Code(KeyCode::Backspace) => self.world_ui.bank_text("", true),
+                    PhysicalKey::Code(KeyCode::ArrowDown) => {
+                        self.world_ui.handle_social_history(true);
+                    }
+                    PhysicalKey::Code(KeyCode::ArrowUp) => {
+                        self.world_ui.handle_social_history(false);
+                    }
                     _ => {
                         if let Some(text) = event.text {
                             self.world_ui.bank_text(&text, false);

@@ -16,6 +16,7 @@ pub struct Item {
     amount: [u16; 2],
     sockets: [u8; 2],
     plus: u8,
+    pub subtype: String,
     pub description: String,
     requirements: [u32; 4],
     req_sex: u32,
@@ -32,10 +33,20 @@ pub struct Shop {
     pub currency: u32,
     pub items: Vec<u32>,
 }
+#[derive(Default)]
+pub struct ItemPrices {
+    pub items: HashMap<u32, u32>,
+    pub hole: HashMap<String, u32>,
+    pub plus: HashMap<u8, u32>,
+    pub reduce_dmg: HashMap<u8, u32>,
+}
+
 pub struct Catalog {
     professions: HashMap<u32, String>,
+    weapon_skills: HashMap<u32, String>,
     floor_paths: HashMap<u32, String>,
-    additions: HashMap<(u32, u8), [u64; 4]>,
+    additions: HashMap<(u32, u8), [u64; 7]>,
+    pub item_prices: ItemPrices,
     pub items: HashMap<u32, Item>,
     pub shops: HashMap<u32, Shop>,
     paths: HashMap<u32, String>,
@@ -48,6 +59,14 @@ impl Catalog {
             return Err("Profession names exceed limit".into());
         }
         let professions = std::str::from_utf8(&profession_bytes)?
+            .lines()
+            .filter_map(|line| {
+                let (id, name) = line.trim().split_once(',')?;
+                Some((id.parse().ok()?, name.trim().to_owned()))
+            })
+            .collect();
+        let weapon_skill_bytes = assets.read("ini/WeaponSkillName.ini")?;
+        let weapon_skills = String::from_utf8_lossy(&weapon_skill_bytes)
             .lines()
             .filter_map(|line| {
                 let (id, name) = line.trim().split_once(',')?;
@@ -99,6 +118,11 @@ impl Catalog {
                         u64::from(number(29)?),
                         u64::from(number(30)?),
                     ],
+                    subtype: if f.len() >= 39 {
+                        sandbox_net::packet::text(f[37])?.replace('~', " ")
+                    } else {
+                        String::new()
+                    },
                     description: sandbox_net::packet::text(f[f.len() - 1])?.replace('~', " "),
                     range: number(31)?.try_into().unwrap_or(1),
                 },
@@ -133,6 +157,7 @@ impl Catalog {
             amount: [0; 2],
             sockets: [0; 2],
             plus: 0,
+            subtype: "Scroll".into(),
             description: "Teleports to the Serpent hunting area bridge (535,558).".into(),
             requirements: [0; 4],
             req_sex: 0,
@@ -168,9 +193,10 @@ impl Catalog {
                 level: 0,
                 price: 0,
                 cp_price: 0,
-                amount: [1, 1],
+                amount: [0, 0],
                 sockets: [0; 2],
                 plus: 0,
+                subtype: String::new(),
                 description: "CP card supplied by the server.".into(),
                 requirements: [0; 4],
                 req_sex: 0,
@@ -254,20 +280,65 @@ impl Catalog {
             additions.insert(
                 (fields[0].parse()?, fields[1].parse()?),
                 [
+                    fields[2].parse()?,
                     fields[3].parse()?,
                     fields[5].parse()?,
                     fields[6].parse()?,
                     fields[7].parse()?,
+                    fields[8].parse()?,
+                    fields[9].parse()?,
                 ],
             );
         }
         if additions.values().flatten().any(|v| *v > u32::MAX as u64) {
             return Err("Item upgrade stat exceeds native field domain".into());
         }
+        let mut item_prices = ItemPrices::default();
+        if let Ok(price_bytes) = assets.read("ini/itemprice.ini") {
+            let mut section = "";
+            for line in std::str::from_utf8(&price_bytes)
+                .unwrap_or("")
+                .lines()
+                .map(str::trim)
+            {
+                if line.starts_with('[') && line.ends_with(']') {
+                    section = &line[1..line.len() - 1];
+                } else if let Some((k, v)) = line.split_once('=')
+                    && let Ok(val) = v.trim().parse::<u32>()
+                {
+                    let key = k.trim();
+                    match section {
+                        "Item" => {
+                            if let Ok(id) = key.parse::<u32>() {
+                                item_prices.items.insert(id, val);
+                            }
+                        }
+                        "hole" => {
+                            item_prices.hole.insert(key.to_owned(), val);
+                        }
+                        "plus" => {
+                            if let Some(p) =
+                                key.strip_prefix('+').and_then(|s| s.parse::<u8>().ok())
+                            {
+                                item_prices.plus.insert(p, val);
+                            }
+                        }
+                        "reduce_dmg" => {
+                            if let Ok(r) = key.parse::<u8>() {
+                                item_prices.reduce_dmg.insert(r, val);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
         Ok(Self {
             professions,
+            weapon_skills,
             floor_paths,
             additions,
+            item_prices,
             items,
             shops,
             paths,
@@ -323,11 +394,11 @@ impl Catalog {
             if plus > 0 {
                 let key = upgrade_key(item.kind);
                 let addition = self.additions.get(&(key, plus))?;
-                stats[0] += addition[0];
-                stats[1] += addition[0];
-                stats[2] += addition[1];
-                stats[3] += addition[2];
-                stats[4] += addition[3];
+                stats[0] += addition[1];
+                stats[1] += addition[1];
+                stats[2] += addition[2];
+                stats[3] += addition[3];
+                stats[4] += addition[4];
             }
             for gem in [item.raw[24], item.raw[25]] {
                 match gem {
@@ -414,7 +485,7 @@ pub fn slot(kind: u32) -> u32 {
         181..=199 => 9,
         900 => 5,
         400..=699 => 4,
-        2100 => 7,
+        2100 if !matches!(kind, 2100096 | 2100097) => 7,
         _ if kind / 10000 == 105 => 5,
         _ => 0,
     }

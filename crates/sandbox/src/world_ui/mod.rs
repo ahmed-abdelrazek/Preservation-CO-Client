@@ -160,6 +160,8 @@ pub struct View {
     help_pages: HashMap<u8, help::Page>,
     xp_dismissed: bool,
     xp_row_logged: Option<bool>,
+    exp_visible: bool,
+    exp_gain: Option<(u64, std::time::Instant)>,
     skills_open: bool,
     /// Category and page of the Skills tab. The Weapons tab keeps its own (weapons).
     skills: Browse,

@@ -1282,3 +1282,77 @@ and [banking, storage and shops](dec16-online-transactions.md). The
 [original Cuckoo hover](actors-combat.md#cuckoo-threshold-check) is a
 specific reference. Exact original overlap, tooltip placement and live
 notification timing across all resolutions remain unverified.
+
+## December 25 parity follow-up
+
+Static REA 7.2.0 on the frozen `Conquer.exe` (`97ccc3276d46...`), `Chat.dll`
+(`c7dcbbba0b67...`), and `MsgServer.exe` (`38c676e1db7e...`), paired with
+side-by-side video review of the original client and the rewrite,
+established the following HUD and panel parity fixes:
+
+- **F1–F10 hotbar consumable tooltip** (`0x46eab4` case `3` -> `0x46fa94`,
+  `0x4b2a3b`): counts matching bag items (`param_3`), shows `Amount: <cur>`
+  for usable `10xxxxx` items, and appends `Remaining: <count>` (`StrRes`
+  10105) in red (`#FF0000`) when `< 4` or white (`#FFFFFF`) when `>= 4`.
+- **Whisper strip arrow `CSConceal`** (`Conquer.exe` `0x408933` / `0x408b77` -> `0x4a32bc` / `0x4a3292`,
+  `Chat.dll` `0x100083a1` / `0x100083aa`, `Control.Ani` `[CSConceal]`):
+  renders `CSConcealClick.dds` when pressed with no rectangular highlight
+  box, and `Chat.dll` vtable `+0x28` (`0x100083a1`) returns `*(byte*)(this + 0x10) == 0`
+  (no unread check), so `CSConceal` cycles frames every `100 ms` continuously
+  while concealed until clicked again.
+- **NPC dialog hover cursor** (`0x4593b6`, `Dialog23` / `DialogTask.dds`):
+  options are drawn directly with `CMyBitmap::ShowStringEx` (turning red
+  `0xff0000` on hover) rather than `CMyButton`, so hovering choices keeps the
+  normal sword cursor; only the `Close` button (`+0x2ea0`) uses the button
+  hand cursor.
+- **Equipment panel nobility & 3D portrait** (`0x44c398`, `0x44cbcc`, `0x4ad244`,
+  `GUI.ini` `[135-1566]` / `[135-1619]`): draws `nob_<Rank>64` at `(45, 145)`
+  and `nob_<Rank>Font64` at `(92, 124)` including rank `0` (`White`), places
+  `Image160` at `(96, 368)`, and renders the 3D character via `0x4ad244` with
+  feet anchored at `(120, 345)`, fixed `nScale = 150` (`1.05` C3 projection
+  scale, `1.5×` world scale, not auto-fitted to bounds), and `-15°` tilt.
+- **Drop item confirmation (`Dialog15`, `GUI.ini` `[0-158]`) & predicate**
+  (`Conquer.exe` `0x478203`, `0x41cbaf`, `0x41ce12` mode `0x10`, `0x47a964`,
+  `0x4b3512`, `0x4b344e`, `0x4d0678`; `MsgServer.exe` `0x451d42`, `0x4636aa`):
+  blocks suspicious (`StrRes` 11172), locked, and `itemprice.ini >= 1380`
+  (`StrRes` 11162) items outright; shows `Dialog15` without a dark viewport
+  dim, centered yellow `"Are you sure you want to drop it?"` (`StrRes` 10372),
+  and `Button150`/`Button151` only for Refined/Super gems (`700000..=700100`
+  `% 10 >= 2`), Unique/Elite/Super gear (`kind / 100000 <= 9 && % 10 >= 7`),
+  `710000..=719999`, `1088000`–`1088002`, `721509`–`721511`, `1100003`/`6`/`9`,
+  upgraded/socketed/blessed/enchanted items, and `flags & 1` monopoly items.
+  Ordinary potions, skillbooks, `SmallCPCard`, `MoonBox`, Normal gems, and
+  Normal/Refined un-upgraded gear drop immediately.
+- **Footer chat input history cycling** (`0x457198`, `0x456725` `WM_VSCROLL`
+  `0x115`): `CDlgTalk` retains up to `20` (`0x14`) deduplicated MRU sent
+  messages per session and cycles older/newer entries with Down/Up Arrow while
+  `[145-1542]` is focused.
+- **Full-HP/MP hotbar consumable use** (`0x474f7f`, `0x4b108b` `case 0`,
+  `0x437c46`; `MsgServer.exe` `0x4626bc`): `0x474f7f` still triggers the
+  9-frame `ItemUse` hotbar animation whenever a bound bag item exists, while
+  `0x4b108b` refuses with `"Your HP is full."` (`StrRes` 10462) or `"Your MP
+  is full."` (`StrRes` 10463), plays `sound/error.wav` instead of the item
+  drink sound, and sends no `1009/4` packet.
+- **Click-toggled EXP readout** (`0x46eab4` case `0` -> `0x482c1c`,
+  `0x482c3d`, `ini/info.ini` `[ExpShowPos]` / `[FontSize2]`): hovering the
+  EXP bar does not show a dark tooltip box; clicking toggles a persistent
+  bright-green (`#01F546`) `EXP: %.3f%%` label at `(275, 675)` (plus a
+  2-second `+<delta>` gain indicator at `(365, 675)`).
+- **Item tooltips** (`0x46fa94`, `0x4b2a3b`): 1px `#CCCCCC` border;
+  quality-colored titles without a trailing space plus `(<Subtype>)`
+  (`itemtype.dat` column 37) for `kind / 100000 < 10` outside `700000..=800000`
+  (so `2100097` `SmallCPCard` is neither `Unique` nor `Dura.: 0/0`); weapon
+  family prefix in `Weapon Skill: <Weapon>Level <N>`; sky-blue `#8CCEFD`
+  for `Magic Atk`/`Magic Def`; mint-green `#7DF983` sockets; all seven
+  purple `#C501E7` `ItemAdd` lines (`Ph-Defense`, `Accuracy`, `Dodge`,
+  `M-Damage`, `M-Defense`, `Ph-Damage`, `HP`); orange `#F87409`
+  `Damage -<N>%`; and `#F3E250` `Enchanted HP: <N>`.
+- **Warehouse (`Dialog18`, GUI `161`)** (`0x423221`, `0x423434`, `0x42398e`;
+  `MsgServer.exe` `0x484f0b`, `0x48aa35`, `0x48ad5a`): `Withdraw`
+  (`Button181`) sits on the left (`x=46`) and `Deposit` (`Button180`) on
+  the right (`x=150`). `MsgServer.exe` sends all stored items in one `1102`
+  packet (`24` bytes/row, no durability), and the client paginates in
+  slices of `20`, displaying `page + 1` at `[161-1626]` (top-left) and
+  `ceil(count / 20)` at `[161-1627]` (bottom-left), enabling `Button203`
+  / `Button204` only when capacity exceeds `20`, and rendering full
+  multi-line item tooltips (without `Dura.`) plus slot quality effects.

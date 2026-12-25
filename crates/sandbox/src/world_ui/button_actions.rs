@@ -110,6 +110,7 @@ impl View {
             Some(Action::CloseActions) => self.actions_open = false,
             Some(Action::Social(action)) => return Command::Social(action),
             Some(Action::Hotbar(_)) => {}
+            Some(Action::Experience) => self.exp_visible = !self.exp_visible,
             Some(Action::Skills) => {
                 if self.panel == Some(Panel::Skills) {
                     self.panel = None;
@@ -305,6 +306,10 @@ impl View {
                     self.path_open = false;
                     self.path_category = None;
                 }
+            }
+            Some(Action::CloseInventory) => {
+                self.inventory = false;
+                self.selected_item = None;
             }
             Some(Action::Offer(id)) => self.selected_offer = Some(id),
             Some(Action::ShopPrevious) => self.shop_page = self.shop_page.saturating_sub(1),

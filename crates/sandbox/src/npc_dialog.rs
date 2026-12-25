@@ -273,8 +273,12 @@ impl View {
     pub fn visible(&self) -> bool {
         self.page.visible && !self.page.awaiting
     }
+    #[cfg(test)]
     pub fn hovered(&self) -> bool {
         self.visible() && self.hover.is_some()
+    }
+    pub fn close_hovered(&self) -> bool {
+        self.visible() && self.hover == Some(Hit::Close)
     }
     pub fn text_hovered(&self) -> bool {
         self.visible() && matches!(self.hover, Some(Hit::Input(_)))

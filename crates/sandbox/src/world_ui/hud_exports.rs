@@ -284,10 +284,12 @@ impl View {
             ),
         ] {
             self.hover = Some(action);
+            self.exp_visible = action == Action::Experience;
             self.revision = self.revision.wrapping_add(1);
             self.render(character)
                 .0
                 .save(directory.join(format!("{name}.png")))?;
+            self.exp_visible = false;
         }
         // Explicitly synthetic visual fixture: exercise positive mana and a
         // partial fill without changing the live snapshot or sending packets.
@@ -605,11 +607,13 @@ impl View {
                 let mut exp = fixture.clone();
                 exp.attributes.insert(5, maximum / 2);
                 self.status = Some(exp);
-                self.hover = Some(Action::Experience);
+                self.hover = None;
+                self.exp_visible = true;
                 self.revision = self.revision.wrapping_add(1);
                 self.render(character)
                     .0
                     .save(directory.join("synthetic-experience-half.png"))?;
+                self.exp_visible = false;
             }
             for (name, xp, stamina) in [
                 ("synthetic-xp-stamina-half", 50, 50),

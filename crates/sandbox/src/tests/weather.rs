@@ -188,6 +188,22 @@ fn weather_thickens_then_thins_out_and_ends() {
 }
 
 #[test]
+fn matching_live_intensity_cancels_a_previous_ramp() {
+    let mut run = sky(2, 400, 0);
+    run.tick();
+    let live = run.count().unwrap();
+    assert!(live < 400);
+    run.send(weather(2, live, 0));
+    for _ in 0..1500 {
+        run.tick();
+        assert_eq!(run.count(), Some(live));
+    }
+    let mut clear = sky(2, 0, 0);
+    assert!(clear.tick().is_empty());
+    assert_eq!(clear.count(), None);
+}
+
+#[test]
 fn a_new_intensity_is_approached_one_particle_at_a_time() {
     let mut run = sky(2, 100, 0xff_ffff);
     run.run(1500);

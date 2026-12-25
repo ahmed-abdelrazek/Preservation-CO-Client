@@ -260,6 +260,9 @@ impl State {
         self.items.insert(item.identity, item);
     }
     pub fn set_weather(&mut self, weather: packet::Weather) {
+        if !weather.valid() {
+            return;
+        }
         self.weather = (weather.weather_type > 1 && weather.intensity > 0).then_some(weather);
         self.weather_packets = self.weather_packets.wrapping_add(1);
         self.revision = self.revision.wrapping_add(1);

@@ -118,10 +118,14 @@ struct Count {
 }
 impl Count {
     fn retarget(&mut self, target: i32) {
-        if self.now != target {
-            self.ramp = Ramp::Adjust;
-            self.target = target;
-        }
+        // Deliberate departure from 0x495b25: a matching count supersedes
+        // an earlier ramp too, including a fade that has just started.
+        self.target = target;
+        self.ramp = if self.now == target {
+            Ramp::Hold
+        } else {
+            Ramp::Adjust
+        };
     }
     fn stop(&mut self) {
         self.ramp = Ramp::Out;
@@ -307,10 +311,7 @@ impl Sky {
                 None => self.family.iter_mut().for_each(Family::stop),
                 Some((w, _)) => {
                     // 0x4e7814 rejects these outright.
-                    let valid = matches!(w.weather_type, 1..=5 | 7..=11)
-                        && (0..0x3ff).contains(&w.intensity)
-                        && (0..360).contains(&w.direction);
-                    if valid {
+                    if w.valid() {
                         let effect =
                             weather_sound::effect(w.weather_type, w.appearance).unwrap_or(0);
                         let angle = if w.direction > 180 {
@@ -319,14 +320,12 @@ impl Sky {
                             w.direction
                         };
                         match &mut self.family {
-                            family if effect == 0 => family.iter_mut().for_each(Family::stop),
+                            family if effect == 0 || w.intensity == 0 => {
+                                family.iter_mut().for_each(Family::stop)
+                            }
                             Some(family) if effect == self.effect => {
-                                if w.intensity == 0 {
-                                    family.stop();
-                                } else {
-                                    self.source = Some(w);
-                                    family.update(angle, w.intensity, frame.rng);
-                                }
+                                self.source = Some(w);
+                                family.update(angle, w.intensity, frame.rng);
                             }
                             family => {
                                 self.effect = effect;

@@ -4303,6 +4303,15 @@ time and rolls each particle's direction again. Intensity 0, or a type with no
 effect, thins the weather out (0x498fc4). Frames are at least 25 ms apart.
 Leaving a map releases every effect. Nothing clears it on death or revival.
 
+**Deliberate correction (December 26).** On the same frozen client, REA 7.2.0
+shows the rain update at `0x498e4b` clamping intensity to 2–512 and calling
+`0x495b25`. That routine writes the target at +0xd4 and the ramp mode at
++0x104 only when intensity differs from the live count at +0xd0. This can
+leave an earlier ramp running. The rewrite holds the current count when a
+new positive target matches it for rain, snow, sand and leaves. This affects
+local presentation only. The server still supplies weather via
+[`1016`](protocol-packets.md) and receives no response to this adjustment.
+
 | Effect | Draws | Count | Placement |
 | --- | --- | --- | --- |
 | 1 rain | 1 px lines, then a `Ripple` or, on closed ground, `RippleWater` | 2–512 (under 2 starts at 20), from 4 | view; splashes on the map |

@@ -653,7 +653,7 @@ REA 7.1.0 on frozen `MsgServer.exe` (`38c676e1db7e9918ca354cd1372d87e77ce0edd283
 
 | Type | Native handler / layout | Rewrite module |
 | --- | --- | --- |
-| `1016` (`CMsgWeather`, 20 B) | `0x485b62`: `+4 weather_type: i32 (1..=11)`, `+8 intensity: i32 (0..=999)`, `+12 direction: i32 (0..=359)`, `+16 appearance: u32` | `sandbox_net::packet::Weather`, `State::weather` |
+| `1016` (`CMsgWeather`, 20 B) | MsgServer `0x485b62` sends `+4 weather_type: i32`, `+8 intensity: i32`, `+12 direction: i32`, `+16 appearance: u32`. [Conquer `0x4e7814`](actors-combat.md#weather-drawing-december-24) accepts types 1–11 except 6, intensity 0–1022 and direction 0–359. Invalid packets leave state and the update counter unchanged. | `sandbox_net::packet::Weather`, `State::weather` |
 | `1019` (`CMsgFriend`, 36 B) | `0x457cd5`: `+4 id: u32`, `+8 action: u8 (10..=19)`, `+9 online: u8`, `+12, +16 role data: u32 each`, `+20..36 name: [u8; 16]` | [FriendPacket and profile requests](nobility-social.md) |
 | `2033` (`CMsgFriendInfo`, 40 B) | `0x48388b`: `+4 id: u32`, `+8 lookface: u32`, `+12 level: u8`, `+13 prof: u8`, `+14 pk: i16`, `+16 syn_and_rank: u32`, `+20..36 mate: [u8; 16]`, `+36 is_enemy: u8` | `sandbox_net::friends::FriendInfo` |
 | `2046` (`CMsgTradeBuddy`, 32 B) | `0x456ef2`: `+4 id: u32`, `+8 action: u8 (0,1,2,3,4,5,7,8)`, `+9 online: u8`, `+10 minutes_left: u16`, `+12 extra: u32`, `+16..32 name: [u8; 16]` | `sandbox_net::friends::TradeBuddyPacket` |

@@ -357,6 +357,29 @@ fn weather_1016_decode_and_map_clear() {
     .unwrap();
     s.set_weather(w);
     assert_eq!(s.snapshot().unwrap().weather, Some(w));
+    let revision = s.revision;
+    for (weather_type, intensity, direction) in [
+        (0, 1, 0),
+        (6, 1, 0),
+        (12, 1, 0),
+        (2, -1, 0),
+        (2, 1023, 0),
+        (1, 0, -1),
+        (2, 0, 360),
+    ] {
+        s.set_weather(packet::Weather {
+            weather_type,
+            intensity,
+            direction,
+            ..w
+        });
+        assert_eq!(s.weather, Some(w));
+        assert_eq!(s.weather_packets, 1);
+        assert_eq!(s.revision, revision);
+    }
+    s.set_weather(packet::Weather { intensity: 0, ..w });
+    assert_eq!(s.weather, None);
+    s.set_weather(w);
     for flags in [0x10, 0x800000, 0x20, 0x420, 0] {
         s.receive(&update(1001, &[(26, flags)])).unwrap();
         assert_eq!(s.snapshot().unwrap().weather, Some(w));

@@ -464,6 +464,13 @@ pub struct Weather {
 }
 
 impl Weather {
+    /// Conquer.exe 0x4e7814 ignores invalid updates, including invalid clears.
+    pub fn valid(&self) -> bool {
+        matches!(self.weather_type, 1..=5 | 7..=11)
+            && (0..0x3ff).contains(&self.intensity)
+            && (0..360).contains(&self.direction)
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < 20 || word(bytes, 2)? != 1016 {
             return Err("Invalid 1016 weather packet".into());

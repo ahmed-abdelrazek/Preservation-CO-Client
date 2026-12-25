@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$AssetsPath = 'assets/5065',
+    [string]$AssetsPath,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Debug',
     [uint32]$Map,
     [ValidateRange(1,4)][int]$Body,
@@ -25,8 +25,18 @@ param(
 $executable = Resolve-ProjectPath "dist/windows-x64/$($Configuration.ToLowerInvariant())/conquer-sandbox.exe" -MustExist
 $clientArgs = @('--help')
 if (-not $HelpOnly) {
-    $assets = Resolve-ProjectPath $AssetsPath -MustExist
-    $clientArgs = @('--assets',$assets)
+    $clientArgs = @()
+    if ($PSBoundParameters.ContainsKey('AssetsPath') -and $AssetsPath) {
+        $assets = Resolve-ProjectPath $AssetsPath -MustExist
+        $clientArgs += @('--assets',$assets)
+    } else {
+        $exeDir = Split-Path -Parent $executable
+        $hasLocalAssets = (Test-Path -LiteralPath (Join-Path $exeDir 'data.wdf')) -or (Test-Path -LiteralPath (Join-Path $exeDir 'ini'))
+        if (-not $hasLocalAssets) {
+            $repoAssets = Resolve-ProjectPath 'assets/5065'
+            if (Test-Path -LiteralPath $repoAssets) { $clientArgs += @('--assets',$repoAssets) }
+        }
+    }
     if ($PSBoundParameters.ContainsKey('Map')) { $clientArgs += @('--map',"$Map") }
     if ($PSBoundParameters.ContainsKey('Body')) { $clientArgs += @('--body',"$Body") }
     if ($CheckAssets) { $clientArgs += '--check-assets' }
@@ -58,6 +68,16 @@ if (-not $HelpOnly) {
 }
 # GUI executables are asynchronous with PowerShell's call operator. Wait
 # explicitly; quote each literal argument for paths containing spaces.
-$quotedArgs = @($clientArgs | ForEach-Object { '"' + ([regex]::Replace(([regex]::Replace($_,'(\\*)"','$1$1\"')),'(\\+)$','$1$1')) + '"' })
-$process = Start-Process -FilePath $executable -ArgumentList $quotedArgs -WorkingDirectory $script:Repository -WindowStyle Normal -Wait -PassThru
+$startParams = @{
+    FilePath = $executable
+    WorkingDirectory = $script:Repository
+    WindowStyle = 'Normal'
+    Wait = $true
+    PassThru = $true
+}
+if ($clientArgs.Count -gt 0) {
+    $quotedArgs = @($clientArgs | ForEach-Object { '"' + ([regex]::Replace(([regex]::Replace($_,'(\\*)"','$1$1\"')),'(\\+)$','$1$1')) + '"' })
+    $startParams['ArgumentList'] = $quotedArgs
+}
+$process = Start-Process @startParams
 if ($process.ExitCode -ne 0) { throw "Client exited with code $($process.ExitCode)." }

@@ -150,7 +150,7 @@ pub(crate) fn run() -> Result<()> {
                     "Experimental text: --experimental-unicode enables Arabic shaping, bidi, fallback fonts and emoji; --check-unicode <new-directory> exports local text/NPC fixtures. Legacy server encoding remains GBK."
                 );
                 println!(
-                    "You must supply your own Conquer Online 5065 installation.\nconquer-sandbox --assets <installation> [--online | --offline [--offline-snapshot PROBE.json]] [--server-catalog <file>] [--map 1002] [--spawn X Y] [--body 1..4] [--scene] [--ui-assets <directory>] [--preview-screens <new-directory>] [--check-assets] [--check-online-world <private-probe.json>] [--check-actor-assets <private-probe.json> <new-directory>] [--check-online-warmup <new-private-report.json>] [--check-world-ui <private-probe.json> <new-directory>]\nOnline is the default: real login, server characters/maps, movement, NPC dialogs, portals, shops, warehouse and inventory. Native moving actors and initial attacks/learned-skill casting are implemented; full multiplayer combat, spells and death/revive remain unfinished. --offline enables the independent local login/creation/world preview; --offline --scene opens Twin City directly. --offline --offline-snapshot opens a captured character locally without a connection. --check-online-world and --check-actor-assets replay private captured assets without sockets or audio. --check-online-warmup runs an explicit loopback admin/Test[PM] window/GPU startup check, without movement or grants. No bundled assets."
+                    "You must supply your own Conquer Online 5065 installation.\nconquer-sandbox [--assets <installation>] [--online | --offline [--offline-snapshot PROBE.json]] [--server-catalog <file>] [--map 1002] [--spawn X Y] [--body 1..4] [--scene] [--ui-assets <directory>] [--preview-screens <new-directory>] [--check-assets] [--check-online-world <private-probe.json>] [--check-actor-assets <private-probe.json> <new-directory>] [--check-online-warmup <new-private-report.json>] [--check-world-ui <private-probe.json> <new-directory>]\nOmitting --assets loads game files from the executable's directory. Online is the default: real login, server characters/maps, movement, NPC dialogs, portals, shops, warehouse and inventory. Native moving actors and initial attacks/learned-skill casting are implemented; full multiplayer combat, spells and death/revive remain unfinished. --offline enables the independent local login/creation/world preview; --offline --scene opens Twin City directly. --offline --offline-snapshot opens a captured character locally without a connection. --check-online-world and --check-actor-assets replay private captured assets without sockets or audio. --check-online-warmup runs an explicit loopback admin/Test[PM] window/GPU startup check, without movement or grants. No bundled assets."
                 );
                 return Ok(());
             }
@@ -176,10 +176,9 @@ pub(crate) fn run() -> Result<()> {
     if !offline && (preview_screens.is_some() || benchmark_ui) {
         return Err("Frontend preview exports/benchmarks require --offline".into());
     }
-    let root = root
-        .ok_or("You must supply your own 5065 installation: --assets <directory>")?
-        .canonicalize()?;
-    let ui_root = ui_root.unwrap_or_else(|| root.parent().unwrap_or(&root).join("ui/5065"));
+    let exe = std::env::current_exe().ok();
+    let root = resolve_assets_root(root, exe.as_deref())?.canonicalize()?;
+    let ui_root = resolve_ui_root(ui_root, &root);
     if experimental_unicode {
         unicode_text::enable(&root)?;
     }
@@ -323,13 +322,10 @@ pub(crate) fn run() -> Result<()> {
         std::fs::read(path)?
     } else if offline {
         assets.read("Server.dat")?
-    } else {
-        let path = root
-            .parent()
-            .and_then(|p| p.parent())
-            .ok_or("Cannot locate the repository online catalog; use --server-catalog")?
-            .join("server/Server.dat");
+    } else if let Some(path) = resolve_online_catalog(&root) {
         std::fs::read(path)?
+    } else {
+        assets.read("Server.dat")?
     };
     let mut catalog = sandbox_data::servers::ServerCatalog::parse(&catalog_bytes)?;
     let mut front_view = frontend_view::View::new(&ui_root, &mut assets)?;
@@ -489,6 +485,88 @@ fn apply_capture(
     Ok(())
 }
 
+fn resolve_assets_root(
+    explicit: Option<PathBuf>,
+    exe: Option<&std::path::Path>,
+) -> Result<PathBuf> {
+    if let Some(path) = explicit {
+        return Ok(path);
+    }
+    exe.and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| {
+            "Cannot locate game client directory next to executable; pass --assets <directory>"
+                .into()
+        })
+}
+
+fn resolve_ui_root(explicit: Option<PathBuf>, root: &std::path::Path) -> PathBuf {
+    if let Some(path) = explicit {
+        return path;
+    }
+    if let Some(parent) = root.parent() {
+        let sibling = parent.join("ui/5065");
+        if sibling.is_dir()
+            || parent
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("assets"))
+        {
+            return sibling;
+        }
+    }
+    root.join("ui/5065")
+}
+
+fn resolve_online_catalog(root: &std::path::Path) -> Option<PathBuf> {
+    let candidate = root.parent()?.parent()?.join("server/Server.dat");
+    candidate.is_file().then_some(candidate)
+}
+
 mod checks;
 mod previews;
 pub(super) mod town;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn resolve_assets_root_uses_explicit_or_exe_directory() {
+        let explicit = PathBuf::from("custom/assets");
+        assert_eq!(
+            resolve_assets_root(Some(explicit.clone()), Some(Path::new("bin/game.exe"))).unwrap(),
+            explicit
+        );
+        assert_eq!(
+            resolve_assets_root(None, Some(Path::new("game-dir/conquer-sandbox.exe"))).unwrap(),
+            Path::new("game-dir")
+        );
+        assert!(resolve_assets_root(None, None).is_err());
+    }
+
+    #[test]
+    fn resolve_ui_root_supports_repo_and_standalone_layouts() {
+        assert_eq!(
+            resolve_ui_root(None, Path::new("repo/assets/5065")),
+            Path::new("repo/assets/ui/5065")
+        );
+        assert_eq!(
+            resolve_ui_root(None, Path::new("C:/Games/Conquer5065")),
+            Path::new("C:/Games/Conquer5065/ui/5065")
+        );
+        assert_eq!(
+            resolve_ui_root(
+                Some(PathBuf::from("custom-ui")),
+                Path::new("repo/assets/5065")
+            ),
+            Path::new("custom-ui")
+        );
+    }
+
+    #[test]
+    fn resolve_online_catalog_returns_none_for_standalone_folder() {
+        let standalone = std::env::temp_dir().join("preservation-co-standalone-no-server-dat");
+        assert_eq!(resolve_online_catalog(&standalone), None);
+    }
+}

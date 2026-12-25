@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 if [[ "${1:-}" = --help ]]; then echo 'Experimental text: --experimental-unicode; --check-unicode NEW_DIRECTORY. Prepare fonts with unicode-fonts.sh. Network encoding remains GBK.'; fi
 if [[ "${1:-}" = --help ]]; then echo "Usage: run.sh [--release] [--assets PATH] [--server-catalog PATH] [--offline [--offline-snapshot PROBE.json]] [--map ID] [--body 1..4] [--scene] [--check-assets] [--check-online-world PROBE.json] [--check-world-ui PROBE.json NEW_DIRECTORY] [--check-actor-assets PROBE.json NEW_DIRECTORY] [--check-online-warmup NEW_REPORT.json] [--export-npc-dialog NEW.png] [--help-only] (online by default)"; exit 0; fi
-profile=debug; assets="$REPO_ROOT/assets/5065"; options=(); help=false
+profile=debug; assets=""; options=(); help=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --release) profile=release; shift;;
@@ -23,5 +23,12 @@ done
 binary="$REPO_ROOT/dist/linux-x64/$profile/conquer-sandbox"
 [[ -f "$binary" ]] || { echo "Build first: bash scripts/linux/verify.sh build-linux" >&2; exit 1; }
 if "$help"; then exec "$binary" --help; fi
-assets="$(resolve_project_path "$assets")"
-exec "$binary" --assets "$assets" "${options[@]}"
+if [[ -n "$assets" ]]; then
+    assets="$(resolve_project_path "$assets")"
+    exec "$binary" --assets "$assets" "${options[@]}"
+fi
+exe_dir="$(dirname -- "$binary")"
+if [[ ! -e "$exe_dir/data.wdf" && ! -e "$exe_dir/ini" && -d "$REPO_ROOT/assets/5065" ]]; then
+    exec "$binary" --assets "$REPO_ROOT/assets/5065" "${options[@]}"
+fi
+exec "$binary" "${options[@]}"

@@ -323,6 +323,9 @@ state loss, duplication, crashes and incorrect map transfers before advancing.
 - [ ] **10.2** Implement TLS 1.3 with maintained libraries, verified server
   identity and protected authentication. Isolate the legacy lab connection.
   Check rejection of invalid identities, expired sessions and insecure fallback.
+  *(Client-side `--modern` TLS 1.3 + `--tls-ca` + UTF-8 profile implemented
+  with loopback `rustls` tests; live external modern server and expired-session
+  / deployment-boundary review remain open.)*
 - [ ] **10.3** Review access controls, log redaction, dependency updates,
   operational recovery and release signing. Repeat phase 9 through the secured
   endpoint and document the security review before public exposure.

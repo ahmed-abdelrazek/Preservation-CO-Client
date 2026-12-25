@@ -286,8 +286,19 @@ wire realm names and endpoints remain data-driven. Authentication uses ServerNam
 The local catalog targets account 127.0.0.1:9958 and explicitly sets
 GameIp1=127.0.0.1 / GamePort1=5816. Both optional override fields must appear
 together. Original catalogs omit them and follow the returned address on native
-port 5816; the account reply's trailing port is not silently used. Only numeric
-IP endpoints are currently supported.
+port 5816; the account reply's trailing port is not silently used. Legacy mode
+uses numeric IP endpoints, while `--modern` also accepts DNS hostnames (such as
+`auth.felixco.com` / `server.felixco.com`) for TLS 1.3 SNI verification.
+
+`--modern` uses TLS 1.3 (`rustls` + `rustls-graviola`, 0-RTT disabled, verified
+server identity via `--tls-ca <ca.pem>` or `webpki-roots`), plain length-framed
+packets without legacy `AccountCipher`/RC5/DH/Blowfish/footers, strict UTF-8
+across all wire text packets, and full Unicode/emoji UI. Adding `--websocket`
+(which requires `--modern`) upgrades both account and game TLS 1.3 connections
+to RFC 6455 binary WebSocket (`wss://`, with optional endpoint paths such as
+`felixco.com/auth`), while omitting `--websocket` uses direct raw TLS 1.3.
+Without `--modern`, the default legacy profile preserves the unchanged 5065
+protocol and GBK encoding.
 
 The game has no original-client loopback/self-IP rejection. It accepts
 127.0.0.1, LAN addresses and other configured IPs; the verified Docker test used
@@ -295,11 +306,11 @@ The game has no original-client loopback/self-IP rejection. It accepts
 to host loopback. Docker forwarding and the original Flash client's address
 checks are separate from the rewritten client's endpoint handling.
 
-Compatibility mode fingerprints and reads the original client as data to obtain
-its mathematical cipher constants; it never executes it. It accepts the two
-verified 512-bit DH groups and generator 5. The six admission bytes use the
-native helper's empty, zero-initialized value; other producers/policies for that
-field remain separate research work.
+`sandbox-net` embeds the verified standard Blowfish initial P/S constants and
+does not require `Conquer.exe` at runtime in either online or offline mode; it
+accepts the two verified 512-bit DH groups and generator 5. The six admission
+bytes use the native helper's empty, zero-initialized value; other
+producers/policies for that field remain separate research work.
 
 ## Isolated Docker server
 

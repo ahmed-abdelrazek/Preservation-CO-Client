@@ -382,8 +382,9 @@ Primary docs: [frontend-preview.md](frontend-preview.md), [login-ui-reference.md
   worker sharing the output mixer and Music setting; frontend audio uses
   original INI mappings/volumes and stops on world entry; headless checks never
   open audio devices. Icon extraction is build-time (`conquer.ico` / Windows
-  EXE resource), preserving 16/32 variants; normal startup must not depend on
-  `Conquer.exe`.
+  EXE resource), preserving 16/32 variants; normal startup (both offline and
+  online) does not depend on `Conquer.exe` (standard Blowfish constants are
+  built into `sandbox-net`).
 
 ## Effects, gems, and weapons {#effects-gems-and-weapons}
 
@@ -424,13 +425,15 @@ Primary docs: [weapon-effects.md](weapon-effects.md), [gem-effects.md](gem-effec
 
 Primary doc: [unicode-text.md](unicode-text.md)
 
-- Arabic/RTL/emoji presentation is an opt-in extension via
-  `--experimental-unicode`. Keep UTF-8 UI strings, shaping, bidi, grapheme
-  editing and fallback fonts separate from the legacy GBK wire profile. Never
-  silently send UTF-8 or replacement bytes to a 5065 server. Future UTF-8
-  servers require an explicit encoding/profile agreement; text rendering
-  fixtures do not establish online chat delivery. Noto emoji downloads are
-  explicit, pinned and repository-local under `assets/fonts`.
+- Modern TLS 1.3 transport (`rustls` + `rustls-graviola`, 0-RTT off, verified
+  identity via `--tls-ca <ca.pem>` or `webpki-roots`, plus optional `--websocket`
+  RFC 6455 `wss://` upgrade), UTF-8 across all wire text packets, and full
+  Unicode/emoji UI are enabled together via `--modern`.
+  Keep UTF-8 UI strings, shaping, bidi, grapheme editing and fallback fonts
+  separate from the default legacy 5065 GBK wire profile. Never silently send
+  UTF-8 or replacement bytes to a legacy 5065 server, and never fall back from
+  TLS 1.3 to plaintext. Noto emoji downloads are explicit, pinned and
+  repository-local under `assets/fonts`.
 
 ## Protocol, crypto, and client architecture {#protocol-crypto-and-client-architecture}
 

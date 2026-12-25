@@ -1,25 +1,31 @@
-# Experimental Unicode text
+# Modern mode and Unicode text
 
 Arabic text triggers shaping and bidirectional layout by default, including
-chat input, recipients, history and speech bubbles. Other non-ASCII text and
-color emoji retain the `--experimental-unicode` option. This is an extension to the
-5065 presentation, preparing the UI for a future UTF-8 server. Online remains the
-default; the text flag does not select offline mode or change network encoding.
+chat input, recipients, history and speech bubbles. Other non-ASCII text,
+color emoji, UTF-8 wire text and TLS 1.3 transport are enabled together under
+`--modern` (with optional `--tls-ca <ca.pem>`). Without `--modern`, the default
+transport keeps the legacy 5065 protocol and strict GBK encoding. Online remains
+the default; `--modern` does not select offline mode, and `--modern --offline`
+previews Unicode/emoji UI locally without a connection.
 The default mode loads the shaping engine on demand and never downloads fonts.
 
 ## Run and prepare fonts
 
 ```powershell
 ./scripts/windows/unicode-fonts.ps1
-./scripts/windows/run.ps1 -ExperimentalUnicode -Offline
-# Or use the same rendering with the current online server:
-./scripts/windows/run.ps1 -ExperimentalUnicode
+./scripts/windows/run.ps1 -Modern -Offline
+# Or connect to a modern TLS 1.3 + UTF-8 server (raw TLS 1.3 or WebSocket):
+./scripts/windows/run.ps1 -Modern
+./scripts/windows/run.ps1 -Modern -WebSocket
+./scripts/windows/run.ps1 -Modern -TlsCa path/to/ca.pem
 ```
 
 ```sh
 bash scripts/linux/unicode-fonts.sh
-bash scripts/linux/run.sh --experimental-unicode --offline
-bash scripts/linux/run.sh --experimental-unicode
+bash scripts/linux/run.sh --modern --offline
+bash scripts/linux/run.sh --modern
+bash scripts/linux/run.sh --modern --websocket
+bash scripts/linux/run.sh --modern --tls-ca path/to/ca.pem
 ```
 
 The font helper explicitly downloads Noto Color Emoji **v2.051** and its SIL Open
@@ -103,13 +109,13 @@ This extension leaves those native protocol/context semantics intact.
 ## Checks
 
 ```powershell
-./scripts/windows/run.ps1 -ExperimentalUnicode -CheckUnicode private-validation/ui-review/new-unicode
-./scripts/windows/run.ps1 -ExperimentalUnicode -CheckWorldUi private-validation/protocol/native-equipment-windows-01.json -UiOutput private-validation/ui-review/new-unicode-world
+./scripts/windows/run.ps1 -Modern -CheckUnicode private-validation/ui-review/new-unicode
+./scripts/windows/run.ps1 -Modern -CheckWorldUi private-validation/protocol/native-equipment-windows-01.json -UiOutput private-validation/ui-review/new-unicode-world
 ```
 
 ```sh
-bash scripts/linux/run.sh --experimental-unicode --check-unicode private-validation/ui-review/new-unicode
-bash scripts/linux/run.sh --experimental-unicode --check-world-ui private-validation/protocol/native-equipment-windows-01.json private-validation/ui-review/new-unicode-world
+bash scripts/linux/run.sh --modern --check-unicode private-validation/ui-review/new-unicode
+bash scripts/linux/run.sh --modern --check-world-ui private-validation/protocol/native-equipment-windows-01.json private-validation/ui-review/new-unicode-world
 ```
 
 Use a locally available recorded native snapshot for the world-UI check; it is

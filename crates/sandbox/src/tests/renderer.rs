@@ -444,6 +444,18 @@ fn should_periodic_trim_enforces_age_interval_and_byte_budget() {
 }
 
 #[test]
+fn weather_textures_are_not_pinned_against_trim() {
+    assert!(super::resources::is_pinned_texture("@hud"));
+    assert!(super::resources::is_pinned_texture("@label"));
+    assert!(super::resources::is_pinned_texture("@actor-label/1"));
+    assert!(!super::resources::is_pinned_texture("@weather/ff0000"));
+    assert!(!super::resources::is_pinned_texture(
+        "@weather/ff0000/data/ripple.dds"
+    ));
+    assert!(!super::resources::is_pinned_texture("data/map/tile.dds"));
+}
+
+#[test]
 fn sort_ground_tiles_groups_tiles_without_reordering_parallax_or_carpets() {
     let mk = |texture| Draw {
         texture: TextureId(texture),

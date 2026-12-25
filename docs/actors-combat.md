@@ -4181,7 +4181,7 @@ equals the ActionSound weapon action the rewrite computes from held items.
 `KOflash.wav` plays without position when the displayed count is set to exactly
 20, 50 or a multiple of 100. **Hypothesis:** this counter object is the XP KO
 counter; the rewrite uses `xp_ko_count`. The other call site (0x4dc57e, reached
-from 0x4bc622) belongs to a gem-enchant result message and is not implemented.
+from 0x4bc08c case 0x1c) belongs to the gem-enchant reply described below.
 
 ## Interface, item, weather and firework sounds (December 24)
 
@@ -4323,7 +4323,10 @@ Native behaviour that looks like a fault, reproduced on purpose:
 - Most rain drops fall far below the view before landing, so rain looks thinner
   than its count, and most splashes are off screen.
 
-`weather.rs` and `weather/` hold the formulas. Randomness comes from a seeded
+`weather.rs` and `weather/` hold the formulas (matching `0x49573f`'s
+unsigned 32-bit `timeGetTime()` subtraction; `0x49573f` tints the shared
+`ani/weather.ani` sprite via `SetColor`, whereas the rewrite bounds and evicts
+`@weather/` GPU textures). Randomness comes from a seeded
 generator, so the pattern does not match the original drop for drop.
 
 **Compatibility choices:** weather is scaled by the view zoom; a stall skips

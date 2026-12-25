@@ -399,8 +399,9 @@ the level and quality, and the action.
   flash flag on every action change. The initial call (`0x4a464f`) passes none.
 - For each equipped part, RoleView `0x10001f99` splits the item id into
   `look.type.suffix` and asks GameData `0x10001d49` for
-  `look.action.type.suffix` in `ini/Action3DEffect.ini`, falling back to `999`
-  wildcards. `none` clears the part's effects.
+  `look.action.type.suffix` in a cached `ini/Action3DEffect.ini` table (matched
+  by `Assets::action_effects`), falling back to `999` wildcards. `none` clears
+  the part's effects.
 - Weapons of quality 6 to 9 have `Flash…` rows for attacks 401 to 403; type 421
   also has them for casts 900, 901 and 903. Two-handed types 510 to 580 with
   suffix 9 have `none` rows for actions 300 to 341.

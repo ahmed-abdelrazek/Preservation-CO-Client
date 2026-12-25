@@ -13,6 +13,10 @@ pub(super) fn use_nearest_sampler(path: &str) -> bool {
             .is_some_and(|id| id < 1_000_000)
 }
 
+pub(super) fn is_pinned_texture(path: &str) -> bool {
+    path.starts_with('@') && !path.starts_with("@weather/")
+}
+
 pub(super) fn should_periodic_trim(frame: u64, resident_bytes: u64) -> bool {
     frame > PERIODIC_TRIM_AGE
         && frame.is_multiple_of(PERIODIC_TRIM_INTERVAL)
@@ -413,19 +417,20 @@ impl Renderer {
     pub fn frame(&self) -> u64 {
         self.frame
     }
-    /// Frees path-keyed textures (map, scene and actor art) that were neither
-    /// uploaded nor drawn since `floor`. Reserved `@` textures (HUD, labels,
-    /// shadow) are kept. Anything still needed is requested again on demand.
+    /// Frees path-keyed textures (map, scene and actor art) and `@weather/`
+    /// caches that were neither uploaded nor drawn since `floor`. Reserved `@`
+    /// UI, label and shadow textures are kept. Anything still needed is
+    /// requested again on demand.
     pub fn trim_textures(&mut self, floor: u64) -> usize {
         let before = self.textures.len();
         self.textures
-            .retain(|path, texture| path.starts_with('@') || texture.used.get() >= floor);
+            .retain(|path, texture| is_pinned_texture(path) || texture.used.get() >= floor);
         before - self.textures.len()
     }
     pub fn resident_texture_bytes(&self) -> u64 {
         self.textures
             .iter()
-            .filter(|(path, _)| !path.starts_with('@'))
+            .filter(|(path, _)| !is_pinned_texture(path))
             .map(|(_, texture)| texture.bytes)
             .sum()
     }

@@ -8,7 +8,7 @@
 //! length. A still weapon therefore shows no ribbon.
 use super::*;
 use crate::weapon_effects::Blend;
-use sandbox_data::action_effect::{Effect, Table};
+use sandbox_data::action_effect::Effect;
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -45,7 +45,7 @@ pub(super) fn load(
     textures: &IdPathCatalog,
     weapons: &[WeaponBinding],
 ) -> Result<Vec<Flash>> {
-    let table = Table::parse(&assets.read("ini/Action3DEffect.ini")?);
+    let table = assets.action_effects()?;
     let mut actions: Vec<u32> = Action::ALL.iter().map(|a| a.catalog_id()).collect();
     actions.sort_unstable();
     actions.dedup();
@@ -197,6 +197,9 @@ impl Playing {
                     continue;
                 };
                 let opacity = part.opacity(seconds);
+                if opacity <= 0. {
+                    continue;
+                }
                 let points = model.vertices(part, seconds, action, facing, progress);
                 drawn.push(Layer {
                     texture: part.texture.clone(),

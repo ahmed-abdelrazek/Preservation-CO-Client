@@ -106,7 +106,7 @@ impl Leaves {
         }
     }
     fn fall(section: &'static str, leaf: &mut Leaf, frame: &mut Frame) {
-        let elapsed = frame.now - leaf.since;
+        let elapsed = frame.now.wrapping_sub(leaf.since);
         if elapsed >= leaf.life && leaf.state == State::Falling {
             leaf.state = State::Lying;
             leaf.since = frame.now;
@@ -126,7 +126,7 @@ impl Leaves {
         match leaf.state {
             State::Free => {}
             State::Falling => {
-                let t = f64::from(frame.now - leaf.since);
+                let t = f64::from(frame.now.wrapping_sub(leaf.since));
                 let travel =
                     ((f64::from(leaf.pull) * t / 3600.0 + f64::from(leaf.push)) * t / 180.0) as i32;
                 if travel <= 0 && t != 0.0 {

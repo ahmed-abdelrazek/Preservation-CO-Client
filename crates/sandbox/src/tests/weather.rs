@@ -257,6 +257,29 @@ fn leaving_the_map_drops_the_weather_at_once() {
 }
 
 #[test]
+fn weather_tick_rollover_wraps_cleanly() {
+    let view = View {
+        origin: [0, 0],
+        size: [1024, 768],
+    };
+    let mut now = Instant::now();
+    for (weather_type, appearance) in [(2, 0xff_ffff), (3, 0), (4, 0), (5, 1)] {
+        for boundary in [u32::MAX / 25, u32::MAX - 2] {
+            let mut sky = Sky {
+                ticks: boundary,
+                ..Default::default()
+            };
+            let packet = weather(weather_type, 150, appearance);
+            for _ in 0..8 {
+                now += STEP;
+                sky.advance(now, Some((packet, 1)), view, &|_| Some(false));
+            }
+            assert!(sky.audible().is_some(), "{weather_type} at {boundary}");
+        }
+    }
+}
+
+#[test]
 fn a_stall_is_not_replayed() {
     let mut run = sky(2, 300, 0);
     run.tick();

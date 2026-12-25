@@ -298,7 +298,7 @@ impl Sky {
             self.seen = server;
             let mut frame = Frame {
                 view,
-                now: self.ticks * STEP.as_millis() as u32,
+                now: self.ticks.wrapping_mul(STEP.as_millis() as u32),
                 rng: &mut self.rng,
                 out: &mut self.shapes,
                 blocked,
@@ -352,7 +352,7 @@ impl Sky {
             };
             let mut frame = Frame {
                 view,
-                now: self.ticks * STEP.as_millis() as u32,
+                now: self.ticks.wrapping_mul(STEP.as_millis() as u32),
                 rng: &mut self.rng,
                 out: &mut self.shapes,
                 blocked,

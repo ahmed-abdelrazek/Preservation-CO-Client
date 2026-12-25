@@ -276,14 +276,18 @@ impl Scene {
         }
         names.extend(self.noble_assets());
         names.extend(self.extra_effects.iter().take(32).cloned());
-        for name in self.impact_assets().filter_map(|pair| pair.effect.as_ref()) {
-            if names.len() < 64 {
-                names.insert(name.clone());
-            }
-        }
         if (!self.souls.is_empty() || !self.records.is_empty()) && names.len() + 2 <= 64 {
             names.insert(SOUL_EFFECT.into());
             names.insert(SOUL_ARRIVAL_EFFECT.into());
+        }
+        let impacts: std::collections::BTreeSet<&str> = self
+            .impact_assets()
+            .filter_map(|pair| pair.effect.as_deref())
+            .collect();
+        for name in impacts {
+            if names.len() < 64 {
+                names.insert(name.to_owned());
+            }
         }
         let profiles = self.learned.iter().map(|s| (s.identity, s.level)).chain(
             self.events.iter().filter_map(|(_, _, e)| {

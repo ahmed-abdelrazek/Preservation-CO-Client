@@ -16,10 +16,21 @@ pub struct Assets {
     root: PathBuf,
     archives: Vec<(File, WdfDirectory)>,
     resolved: HashMap<String, PathBuf>,
+    action_effects: Option<std::sync::Arc<sandbox_data::action_effect::Table>>,
 }
 impl Assets {
     pub fn root(&self) -> &Path {
         &self.root
+    }
+    pub fn action_effects(&mut self) -> Result<std::sync::Arc<sandbox_data::action_effect::Table>> {
+        if let Some(table) = &self.action_effects {
+            return Ok(std::sync::Arc::clone(table));
+        }
+        let table = std::sync::Arc::new(sandbox_data::action_effect::Table::parse(
+            &self.read("ini/Action3DEffect.ini")?,
+        ));
+        self.action_effects = Some(std::sync::Arc::clone(&table));
+        Ok(table)
     }
     pub fn open(root: &Path) -> Result<Self> {
         let root = root.canonicalize()?;
@@ -30,6 +41,7 @@ impl Assets {
             root,
             archives: Vec::new(),
             resolved: HashMap::new(),
+            action_effects: None,
         };
         for name in ["data.wdf", "c3.wdf"] {
             if let Some(path) = assets.loose(name)? {

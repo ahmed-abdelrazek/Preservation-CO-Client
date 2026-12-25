@@ -123,7 +123,7 @@ impl Rain {
         ((drop.alpha - depth) as u32) << 24 | rgb
     }
     fn fly(&self, drop: &mut Drop, frame: &mut Frame) {
-        let mut elapsed = frame.now - drop.since;
+        let mut elapsed = frame.now.wrapping_sub(drop.since);
         if elapsed >= drop.life {
             match drop.state {
                 State::Flying => {
@@ -270,7 +270,7 @@ impl Snow {
         }
     }
     fn fall(flake: &mut Flake, frame: &mut Frame) {
-        let mut elapsed = frame.now - flake.since;
+        let mut elapsed = frame.now.wrapping_sub(flake.since);
         if elapsed >= flake.life {
             match flake.state {
                 State::Flying => {
@@ -408,7 +408,7 @@ impl Sand {
         }
     }
     fn blow(grain: &mut Grain, frame: &mut Frame) {
-        let elapsed = frame.now - grain.since;
+        let elapsed = frame.now.wrapping_sub(grain.since);
         if elapsed >= grain.life {
             grain.live = false;
         }

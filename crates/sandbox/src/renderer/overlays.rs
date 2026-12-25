@@ -1,5 +1,7 @@
 use super::*;
 
+const MAX_WEATHER_TEXTURES: usize = 128;
+
 impl Renderer {
     /// Native status icons are looping 3D effects (StatusTips.ini `Effect=`).
     /// The framing of the effect inside its 30x30 cell is not recovered from the
@@ -379,8 +381,11 @@ impl Renderer {
         draws: &mut Vec<Draw>,
     ) {
         if self.weather.is_empty() {
+            self.textures
+                .retain(|path, _| !path.starts_with("@weather/"));
             return;
         }
+        self.prune_weather_textures();
         let art = self
             .weather_art
             .take()
@@ -470,6 +475,28 @@ impl Renderer {
         }
         self.weather = shapes;
         self.weather_art = Some(art);
+    }
+    fn prune_weather_textures(&mut self) {
+        let count = self
+            .textures
+            .keys()
+            .filter(|path| path.starts_with("@weather/"))
+            .count();
+        if count < MAX_WEATHER_TEXTURES {
+            return;
+        }
+        let recent = self.frame.saturating_sub(1);
+        self.textures
+            .retain(|path, texture| !path.starts_with("@weather/") || texture.used.get() >= recent);
+        let remaining = self
+            .textures
+            .keys()
+            .filter(|path| path.starts_with("@weather/"))
+            .count();
+        if remaining >= MAX_WEATHER_TEXTURES {
+            self.textures
+                .retain(|path, _| !path.starts_with("@weather/"));
+        }
     }
     /// A copy of `path` multiplied by `rgb`, for coloured rain splashes.
     fn tinted(&mut self, assets: &mut Assets, path: &str, rgb: u32) -> Option<textures::TextureId> {

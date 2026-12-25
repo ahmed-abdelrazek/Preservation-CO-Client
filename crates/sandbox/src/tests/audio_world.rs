@@ -118,9 +118,13 @@ fn a_weather_loop_restarts_only_when_its_clip_changes() {
             appearance: 0,
         })
     };
-    let playing = |world: &World| world.weather.as_ref().map(|(path, _)| *path);
+    let playing = |world: &World| world.weather.as_ref().map(|(path, _, _)| *path);
     world.set_weather(Some(&mixer), weather(2, 500), 1.);
     assert_eq!(playing(&world), Some(weather_sound::RAIN));
+    world.set_volume(0.);
+    assert_eq!(world.weather.as_ref().unwrap().1.volume(), 0.);
+    world.set_volume(0.5);
+    assert!((world.weather.as_ref().unwrap().1.volume() - 0.4).abs() < 1e-6);
     world.weather.as_ref().unwrap().1.pause();
     world.set_weather(Some(&mixer), weather(2, 100), 1.);
     assert!(world.weather.as_ref().unwrap().1.is_paused(), "same player");

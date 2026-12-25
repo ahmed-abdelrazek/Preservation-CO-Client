@@ -26,7 +26,7 @@ pub(super) struct World {
     last_drop: Option<(Instant, u64)>,
     ko_count: u32,
     last_cue: Option<(Instant, u64)>,
-    weather: Option<(&'static str, rodio::Player)>,
+    weather: Option<(&'static str, rodio::Player, f32)>,
 }
 
 /// The cues `World` plays.
@@ -105,10 +105,12 @@ impl World {
             self.weather = None;
             return;
         };
-        let gain = native_gain(level) * master;
-        if let Some((playing, voice)) = &self.weather
+        let level = 0.8 * native_gain(level);
+        let gain = level * master;
+        if let Some((playing, voice, stored)) = &mut self.weather
             && *playing == path
         {
+            *stored = level;
             voice.set_volume(gain);
             return;
         }
@@ -120,7 +122,7 @@ impl World {
         let voice = rodio::Player::connect_new(mixer);
         voice.set_volume(gain);
         voice.append(clip.clone().repeat_infinite());
-        self.weather = Some((path, voice));
+        self.weather = Some((path, voice, level));
     }
     /// Every clip this module plays must have decoded.
     pub fn check(&self) -> crate::assets::Result<()> {
@@ -136,11 +138,14 @@ impl World {
         self.voices
             .iter()
             .map(|(voice, _)| voice)
-            .chain(self.weather.iter().map(|(_, voice)| voice))
+            .chain(self.weather.iter().map(|(_, voice, _)| voice))
             .map(rodio::Player::volume)
     }
     pub fn set_volume(&self, volume: f32) {
         for (voice, level) in &self.voices {
+            voice.set_volume(level * volume);
+        }
+        if let Some((_, voice, level)) = &self.weather {
             voice.set_volume(level * volume);
         }
     }
@@ -196,7 +201,7 @@ impl MovementAudio {
             self.play_world(FIREWORK, 0.8);
         }
         self.world
-            .set_weather(self.output.as_ref(), weather, 0.8 * self.volume);
+            .set_weather(self.output.as_ref(), weather, self.volume);
     }
     pub fn ko_count(&mut self, count: u32) {
         if self.world.ko_milestone(count) {

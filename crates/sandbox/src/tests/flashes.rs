@@ -32,3 +32,15 @@ fn earlier_positions_are_read_between_the_draws_around_them() {
     assert!(x(0.1).abs() < 1e-3);
     assert!(x(5.).abs() < 1e-3);
 }
+
+#[test]
+fn action_effects_table_is_cached_on_assets() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/Action3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let first = assets.action_effects().unwrap();
+    let second = assets.action_effects().unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+}

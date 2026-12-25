@@ -509,25 +509,125 @@ pub fn equip_slot(
         40..=45 => kind / 10000 == 105,
         _ => false,
     };
-    if let Some(target) = requested {
-        if u32::from(target) == normal || (target == 5 && can_offhand) {
-            return Ok(u32::from(target));
+    let target = match requested {
+        Some(5) if can_offhand => 5,
+        Some(5) => return Err("This item does not fit that equipment slot".into()),
+        Some(target) if u32::from(target) == normal => u32::from(target),
+        Some(_) => return Err("This item does not fit that equipment slot".into()),
+        None if normal == 5 && !can_offhand => {
+            return Err("This item does not fit that equipment slot".into());
         }
-        return Err("This item does not fit that equipment slot".into());
-    }
+        None => normal,
+    };
     let _ = items;
-    Ok(normal)
+    Ok(target)
 }
+
 pub fn profession_meets(player: u32, required: u32) -> bool {
     if required == 0 {
         return true;
     }
-    match required {
-        100 => matches!(player, 100..=101 | 132..=135 | 142..=145),
-        101 => matches!(player, 101 | 132..=135 | 142..=145),
-        132..=135 => (132..=135).contains(&player) && player >= required,
-        142..=145 => (142..=145).contains(&player) && player >= required,
-        _ => player / 10 == required / 10 && player >= required,
+    let required_family = (required % 1000) / 10;
+    let player_family = (player % 1000) / 10;
+    let family_ok = if required_family == 19 {
+        player_family >= 10
+    } else {
+        player_family == required_family
+    };
+    family_ok && (player % 10) >= (required % 10)
+}
+
+/// Native `Conquer.exe 0x4b138b` / `MsgServer.exe 0x462063`: reborn characters at
+/// level 70+ bypass class, proficiency and stat checks for items with `req_level <= 70`.
+pub fn reborn_bypass(status: &sandbox_net::state::Snapshot, req_level: u32) -> bool {
+    status.attributes.get(&23).copied().unwrap_or(0) > 0
+        && status.character.level >= 70
+        && req_level <= 70
+}
+
+pub fn sex_meets(lookface: u32, req_sex: u32) -> bool {
+    if req_sex == 0 {
+        return true;
+    }
+    let female = matches!(lookface % 10_000, 2001 | 2002) || matches!(lookface % 1000, 1 | 2);
+    (req_sex == 2 && female) || (req_sex == 1 && !female)
+}
+
+impl Catalog {
+    /// Client-side pre-check matching `Conquer.exe 0x4b138b` (`TryItem`) before sending `1009/4`.
+    pub fn check_equip(
+        &self,
+        item: &sandbox_net::packet::ItemInfo,
+        status: &sandbox_net::state::Snapshot,
+        requested: Option<u8>,
+    ) -> Result<u32> {
+        if item.suspicious() {
+            return Err("Suspicious items cannot be used, equipped or discarded.".into());
+        }
+        let target = equip_slot(
+            item.kind,
+            status.character.profession,
+            &status.items,
+            requested,
+        )?;
+        let Some(meta) = self.items.get(&item.kind) else {
+            return Ok(target);
+        };
+        if meta.level > 0 && u32::from(status.character.level) < meta.level {
+            return Err("Your level is too low for this item.".into());
+        }
+        if !sex_meets(status.character.lookface, meta.req_sex) {
+            return Err("Your character sex cannot use this item.".into());
+        }
+        let bypass = reborn_bypass(status, meta.level);
+        if target == 0 {
+            if !bypass
+                && meta.requirements[0] > 0
+                && !profession_meets(u32::from(status.character.profession), meta.requirements[0])
+            {
+                return Err("Your class cannot use this item.".into());
+            }
+            return Ok(0);
+        }
+        if item.kind / 1000 == 900 && status.character.profession / 10 >= 10 {
+            return Err("Taoists cannot equip shields.".into());
+        }
+        let flying = status.attributes.get(&26).copied().unwrap_or(0) & 0x0800_0000 != 0;
+        if flying && matches!(target, 4 | 5) && item.kind / 1000 != 500 && item.kind / 10_000 != 105
+        {
+            return Err("Only bows and arrows can be equipped while flying.".into());
+        }
+        if !bypass {
+            if meta.requirements[0] > 0
+                && !profession_meets(u32::from(status.character.profession), meta.requirements[0])
+            {
+                return Err("Your class cannot equip this item.".into());
+            }
+            let weapon_type = item.kind / 1000;
+            if meta.requirements[1] > 0 && (400..=699).contains(&weapon_type) {
+                let prof_level = status
+                    .proficiencies
+                    .iter()
+                    .find(|p| p.identity == weapon_type)
+                    .map_or(0, |p| u32::from(p.level));
+                if prof_level < meta.requirements[1] {
+                    return Err("Your weapon skill level is too low.".into());
+                }
+            }
+            for (label, attr, required) in [
+                ("Strength", 16, meta.requirements[2]),
+                ("Agility", 17, meta.requirements[3]),
+                ("Vitality", 15, meta.req_vitality),
+                ("Spirit", 14, meta.req_spirit),
+            ] {
+                if required > 0
+                    && status.attributes.get(&attr).copied().unwrap_or(0) < u64::from(required)
+                {
+                    return Err(format!("Not enough {label} to equip this item.").into());
+                }
+            }
+        }
+        Ok(target)
     }
 }
 

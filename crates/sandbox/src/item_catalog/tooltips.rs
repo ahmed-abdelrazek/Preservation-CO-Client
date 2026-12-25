@@ -256,26 +256,29 @@ impl Catalog {
         }
         if let Some(meta) = self.items.get(&item.kind) {
             let req_color = |met: bool| if met { WHITE } else { RED };
+            let bypass = status.is_some_and(|s| reborn_bypass(s, meta.level));
             if meta.requirements[0] > 0 {
                 let class = self
                     .professions
                     .get(&meta.requirements[0])
                     .map_or("Unknown", String::as_str);
-                let met = status.is_none_or(|s| {
-                    profession_meets(u32::from(s.character.profession), meta.requirements[0])
-                });
+                let met = bypass
+                    || status.is_none_or(|s| {
+                        profession_meets(u32::from(s.character.profession), meta.requirements[0])
+                    });
                 push(format!("Class: {class}"), req_color(met));
             }
             if meta.requirements[1] > 0 && equipment {
                 let weapon_type = item.kind / 1000;
-                let met = status.is_none_or(|s| {
-                    let level = s
-                        .proficiencies
-                        .iter()
-                        .find(|p| p.identity == weapon_type)
-                        .map_or(0, |p| u32::from(p.level));
-                    level >= meta.requirements[1]
-                });
+                let met = bypass
+                    || status.is_none_or(|s| {
+                        let level = s
+                            .proficiencies
+                            .iter()
+                            .find(|p| p.identity == weapon_type)
+                            .map_or(0, |p| u32::from(p.level));
+                        level >= meta.requirements[1]
+                    });
                 let weapon = self
                     .weapon_skills
                     .get(&weapon_type)
@@ -292,12 +295,7 @@ impl Catalog {
             }
             if meta.req_sex > 0 {
                 let label = if meta.req_sex == 1 { "Male" } else { "Female" };
-                let met = status.is_none_or(|s| {
-                    let look = s.character.lookface;
-                    let female =
-                        matches!(look % 10_000, 2001 | 2002) || matches!(look % 1000, 1 | 2);
-                    (meta.req_sex == 2 && female) || (meta.req_sex == 1 && !female)
-                });
+                let met = status.is_none_or(|s| sex_meets(s.character.lookface, meta.req_sex));
                 push(format!("Sex: {label}"), req_color(met));
             }
             for (label, attr, value) in [
@@ -307,9 +305,10 @@ impl Catalog {
                 ("Spirit", 14, meta.req_spirit),
             ] {
                 if value > 0 {
-                    let met = status.is_none_or(|s| {
-                        s.attributes.get(&attr).copied().unwrap_or(0) >= u64::from(value)
-                    });
+                    let met = bypass
+                        || status.is_none_or(|s| {
+                            s.attributes.get(&attr).copied().unwrap_or(0) >= u64::from(value)
+                        });
                     push(format!("{label}: {value}"), req_color(met));
                 }
             }

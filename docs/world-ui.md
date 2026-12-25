@@ -1356,3 +1356,16 @@ established the following HUD and panel parity fixes:
   `ceil(count / 20)` at `[161-1627]` (bottom-left), enabling `Button203`
   / `Button204` only when capacity exceeds `20`, and rendering full
   multi-line item tooltips (without `Dura.`) plus slot quality effects.
+- **Equip qualification pre-checks & `1009/3` bag-only removal**
+  (`Conquer.exe` `0x4b108b`, `0x4b1713`, `0x4b138b`, `0x4bc08c` ->
+  `0x4b0a1c`; `MsgServer.exe` `0x461995` -> `0x462063`): `Catalog::check_equip`
+  validates level, sex, Taoist shield exclusion, `STATUS_FLY` (`0x0800_0000`)
+  bow/arrow-only weapon/off-hand restriction, off-hand slot eligibility
+  (`equip_slot`), `profession_meets` (including `190..195` generic Taoist
+  `required_family == 19`), weapon proficiency, and Strength/Agility/Vitality/
+  Spirit before sending `1009/4`, applying the verified 5065 reborn bypass
+  (`reborn >= 1 && player_level >= 70 && item_req_level <= 70`, with no
+  `<= 15` bypass) for both `check_equip` and tooltip requirement coloring.
+  `State::item_action` restricts `1009/3` (`RemoveInventory`) to bag items
+  (`slot == 0`), matching `0x4b0a1c`, so equipped items (`slot 1..=9`) are
+  removed only by `1009/18` and never dropped by a non-native `1009/3`.

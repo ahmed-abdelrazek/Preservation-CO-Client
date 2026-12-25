@@ -192,7 +192,13 @@ fn native_offhand_professions_and_explicit_drop_slots_do_not_change_default_use(
     assert_eq!(equip_slot(420339, 15, &[], None).unwrap(), 4);
     assert_eq!(equip_slot(1000000, 15, &[], None).unwrap(), 0);
     assert_eq!(equip_slot(1050000, 40, &[], None).unwrap(), 5);
+    assert_eq!(equip_slot(900109, 25, &[], None).unwrap(), 5);
     assert_eq!(equip_slot(480339, 15, &[], Some(5)).unwrap(), 5);
+    assert!(equip_slot(900109, 15, &[], None).is_err());
+    assert!(equip_slot(900109, 135, &[], None).is_err());
+    assert!(equip_slot(900109, 20, &[], None).is_err());
+    assert!(equip_slot(900109, 135, &[], Some(5)).is_err());
+    assert!(equip_slot(1050000, 15, &[], None).is_err());
     assert!(equip_slot(130109, 15, &[], Some(4)).is_err());
     assert!(equip_slot(480339, 100, &[], Some(5)).is_err());
 }
@@ -363,9 +369,17 @@ fn combat_display_halves_base_offhand_before_full_upgrade_and_gem_bonuses() {
 }
 #[test]
 fn unmet_requirements_render_red_in_tooltips_and_shields_resolve_dyed_icons() {
-    assert!(profession_meets(135, 100));
+    assert!(profession_meets(135, 190));
+    assert!(profession_meets(135, 195));
+    assert!(!profession_meets(132, 195));
+    assert!(profession_meets(100, 190));
+    assert!(profession_meets(100, 100));
+    assert!(!profession_meets(135, 100));
     assert!(profession_meets(135, 132));
     assert!(!profession_meets(142, 132));
+    assert!(!profession_meets(24, 25));
+    assert!(!profession_meets(24, 15));
+    assert!(profession_meets(25, 25));
     assert!(profession_meets(15, 10));
     assert!(!profession_meets(12, 15));
 
@@ -575,4 +589,203 @@ fn native_item_and_hotbar_tooltips_match_5065_colors_and_remaining_rules() {
     assert_eq!(wh_lines[0].text, "SuperKingOfSword(+12) (Sword)");
     assert!(!wh_lines.iter().any(|l| l.text.starts_with("Dura.:")));
     assert!(wh_lines.iter().any(|l| l.text == "Damage -7%"));
+}
+
+#[test]
+fn check_equip_enforces_5065_qualifications_reborn_bypass_and_tooltip_colors() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/itemtype.dat").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = Catalog::load(&mut assets).unwrap();
+
+    let make_item = |kind: u32| {
+        let mut raw = [0_u8; 44];
+        raw[..2].copy_from_slice(&44_u16.to_le_bytes());
+        raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+        raw[4..8].copy_from_slice(&1_u32.to_le_bytes());
+        raw[8..12].copy_from_slice(&kind.to_le_bytes());
+        raw[16] = 1;
+        sandbox_net::packet::ItemInfo::decode(&raw).unwrap()
+    };
+    let make_status = |level: u8,
+                       profession: u8,
+                       reborn: u8,
+                       lookface: u32,
+                       str_stat: u16,
+                       agi: u16,
+                       vit: u16,
+                       spi: u16,
+                       flags: u64,
+                       prof_id: Option<(u32, u16)>| {
+        let mut state = sandbox_net::state::State::default();
+        let mut raw = vec![0_u8; 75];
+        raw[50..52].copy_from_slice(&str_stat.to_le_bytes());
+        raw[52..54].copy_from_slice(&agi.to_le_bytes());
+        raw[54..56].copy_from_slice(&vit.to_le_bytes());
+        raw[56..58].copy_from_slice(&spi.to_le_bytes());
+        raw[69] = reborn;
+        state
+            .initialize(sandbox_net::packet::UserInfo {
+                identity: 1,
+                name: "Tester".into(),
+                mate: String::new(),
+                lookface,
+                level,
+                profession,
+                hair: 0,
+                health: 100,
+                raw,
+            })
+            .unwrap();
+        let mut snap = state.snapshot().unwrap();
+        if flags != 0 {
+            snap.attributes.insert(26, flags);
+        }
+        if let Some((identity, prof_level)) = prof_id {
+            snap.proficiencies.push(sandbox_net::combat::Proficiency {
+                identity,
+                level: prof_level,
+                experience: 0,
+                raw: [0; 16],
+            });
+        }
+        snap
+    };
+
+    let war_armor = make_item(130089); // Trojan WarArmor (lvl > 70)
+    let phoenix_armor = make_item(131109); // WarriorMaster PhoenixArmor (prof 25, lvl > 70)
+    let pine_robe = make_item(134109); // Taoist PineRobe (prof 190, lvl > 70)
+    let leather_armor = make_item(130009); // Trojan LeatherArmor (lvl 15, prof 11)
+    let peach_bracelet = make_item(152019); // Taoist PeachBracelet (lvl <= 70)
+    let dragon_shield = make_item(900109); // Shield (lvl > 70, prof 21)
+    let bow = make_item(500009); // Bow (lvl 15, prof 40)
+    let blade = make_item(410009); // Blade (lvl 15, prof 20)
+
+    // Reborn GoldWarrior at level 130: rejects WarArmor/PhoenixArmor/PineRobe, allows <= 70 cross-class items.
+    let reborn_130 = make_status(130, 24, 1, 1003, 250, 250, 250, 250, 0, None);
+    assert!(catalog.check_equip(&war_armor, &reborn_130, None).is_err());
+    assert!(
+        catalog
+            .check_equip(&phoenix_armor, &reborn_130, None)
+            .is_err()
+    );
+    assert!(catalog.check_equip(&pine_robe, &reborn_130, None).is_err());
+    assert_eq!(
+        catalog
+            .check_equip(&leather_armor, &reborn_130, None)
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        catalog
+            .check_equip(&peach_bracelet, &reborn_130, None)
+            .unwrap(),
+        6
+    );
+    let white = [255, 255, 255];
+    let red = [255, 0, 0];
+    let leather_lines = catalog.tooltip(&leather_armor, Some(&reborn_130));
+    assert_eq!(
+        leather_lines
+            .iter()
+            .find(|l| l.text.starts_with("Class:"))
+            .unwrap()
+            .color,
+        white
+    );
+
+    // Reborn GoldWarrior at level 15: no <= 15 bypass below level 70.
+    let reborn_15 = make_status(15, 24, 1, 1003, 50, 50, 50, 50, 0, None);
+    assert!(
+        catalog
+            .check_equip(&leather_armor, &reborn_15, None)
+            .is_err()
+    );
+    assert!(
+        catalog
+            .check_equip(&peach_bracelet, &reborn_15, None)
+            .is_err()
+    );
+    let leather_15_lines = catalog.tooltip(&leather_armor, Some(&reborn_15));
+    assert_eq!(
+        leather_15_lines
+            .iter()
+            .find(|l| l.text.starts_with("Class:"))
+            .unwrap()
+            .color,
+        red
+    );
+
+    // Non-reborn WarriorMaster at 130: accepts PhoenixArmor, rejects WarArmor.
+    let warrior_master = make_status(130, 25, 0, 1003, 250, 250, 250, 250, 0, None);
+    assert_eq!(
+        catalog
+            .check_equip(&phoenix_armor, &warrior_master, None)
+            .unwrap(),
+        3
+    );
+    assert!(
+        catalog
+            .check_equip(&war_armor, &warrior_master, None)
+            .is_err()
+    );
+
+    // Taoist WaterSaint at 130: accepts 190 PineRobe, rejects Shield.
+    let water_saint = make_status(130, 135, 1, 1003, 250, 250, 250, 250, 0, None);
+    assert_eq!(
+        catalog.check_equip(&pine_robe, &water_saint, None).unwrap(),
+        3
+    );
+    assert!(
+        catalog
+            .check_equip(&dragon_shield, &water_saint, None)
+            .is_err()
+    );
+
+    // STATUS_FLY allows bows/arrows, rejects melee weapons.
+    let flying_archer = make_status(130, 45, 1, 1003, 250, 250, 250, 250, 0x0800_0000, None);
+    assert_eq!(catalog.check_equip(&bow, &flying_archer, None).unwrap(), 4);
+    assert!(catalog.check_equip(&blade, &flying_archer, None).is_err());
+
+    // VitalityReq, ProficiencyReq, and SexReq enforcement outside reborn bypass.
+    let male_blade_user = make_status(130, 24, 0, 1003, 250, 250, 250, 250, 0, None);
+    let high_blade = make_item(410239); // Blade req prof > 0, str/agi
+    let high_blade_meta = &catalog.items[&410239];
+    if high_blade_meta.requirements[1] > 0 {
+        assert!(
+            catalog
+                .check_equip(&high_blade, &male_blade_user, None)
+                .is_err()
+        );
+        let with_prof = make_status(
+            130,
+            24,
+            0,
+            1003,
+            250,
+            250,
+            250,
+            250,
+            0,
+            Some((410, high_blade_meta.requirements[1] as u16)),
+        );
+        assert_eq!(
+            catalog.check_equip(&high_blade, &with_prof, None).unwrap(),
+            4
+        );
+    }
+    if let Some((female_kind, _)) = catalog
+        .items
+        .iter()
+        .find(|&(id, meta)| meta.req_sex == 2 && slot(*id) > 0 && meta.level <= 130)
+    {
+        let female_item = make_item(*female_kind);
+        assert!(
+            catalog
+                .check_equip(&female_item, &reborn_130, None)
+                .is_err()
+        );
+    }
 }

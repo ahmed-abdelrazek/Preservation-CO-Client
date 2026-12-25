@@ -197,7 +197,8 @@ impl View {
                 .map(|()| u32::from(item.slot))
                 .map_err(|e| e.to_string())
         } else {
-            crate::item_catalog::equip_slot(item.kind, s.character.profession, &s.items, target)
+            self.catalog
+                .check_equip(item, s, target)
                 .map_err(|e| e.to_string())
         };
         match result {

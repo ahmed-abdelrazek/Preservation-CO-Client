@@ -191,6 +191,20 @@ impl Renderer {
                     blend: Blend::Alpha,
                 });
             }
+            if let Some((_, [y, height])) = &self.hud_gm_notice
+                && let Some(texture) = self.textures.id("@hud-gm-notice")
+            {
+                let vertices = self.push_quad([rect[0], *y], [rect[2], *height], viewport);
+                ui.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: false,
+                    depth_write: false,
+                    depth_group: 0,
+                    scissor: None,
+                    blend: Blend::Alpha,
+                });
+            }
             if let Some((started, anchor)) = self.hud_pigeon {
                 self.draw_overlay_effect(assets, "Pigeon", started, false, anchor, &mut ui);
             }

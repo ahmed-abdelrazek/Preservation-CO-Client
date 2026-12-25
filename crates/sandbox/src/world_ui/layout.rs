@@ -255,6 +255,17 @@ impl View {
             .map_or(&[][..], |s| s.system_notices.as_slice());
         self.notices.active(session, now)
     }
+    pub(super) fn active_gm_notice(
+        &self,
+        now: std::time::Instant,
+    ) -> Option<&sandbox_net::state::GmNotice> {
+        let ttl = std::time::Duration::from_secs(15);
+        self.status
+            .as_ref()?
+            .gm_notice
+            .as_ref()
+            .filter(|g| now.saturating_duration_since(g.created) < ttl)
+    }
     pub(super) fn chat_bottom_y(&self) -> f32 {
         (self.height as f32 - 148.0).max(120.0)
     }

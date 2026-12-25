@@ -100,7 +100,51 @@ impl State {
         }
         Ok(())
     }
+    /// Native Conquer.exe CGameMsg (0x47d43b / 0x47c9cd / 0x47ac60): channel
+    /// 2011 (`_TXTATR_GM`) uses a dedicated single-slot center queue outside
+    /// bottom-left chat history.
+    pub fn set_gm_notice_at(
+        &mut self,
+        talk: crate::creation::Talk,
+        style: u16,
+        now: std::time::Instant,
+    ) -> Result<()> {
+        let text = talk.message.replace('~', " ");
+        if text.len() > 2048 {
+            return Err("Excessive server message".into());
+        }
+        if !talk.sender.is_empty()
+            && self
+                .blacklist
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(&talk.sender))
+        {
+            return Ok(());
+        }
+        let personal = self.character.as_ref().is_some_and(|hero| {
+            !hero.name.is_empty()
+                && [&talk.sender, &talk.recipient, &text]
+                    .iter()
+                    .any(|s| s.contains(&hero.name))
+        });
+        self.system_notice_sequence = self.system_notice_sequence.wrapping_add(1);
+        self.gm_notice = Some(GmNotice {
+            id: self.system_notice_sequence,
+            sender: talk.sender,
+            recipient: talk.recipient,
+            text,
+            created: now,
+            flash: style & 2 != 0,
+            personal,
+            color: talk.color,
+        });
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
     pub(crate) fn received_chat(&mut self, talk: crate::creation::Talk, style: u16) -> Result<()> {
+        if talk.channel == 2011 {
+            return self.set_gm_notice_at(talk, style, std::time::Instant::now());
+        }
         if talk.channel != 2005 {
             return self.talk(talk);
         }
@@ -186,6 +230,9 @@ impl State {
         }
         if talk.channel == 2005 {
             return self.push_system_notice(text);
+        }
+        if talk.channel == 2011 {
+            return self.set_gm_notice_at(talk, 0, std::time::Instant::now());
         }
         if !talk.sender.is_empty()
             && self

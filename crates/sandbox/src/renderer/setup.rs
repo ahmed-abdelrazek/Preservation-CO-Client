@@ -203,6 +203,7 @@ impl Renderer {
             hud: None,
             hud_foreground: false,
             hud_notices: None,
+            hud_gm_notice: None,
             hud_communication: false,
             hud_tooltip: None,
             hud_drag: None,

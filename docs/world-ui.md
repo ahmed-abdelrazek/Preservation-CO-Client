@@ -1386,3 +1386,8 @@ established the following HUD and panel parity fixes:
   clicking outside an edit control clears text focus, and both `Chat` and `Recipient` fields
   support caret movement (`Left`/`Right`/`Home`/`End`), `Delete`, `Shift+Arrow` selection,
   mouse click/drag selection, and `Ctrl+C`/`Ctrl+V`/`Ctrl+X`/`Ctrl+A`.
+- **Center GM notices (`Conquer.exe` `0x4d3bc3` → `0x47c9cd`/`0x47d43b`/`0x47c29f`/`0x47ac60`/`0x47dc9a`/`0x47b563`; `MsgServer.exe` `0x45877c`)**:
+  Channel `2011` (`0x7db`, `_TXTATR_GM`) uses a dedicated single-slot center queue outside
+  bottom-left chat history, expires after `15 s`, wraps at `x = 100` (width `912` on `1024px`)
+  centered vertically at `(height - 142) / 2 - 14 * lines`, preserves server `talk.color`,
+  and pulses green (`[0, 119..=255, 0]`) when `style & 2` is set.

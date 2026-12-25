@@ -39,6 +39,11 @@ the measured y=50, 36, 22 and a time-based 38 Hz approximation from the
 recording. Simultaneous flashes use independent phases instead of the native
 shared direction flag. The synthetic export shows the steady colors.
 
+Channel 2011 (`0x7db`, `[GM]`) routes through `0x4d3bc3` → `0x47c9cd` into a
+dedicated single-slot center queue (`this + 0x3c0`, `iVar9 = 1`) rather than the
+bottom-left chat queue, preserving `talk.color` (`0x47dc9a`) and expiring after
+15 seconds (`0x47c29f`, centered at `x = 100`, `y = (height - 142) / 2 - 14 * lines`).
+
 ## Composer and speech
 
 Chat recording 00:09 and 00:24 show a vertical menu. GUI.ini 145-1544 and

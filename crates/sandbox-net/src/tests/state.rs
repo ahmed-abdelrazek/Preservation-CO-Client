@@ -797,6 +797,75 @@ fn system_notices_deduplicate_with_three_second_flash_and_expire_at_fifteen_seco
     assert_eq!(s.system_notices[0].text, "Fresh");
 }
 #[test]
+fn gm_channel_2011_uses_single_center_slot_outside_chat_history() {
+    let mut s = State::default();
+    s.initialize(packet::UserInfo {
+        identity: 42,
+        name: "TestTrojan".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 128,
+        profession: 15,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    })
+    .unwrap();
+    s.received_chat(
+        crate::creation::Talk {
+            sender_lookface: 0,
+            sender: "SYSTEM".into(),
+            recipient: "ALLUSERS".into(),
+            channel: 2011,
+            color: 0xffff00,
+            message: "Damage~2357-2840".into(),
+            trailer: vec![],
+        },
+        0,
+    )
+    .unwrap();
+    assert!(s.messages.is_empty());
+    let gm = s.snapshot().unwrap().gm_notice.unwrap();
+    assert_eq!(gm.text, "Damage 2357-2840");
+    assert_eq!(gm.color, 0xffff00);
+    assert!(!gm.flash);
+    assert!(!gm.personal);
+
+    s.received_chat(
+        crate::creation::Talk {
+            sender_lookface: 0,
+            sender: "GM".into(),
+            recipient: "TestTrojan".into(),
+            channel: 2011,
+            color: 0x00ff00,
+            message: "Welcome".into(),
+            trailer: vec![],
+        },
+        2,
+    )
+    .unwrap();
+    assert!(s.messages.is_empty());
+    let gm2 = s.snapshot().unwrap().gm_notice.unwrap();
+    assert_eq!(gm2.text, "Welcome");
+    assert!(gm2.flash);
+    assert!(gm2.personal);
+    assert_ne!(gm2.id, gm.id);
+
+    s.initialize(packet::UserInfo {
+        identity: 42,
+        name: "TestTrojan".into(),
+        mate: String::new(),
+        lookface: 1003,
+        level: 128,
+        profession: 15,
+        hair: 0,
+        health: 100,
+        raw: vec![0; 75],
+    })
+    .unwrap();
+    assert!(s.snapshot().unwrap().gm_notice.is_none());
+}
+#[test]
 fn proposals_require_a_named_peer_and_local_recipient() {
     let mut s = State::default();
     s.initialize(packet::UserInfo {

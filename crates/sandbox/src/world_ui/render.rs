@@ -48,6 +48,74 @@ fn repeated_notice_pulses_in_red_and_settles_after_three_seconds() {
     assert_eq!(sample(3000), [255, 0, 0]);
 }
 
+#[test]
+fn gm_notice_renders_in_center_of_screen_not_bottom_left_chat_and_expires() {
+    use std::time::Duration;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(
+        &mut assets,
+        std::env::temp_dir().join("gm_notice_center_test.ini"),
+    )
+    .unwrap();
+    let mut snap = super::tests::test_snapshot();
+    let created = std::time::Instant::now();
+    snap.gm_notice = Some(sandbox_net::state::GmNotice {
+        id: 7,
+        sender: "SYSTEM".into(),
+        recipient: "ALLUSERS".into(),
+        text: "Damage 2357-2840".into(),
+        created,
+        flash: false,
+        personal: false,
+        color: 0xffff00,
+    });
+    view.update(snap);
+    let character = crate::character::Character::load(&mut assets, 3).unwrap();
+    let layers = view.gpu_layers(&character);
+    let (strip, y) = layers.gm_notice.expect("center GM notice strip");
+    assert!((290.0..=305.0).contains(&y), "unexpected center y={y}");
+    let mut has_center_px = false;
+    for py in 0..strip.height() {
+        for px in 100..strip.width() {
+            if strip.get_pixel(px, py).0[3] > 0 {
+                has_center_px = true;
+                break;
+            }
+        }
+    }
+    assert!(has_center_px);
+    // Bottom-left chat area should have no GM pixels.
+    let hud_img = layers.image;
+    let mut chat_px = false;
+    for py in 580..620 {
+        for px in 4..80 {
+            if hud_img.get_pixel(px, py).0[0] > 200 && hud_img.get_pixel(px, py).0[2] > 200 {
+                chat_px = true;
+            }
+        }
+    }
+    assert!(!chat_px);
+
+    view.update_notice_strip(created + Duration::from_secs(16));
+    assert!(view.notices.gm_strip.is_none());
+}
+
+pub(super) fn gm_notice_color(
+    notice: &sandbox_net::state::GmNotice,
+    now: std::time::Instant,
+) -> [u8; 3] {
+    if notice.flash {
+        let frame = (now.saturating_duration_since(notice.created).as_millis() * 38 / 1000) as u64;
+        let g = 119 + ((frame * 5) % 137) as u8;
+        return [0, g, 0];
+    }
+    let [_, r, g, b] = notice.color.to_be_bytes();
+    [r, g, b]
+}
+
 pub(super) fn notice_color(
     notice: &sandbox_net::state::SystemNotice,
     now: std::time::Instant,
@@ -264,6 +332,23 @@ impl View {
         Some((start, [x, y + anchor * h / self.height as f32]))
     }
     fn update_notice_strip(&mut self, now: std::time::Instant) {
+        if let Some(gm) = self.active_gm_notice(now) {
+            let color = gm_notice_color(gm, now);
+            let emote_tick = if gm.text.contains('#') {
+                self.social_ui.face_tick
+            } else {
+                0
+            };
+            let key = (gm.id, self.width, self.height, color, emote_tick);
+            if self.notices.gm_key != Some(key) || self.notices.gm_strip.is_none() {
+                let (strip, y) = self.render_gm_notice_strip(gm, now);
+                self.notices.gm_key = Some(key);
+                self.notices.gm_strip = Some((Arc::new(strip), y));
+            }
+        } else {
+            self.notices.gm_key = None;
+            self.notices.gm_strip = None;
+        }
         // A 38 Hz pulse changes at most three lines, independent of the HUD.
         let active = self.active_notices(now);
         if active.is_empty() {
@@ -377,6 +462,7 @@ impl View {
         });
         GpuLayers {
             notices: self.notices.strip.as_ref(),
+            gm_notice: self.notices.gm_strip.as_ref().map(|(img, y)| (img, *y)),
             tooltip,
             drag: self.drag_layer(),
             xp_bar: self

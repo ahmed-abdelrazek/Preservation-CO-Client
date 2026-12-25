@@ -90,6 +90,7 @@ impl Renderer {
     ) {
         let crate::world_ui::GpuLayers {
             notices,
+            gm_notice,
             xp_bar,
             xp_blocks: (block_art, blocks),
             image,
@@ -113,6 +114,22 @@ impl Renderer {
             (
                 Arc::clone(strip),
                 rect[3] * strip.height() as f32 / image.height() as f32,
+            )
+        });
+        self.hud_gm_notice = gm_notice.map(|(strip, y)| {
+            if self
+                .hud_gm_notice
+                .as_ref()
+                .is_none_or(|(old, _)| !Arc::ptr_eq(old, strip))
+            {
+                self.upload("@hud-gm-notice", strip.as_ref());
+            }
+            (
+                Arc::clone(strip),
+                [
+                    rect[1] + y * rect[3] / image.height() as f32,
+                    rect[3] * strip.height() as f32 / image.height() as f32,
+                ],
             )
         });
         self.hud_status = status_effects

@@ -28,7 +28,7 @@ fn runs(mut text: &str) -> impl Iterator<Item = &str> {
         Some(part)
     })
 }
-fn width(font: &fontdue::Font, text: &str) -> f32 {
+pub(super) fn width(font: &fontdue::Font, text: &str) -> f32 {
     runs(text)
         .map(|s| {
             if face(s).is_some() {

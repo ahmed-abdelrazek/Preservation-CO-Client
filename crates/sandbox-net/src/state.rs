@@ -41,6 +41,18 @@ pub struct SystemNotice {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GmNotice {
+    pub id: u64,
+    pub sender: String,
+    pub recipient: String,
+    pub text: String,
+    pub created: std::time::Instant,
+    pub flash: bool,
+    pub personal: bool,
+    pub color: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InspectedEquipment {
     pub target: u32,
     pub target_name: String,
@@ -81,6 +93,7 @@ pub struct Snapshot {
     pub status_icons: Vec<StatusIcon>,
     pub online_training_points: u32,
     pub system_notices: Vec<SystemNotice>,
+    pub gm_notice: Option<GmNotice>,
     /// Presentation clock only; expiry never changes received status flags.
     pub xp_active_started: Option<std::time::Instant>,
     /// When the active XP status began (native +0xfe4); unlike the display anchor above
@@ -202,6 +215,7 @@ pub struct State {
     status_icons: BTreeMap<u32, StatusIcon>,
     online_training_points: u32,
     system_notices: Vec<SystemNotice>,
+    gm_notice: Option<GmNotice>,
     system_notice_sequence: u64,
     xp_active_started: Option<std::time::Instant>,
     xp_active_since: Option<std::time::Instant>,

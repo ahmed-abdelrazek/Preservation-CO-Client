@@ -210,6 +210,7 @@ pub struct Renderer {
     hud: Option<(u64, [f32; 4])>,
     hud_foreground: bool,
     hud_notices: Option<(Arc<image::RgbaImage>, f32)>,
+    hud_gm_notice: Option<(Arc<image::RgbaImage>, [f32; 2])>,
     hud_communication: bool,
     hud_tooltip: Option<[f32; 4]>,
     hud_drag: Option<(String, [f32; 4])>,

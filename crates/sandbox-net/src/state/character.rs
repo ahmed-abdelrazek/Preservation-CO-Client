@@ -13,6 +13,7 @@ impl State {
         self.training = Default::default();
         self.online_training_points = 0;
         self.system_notices.clear();
+        self.gm_notice = None;
         self.system_notice_sequence = 0;
         self.proficiencies.clear();
         self.skills.clear();
@@ -195,6 +196,7 @@ impl State {
             status_icons: self.status_icons.values().copied().collect(),
             online_training_points: self.online_training_points,
             system_notices: self.system_notices.clone(),
+            gm_notice: self.gm_notice.clone(),
             xp_started: self.xp_started,
             xp_active_started: self.xp_active_started,
             xp_active_since: self.xp_active_since,

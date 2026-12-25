@@ -32,6 +32,7 @@ fn fixture() -> Snapshot {
         nobility: None,
         online_training_points: 0,
         system_notices: Vec::new(),
+        gm_notice: None,
         xp_ko_count: 0,
         xp_ko_bonus: None,
         normal_ko_count: 0,

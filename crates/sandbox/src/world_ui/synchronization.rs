@@ -205,7 +205,9 @@ impl View {
                 || old.social.mentor_power != status.social.mentor_power
                 || old.social.guide.confirmed_share != status.social.guide.confirmed_share
                 || old.messages != status.messages
-                || (!self.gpu_pointer && old.system_notices != status.system_notices)
+                || (!self.gpu_pointer
+                    && (old.system_notices != status.system_notices
+                        || old.gm_notice != status.gm_notice))
                 || old.broadcasts != status.broadcasts
                 || old.whispers != status.whispers
                 || old.social.whisper_profiles != status.social.whisper_profiles

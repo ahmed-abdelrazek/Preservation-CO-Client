@@ -274,6 +274,8 @@ struct NoticeState {
     sequence: u64,
     rows: Vec<(String, bool, [u8; 3])>,
     strip: Option<Arc<RgbaImage>>,
+    gm_key: Option<(u64, u32, u32, [u8; 3], u64)>,
+    gm_strip: Option<(Arc<RgbaImage>, f32)>,
     revive_locked: bool,
 }
 struct Drag {
@@ -304,6 +306,7 @@ pub struct SlotFrames {
 }
 pub struct GpuLayers<'a> {
     pub notices: Option<&'a Arc<RgbaImage>>,
+    pub gm_notice: Option<(&'a Arc<RgbaImage>, f32)>,
     pub xp_bar: Option<([f32; 4], usize)>,
     /// Extra-time blocks of the active XP status: art, frame and top-left corners.
     pub xp_blocks: (&'a [RgbaImage], Option<crate::xp_timer::XpBlocks>),

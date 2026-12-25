@@ -24,9 +24,122 @@ impl View {
         }
     }
 
+    pub(super) fn render_gm_notice_strip(
+        &self,
+        gm: &sandbox_net::state::GmNotice,
+        now: std::time::Instant,
+    ) -> (RgbaImage, f32) {
+        let font = crate::labels::chat_row_font().unwrap_or_else(|_| self.font.clone());
+        let body_color = super::render::gm_notice_color(gm, now);
+        let tag_color = if gm.flash {
+            body_color
+        } else if gm.personal {
+            [255, 0, 255]
+        } else {
+            [0, 255, 0]
+        };
+        let mut segments: Vec<(String, [u8; 3])> = vec![("[GM]".into(), tag_color)];
+        if !gm.sender.is_empty() && !gm.sender.eq_ignore_ascii_case("SYSTEM") {
+            let name_color = if gm.flash {
+                body_color
+            } else {
+                [170, 255, 170]
+            };
+            let text_color = if gm.flash {
+                body_color
+            } else {
+                [255, 255, 255]
+            };
+            let recipient = if gm.recipient.eq_ignore_ascii_case("ALLUSERS") {
+                "All"
+            } else {
+                gm.recipient.as_str()
+            };
+            segments.push((gm.sender.clone(), name_color));
+            segments.push((" speaks to ".into(), text_color));
+            if !recipient.is_empty() {
+                segments.push((recipient.to_owned(), name_color));
+                segments.push((" : ".into(), text_color));
+            } else {
+                segments.push((": ".into(), text_color));
+            }
+        }
+        segments.push((gm.text.clone(), body_color));
+
+        let base_x = 100.0 + ((self.width.saturating_sub(1024)) / 2) as f32;
+        let max_w = 912.0_f32.min((self.width as f32 - base_x - 12.0).max(120.0));
+        let mut lines: Vec<Vec<(String, [u8; 3])>> = vec![Vec::new()];
+        let mut line_w = 0.0_f32;
+        for (seg_idx, (text, color)) in segments.into_iter().enumerate() {
+            let emotes = seg_idx > 0;
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                let seg_w = super::chat_text::width(&font, rest);
+                if line_w + seg_w <= max_w {
+                    lines.last_mut().unwrap().push((rest.to_owned(), color));
+                    line_w += seg_w;
+                    break;
+                }
+                let mut pos = 0;
+                while pos < rest.len() {
+                    let next = super::text_edit::step_right(rest, pos, emotes);
+                    if next <= pos {
+                        break;
+                    }
+                    let candidate_w = super::chat_text::width(&font, &rest[..next]);
+                    if line_w + candidate_w > max_w {
+                        if pos == 0 && line_w == 0.0 {
+                            pos = next;
+                        }
+                        break;
+                    }
+                    pos = next;
+                }
+                if pos == 0 {
+                    lines.push(Vec::new());
+                    line_w = 0.0;
+                    continue;
+                }
+                let (head, tail) = rest.split_at(pos);
+                lines.last_mut().unwrap().push((head.to_owned(), color));
+                rest = tail;
+                if !rest.is_empty() {
+                    lines.push(Vec::new());
+                    line_w = 0.0;
+                } else {
+                    line_w += super::chat_text::width(&font, head);
+                }
+            }
+        }
+        if lines.len() > 1 && lines.last().is_some_and(Vec::is_empty) {
+            lines.pop();
+        }
+        const PAD_TOP: f32 = 4.0;
+        let target_y = (((self.height as i32 - 142) / 2) - 14 * lines.len() as i32).max(80) as f32;
+        let strip_h = (4 + lines.len() as u32 * 14 + 6).max(24);
+        let mut strip = RgbaImage::new(self.width, strip_h);
+        for (line_idx, row) in lines.into_iter().enumerate() {
+            let mut x = base_x;
+            let y = PAD_TOP + line_idx as f32 * 14.0;
+            for (seg, color) in row {
+                x = self.chat_line(&mut strip, &font, &seg, [x, y], color);
+            }
+        }
+        (strip, (target_y - PAD_TOP).max(0.0))
+    }
+
+    pub(super) fn draw_gm_notice(&self, image: &mut RgbaImage, now: std::time::Instant) {
+        if let Some(gm) = self.active_gm_notice(now) {
+            let (strip, y) = self.render_gm_notice_strip(gm, now);
+            image::imageops::overlay(image, &strip, 0, y.round() as i64);
+        }
+    }
+
     pub(super) fn draw_viewport_controls(&self, image: &mut RgbaImage) {
         if !self.gpu_pointer {
-            self.draw_notices(image, std::time::Instant::now());
+            let now = std::time::Instant::now();
+            self.draw_notices(image, now);
+            self.draw_gm_notice(image, now);
         }
         // Native 2D status icons (e.g. Nobility KnightIcon_* from effect.ani) when no 3D effect applies.
         for cell in self.status_cells() {

@@ -502,3 +502,21 @@ fn skill_tray_slot_resolves_tooltip_only_when_skill_is_selected() {
 mod progression;
 #[path = "world_ui/services.rs"]
 mod services;
+
+#[test]
+fn the_broadcast_bird_starts_twenty_pixels_above_the_ticker_text() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("pigeon-anchor-{}.json", std::process::id()));
+    let mut view = View::load(&mut assets, path).unwrap();
+    let viewport = [1024., 768.];
+    view.set_viewport(viewport);
+    view.social_ui.comm.pigeon = Some((1, std::time::Instant::now()));
+    // Conquer.exe 0x455d84: (text left, text top - 20), then the effect's offset.
+    let (_, anchor) = view.pigeon_effect(viewport).unwrap();
+    let [x, y, _, height] = viewport_rect(viewport);
+    let top = y + (view.broadcast_row_y() - 20.) * height / view.height as f32;
+    assert_eq!(anchor, [x, top]);
+}

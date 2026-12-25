@@ -190,6 +190,10 @@ impl Character {
                     .parse::<f32>()?
                     / 100.;
                 character.maximum_health = definition.first("MaxLife").unwrap_or("0").parse()?;
+                character.body_type = definition
+                    .first("BodyType")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
                 character.plain_death = definition
                     .first("ActResCtrl")
                     .and_then(|v| v.trim().parse::<u32>().ok())

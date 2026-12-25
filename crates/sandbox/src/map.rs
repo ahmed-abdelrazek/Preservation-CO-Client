@@ -286,6 +286,15 @@ impl Map {
         let s = (p[1] - self.extent[1] * 0.5) / 16.0 + (self.data.height - 1) as f32;
         [(s + d) * 0.5, (s - d) * 0.5]
     }
+    /// Whether the tile under a map pixel is closed ground (water included),
+    /// or `None` off the map.
+    pub fn blocked_at(&self, point: [f32; 2]) -> Option<bool> {
+        let [x, y] = self.unproject(point).map(|v| v.round() as i32);
+        let cell = self
+            .data
+            .cell(u32::try_from(x).ok()?, u32::try_from(y).ok()?)?;
+        Some(cell.access != 0)
+    }
     pub fn walkable(&self, p: [i32; 2]) -> bool {
         !self.gates.blocks(p) && self.base_walkable(p)
     }

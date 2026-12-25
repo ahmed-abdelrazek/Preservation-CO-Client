@@ -28,6 +28,26 @@ impl App {
                         .collect(),
                 );
             }
+            if self.front.page == frontend::Page::World
+                && let Some(audio) = &mut self.audio
+            {
+                audio.drops(&status.drops, self.player.position);
+                audio.ko_count(status.xp_ko_count);
+                audio.service_cues(&status.cues);
+            }
+            // Fireworks are placed against the view they were launched in, and
+            // draw with or without an audio device.
+            if self.front.page == frontend::Page::World
+                && let Some(renderer) = &mut self.renderer
+            {
+                let (origin, view) = renderer.view(&self.map, self.player.position);
+                if self
+                    .fireworks
+                    .launch(&status.cues, origin, view, Instant::now())
+                {
+                    renderer.request_fireworks(&mut self.assets, self.fireworks.colours());
+                }
+            }
             self.world_ui.catalog.prepare_colored(
                 &mut self.assets,
                 status

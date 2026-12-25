@@ -17,6 +17,18 @@ impl Scene {
     ) -> u32 {
         self.die_delay_at(u64::MAX, attacker, from, to)
     }
+    /// Equipment and lookface of an attacker, when known.
+    pub(super) fn attacker(&self, identity: u32) -> Option<Attacker> {
+        if identity == self.local_identity {
+            return Some(self.hero_attacker);
+        }
+        // Spawn equipment is garment, headgear, armor, right hand, left hand.
+        self.records.get(&identity).map(|actor| Attacker {
+            lookface: actor.spawn.lookface,
+            right: actor.spawn.equipment[3],
+            left: actor.spawn.equipment[4],
+        })
+    }
     fn die_delay_at(
         &self,
         kill_sequence: u64,
@@ -24,29 +36,26 @@ impl Scene {
         from: Option<([f32; 2], u8)>,
         to: Option<([f32; 2], u8)>,
     ) -> u32 {
-        use sandbox_data::action_delay::DEFAULT_MS;
-        let (Some(table), Some((from, _)), Some((to, _))) = (self.action_delay.as_ref(), from, to)
-        else {
-            return DEFAULT_MS;
-        };
-        let facts = if attacker == self.local_identity {
-            self.hero_attacker
-        } else if let Some(actor) = self.records.get(&attacker) {
-            // Spawn equipment is garment, headgear, armor, right hand, left hand.
-            Attacker {
-                lookface: actor.spawn.lookface,
-                right: actor.spawn.equipment[3],
-                left: actor.spawn.equipment[4],
-            }
-        } else {
-            return DEFAULT_MS;
-        };
+        self.delays_at(kill_sequence, attacker, from, to)
+            .map_or(sandbox_data::action_delay::DEFAULT_MS, |d| d.die)
+    }
+    /// The `ActionDelay.ini` record of the last swing sequenced below `before`.
+    pub(super) fn delays_at(
+        &self,
+        before: u64,
+        attacker: u32,
+        from: Option<([f32; 2], u8)>,
+        to: Option<([f32; 2], u8)>,
+    ) -> Option<sandbox_data::action_delay::Delays> {
+        let table = self.action_delay.as_ref()?;
+        let ((from, _), (to, _)) = (from?, to?);
+        let facts = self.attacker(attacker)?;
         // A spell cast is not a melee swing: its action id has no record.
         let mut action = Action::Attack;
-        for (_, _, event) in self.events.iter().rev().filter(|e| e.0 < kill_sequence) {
+        for (_, _, event) in self.events.iter().rev().filter(|e| e.0 < before) {
             match event {
                 sandbox_net::combat::Event::Spell(p) if p.actor == attacker => {
-                    return DEFAULT_MS;
+                    return None;
                 }
                 sandbox_net::combat::Event::AttackStarted(p) if p.actor == attacker => {
                     action = Action::swing(p.swing);
@@ -65,7 +74,7 @@ impl Scene {
         let body = facts.lookface % 10;
         let weapon_class = |kind: u32| kind / 1000;
         let dual = facts.right != 0 && (400..600).contains(&weapon_class(facts.left));
-        let delays = if dual {
+        if dual {
             table.dual(body, distance, action.catalog_id())
         } else {
             table.single(
@@ -74,8 +83,7 @@ impl Scene {
                 weapon_class(facts.right),
                 action.catalog_id(),
             )
-        };
-        delays.map_or(DEFAULT_MS, |d| d.die)
+        }
     }
     /// Fixes each newly received kill's presentation (native 0x4be685) from what is
     /// known now: the fall direction (0x4b53fc), the severity type from the victim's
@@ -262,6 +270,7 @@ impl Scene {
         self.steer(position, now);
         self.update_map_pulse(now);
         self.intake_deaths(position, hero_facing, open);
+        self.intake_impacts(position);
         self.advance_souls(position, now);
         let identity = self.local_identity;
         self.intake_with(|scene| {

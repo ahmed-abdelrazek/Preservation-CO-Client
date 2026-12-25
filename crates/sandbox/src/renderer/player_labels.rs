@@ -310,7 +310,8 @@ pub(crate) fn export_titles(assets: &mut Assets, dir: &std::path::Path) -> Resul
         if stars > 0 {
             let [sx, sy] = star_anchor(left as f32, 15.);
             let anchor = [sx + effect.offset[0], sy + effect.offset[1]];
-            let batches = rank_sample(&effect, row as f32 * 0.165, ([0., 0.], 1.), anchor);
+            let fit = ([0., 0.], 1.);
+            let batches = rank_sample(&effect, row as f32 * 0.165, fit, anchor);
             let bitmap = crate::paperdoll::render_batches(assets, batches, [480, 48])?;
             image::imageops::overlay(&mut strip, &bitmap, 0, y - 15);
         }

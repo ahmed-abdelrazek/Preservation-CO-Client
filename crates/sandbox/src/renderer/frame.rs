@@ -345,6 +345,9 @@ impl Renderer {
             started,
         );
         let cool = character.cool_sample(player.action, player.action_elapsed, player.cool_echo);
+        let trails =
+            self.hero_flashes
+                .update(character, action, action_progress, attack_facing, started);
         let mut hero_meshes_bounds = [
             f32::INFINITY,
             f32::INFINITY,
@@ -447,6 +450,31 @@ impl Renderer {
                 depth_group: 0,
                 scissor: None,
                 blend: effect.timing.blend,
+            });
+        }
+        for trail in trails {
+            let Some(texture) = self.texture(assets, &trail.texture) else {
+                continue;
+            };
+            let vertices =
+                self.push_vertices(trail.vertices.into_iter().map(|(p, uv, opacity)| Vertex {
+                    brightness: 1.0,
+                    position: clip(
+                        [origin[0] + p[0], origin[1] + p[1]],
+                        (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                        viewport,
+                    ),
+                    uv,
+                    opacity,
+                }));
+            hero_meshes.push(Draw {
+                texture,
+                vertices,
+                depth_test: true,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: trail.blend,
             });
         }
         hero_meshes.sort_by_key(|a| std::cmp::Reverse(a.depth_write));

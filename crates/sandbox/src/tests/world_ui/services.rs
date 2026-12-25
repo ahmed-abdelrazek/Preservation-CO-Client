@@ -584,3 +584,36 @@ fn pk_mode_popup_and_action_panel_match_native_controls() {
     assert!(matches!(view.release(), Command::SetPkMode(1)));
     assert!(!view.pk_menu_open);
 }
+
+#[test]
+fn sound_cues_follow_the_pressed_button_and_a_refused_potion() {
+    use crate::audio::Ui;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("data.wdf").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut view = View::load(&mut assets, std::env::temp_dir().join("test-cues.json")).unwrap();
+    view.pressed = Some(Action::Allocate(0));
+    assert_eq!(view.release_cue(), Ui::AddPoint);
+    view.pressed = Some(Action::ShopNext);
+    assert_eq!(view.release_cue(), Ui::Click, "not in the shop");
+    view.panel = Some(Panel::Shop(2888));
+    assert_eq!(view.release_cue(), Ui::ChangePage);
+
+    let mut raw = [0; 44];
+    raw[0] = 44;
+    raw[2..4].copy_from_slice(&1008_u16.to_le_bytes());
+    raw[4..8].copy_from_slice(&9_u32.to_le_bytes());
+    raw[8..12].copy_from_slice(&1_000_000_u32.to_le_bytes());
+    raw[16] = 1;
+    let mut hero = service_snapshot(0);
+    hero.items
+        .push(sandbox_net::packet::ItemInfo::decode(&raw).unwrap());
+    hero.attributes
+        .extend([(0, 100), (1, 100), (2, 10), (3, 10)]);
+    view.update(hero);
+    assert!(matches!(view.item_command(9, None), Command::None));
+    assert!(view.take_refusal());
+    assert!(!view.take_refusal(), "one refusal, one sound");
+}

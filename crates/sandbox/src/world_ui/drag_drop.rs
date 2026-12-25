@@ -183,6 +183,7 @@ impl View {
                         .is_some_and(|(current, maximum)| *current >= maximum)
                 })
             {
+                self.refused.set(true);
                 return Command::None;
             }
         }

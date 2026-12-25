@@ -196,6 +196,12 @@ impl WorldAudio {
         self.loading = false;
         self.deadline = None;
     }
+    /// Drops every player, for a new output device.
+    pub fn reset(&mut self) {
+        self.stop();
+        self.region = None;
+        self.ambient_voices.clear();
+    }
     pub fn update(
         &mut self,
         map: u32,
@@ -331,7 +337,12 @@ impl WorldAudio {
                 .collect();
         }
         self.ambient_voices.retain(|v| !v.empty());
-        let Some(mixer) = mixer.filter(|_| active && sound_volume > 0.001) else {
+        if sound_volume <= 0. {
+            for voice in self.ambient_voices.drain(..) {
+                voice.stop();
+            }
+        }
+        let Some(mixer) = mixer.filter(|_| active && sound_volume > 0.) else {
             return;
         };
         if let Some((_, rx)) = &self.ambient_worker {
@@ -361,7 +372,7 @@ impl WorldAudio {
                 obj.volume,
                 sound_volume,
             );
-            if gain <= 0.01 {
+            if gain <= 0. {
                 continue;
             }
             if next_due.is_some_and(|due| now < due) {

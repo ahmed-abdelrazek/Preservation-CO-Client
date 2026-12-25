@@ -176,6 +176,7 @@ pub struct View {
     pub(crate) flying_objects: Arc<crate::actors::FlyingObjects>,
     /// Native attacker reaction delays (`ini/ActionDelay.ini`); empty when unreadable.
     pub(crate) action_delay: Arc<sandbox_data::action_delay::Table>,
+    pub(crate) weapon_effects: Arc<sandbox_data::weapon_effect::Catalog>,
     pub(crate) status_effects: Arc<sandbox_data::status_effect::Catalog>,
     status_tips: Arc<sandbox_data::status_tips::StatusTips>,
     status_tick: u64,
@@ -254,6 +255,8 @@ pub struct View {
     /// follow the pointer as separate quads instead of being baked into the
     /// composed HUD (headless exports keep the baked path).
     gpu_pointer: bool,
+    /// A potion was refused locally and `error.wav` has not played yet.
+    refused: std::cell::Cell<bool>,
 }
 #[derive(Default)]
 struct RenderCache {

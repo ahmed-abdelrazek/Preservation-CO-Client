@@ -1,4 +1,5 @@
 use super::*;
+
 impl Renderer {
     /// Native status icons are looping 3D effects (StatusTips.ini `Effect=`).
     /// The framing of the effect inside its 30x30 cell is not recovered from the
@@ -169,6 +170,9 @@ impl Renderer {
         if seconds < 0.0 || (!looping && seconds >= effect.duration) {
             return;
         }
+        // These are standalone `Game3DEffect` holders that the original never
+        // scales, so they are drawn at 100%. The bird still shrinks to fit a
+        // window narrower than the original's.
         let scale = if name == "Pigeon" {
             (viewport[0] / 1024.).min(1.)
         } else {
@@ -330,89 +334,35 @@ impl Renderer {
         }
         Ok(())
     }
-    pub(super) fn draw_weather(&mut self, time: f32, draws: &mut Vec<Draw>) {
-        let Some(weather) = self.weather else {
-            return;
-        };
-        if weather.weather_type <= 1 || weather.intensity <= 0 {
-            return;
-        }
-        let (key, rgba, speed, size, slant): (&str, [u8; 4], f32, [f32; 2], f32) =
-            match weather.weather_type {
-                // Rain
-                2 => (
-                    "@weather/rain",
-                    [185, 215, 255, 165],
-                    680.0,
-                    [1.5, 16.0],
-                    -0.22,
-                ),
-                // Snow / Snowstorm
-                3 | 11 => (
-                    "@weather/snow",
-                    [245, 250, 255, 210],
-                    110.0,
-                    [3.5, 3.5],
-                    0.18,
-                ),
-                // Flowers / Leaves / Cherry Blossoms / Dandelion / Firefly
-                4 | 6 | 7 => (
-                    "@weather/petal",
-                    [255, 195, 220, 200],
-                    85.0,
-                    [5.0, 4.0],
-                    0.35,
-                ),
-                5 => ("@weather/leaf", [215, 145, 65, 210], 95.0, [6.0, 4.0], 0.45),
-                8 => (
-                    "@weather/firefly",
-                    [235, 255, 140, 220],
-                    45.0,
-                    [3.0, 3.0],
-                    0.6,
-                ),
-                9 => (
-                    "@weather/seed",
-                    [255, 255, 240, 190],
-                    60.0,
-                    [4.0, 4.0],
-                    0.35,
-                ),
-                // Clouds
-                10 => (
-                    "@weather/cloud",
-                    [235, 240, 250, 55],
-                    35.0,
-                    [96.0, 28.0],
-                    0.0,
-                ),
-                _ => return,
-            };
-        let Some(texture) = self
-            .textures
-            .id(key)
-            .or_else(|| self.upload(key, image::RgbaImage::from_pixel(1, 1, image::Rgba(rgba))))
-        else {
-            return;
-        };
+    /// The `1009` firework bursts, anchored to the map: over the world and
+    /// under the HUD.
+    pub(super) fn draw_fireworks(
+        &mut self,
+        assets: &mut Assets,
+        camera: [f32; 2],
+        draws: &mut Vec<Draw>,
+    ) {
         let viewport = self.logical();
-        let count = (weather.intensity as usize / 6).clamp(12, 180);
-        let dir_rad = (weather.direction as f32).to_radians();
-        let wind_x = dir_rad.sin() * 90.0 + slant * speed;
-        for i in 0..count {
-            let h1 = ((i as u32).wrapping_mul(2654435761) % 1000) as f32 / 1000.0;
-            let h2 = ((i as u32).wrapping_mul(2246822519) % 1000) as f32 / 1000.0;
-            let h3 = ((i as u32).wrapping_mul(3266489917) % 1000) as f32 / 1000.0;
-            let x = (h1 * viewport[0] + time * (wind_x + (h3 - 0.5) * 40.0))
-                .rem_euclid(viewport[0] + 64.0)
-                - 32.0;
-            let y = (h2 * viewport[1] + time * (speed * (0.8 + h3 * 0.4)))
-                .rem_euclid(viewport[1] + 64.0)
-                - 32.0;
-            let vertices = self.push_quad([x, y], size, viewport);
+        let mut sprites = std::mem::take(&mut self.fireworks);
+        sprites.sort_unstable_by_key(|sprite| (sprite.colour, sprite.frame));
+        for group in sprites.chunk_by(|a, b| (a.colour, a.frame) == (b.colour, b.frame)) {
+            let path = crate::fireworks::frame_path(group[0].colour, group[0].frame);
+            let Some(texture) = self.texture(assets, &path) else {
+                continue;
+            };
+            let start = self.scratch.arena.len();
+            for sprite in group {
+                let corner = [
+                    sprite.position[0] as f32 - camera[0],
+                    sprite.position[1] as f32 - camera[1],
+                ];
+                let opacity = f32::from(sprite.opacity) / 255.;
+                self.push_quad_with(corner, [16.; 2], viewport, |v| v.opacity = opacity);
+            }
+            self.zoom_since(start);
             draws.push(Draw {
                 texture,
-                vertices,
+                vertices: start..self.scratch.arena.len(),
                 depth_test: false,
                 depth_write: false,
                 depth_group: 0,
@@ -420,5 +370,159 @@ impl Renderer {
                 blend: Blend::Alpha,
             });
         }
+        self.fireworks = sprites;
+    }
+    pub(super) fn draw_weather(
+        &mut self,
+        assets: &mut Assets,
+        camera: [f32; 2],
+        draws: &mut Vec<Draw>,
+    ) {
+        if self.weather.is_empty() {
+            return;
+        }
+        let art = self
+            .weather_art
+            .take()
+            .unwrap_or_else(|| match assets.read("ani/weather.ani") {
+                Ok(catalog) => crate::weather::art(&catalog),
+                Err(error) => {
+                    eprintln!("Weather art unavailable: {error}");
+                    Default::default()
+                }
+            });
+        let shapes = std::mem::take(&mut self.weather);
+        let viewport = self.logical();
+        // Lines and dots are flat colours: one batch per colour.
+        let mut flat = std::collections::BTreeMap::<u32, Vec<([[f32; 2]; 4], f32)>>::new();
+        for shape in &shapes {
+            match *shape {
+                crate::weather::Shape::Line { from, to, color } => flat
+                    .entry(color & 0xff_ffff)
+                    .or_default()
+                    .push((line_quad(from, to), alpha(color))),
+                crate::weather::Shape::Dot { at, color } => {
+                    let [x, y] = at.map(|v| v as f32);
+                    flat.entry(color & 0xff_ffff).or_default().push((
+                        [[x, y], [x + 2., y], [x + 2., y + 2.], [x, y + 2.]],
+                        alpha(color),
+                    ));
+                }
+                crate::weather::Shape::Sprite {
+                    section,
+                    frame,
+                    at,
+                    anchored,
+                    opacity,
+                    tint,
+                } => {
+                    let Some(path) = art.get(section).and_then(|f| f.get(frame as usize)) else {
+                        continue;
+                    };
+                    let texture = match tint {
+                        None => self.texture(assets, path),
+                        Some(rgb) => self.tinted(assets, path, rgb),
+                    };
+                    let Some(texture) = texture else {
+                        continue;
+                    };
+                    let key = tint.map_or_else(|| path.clone(), |rgb| tint_key(path, rgb));
+                    let Some(size) = self.textures.get_by_name(&key).map(|(_, t)| t.size) else {
+                        continue;
+                    };
+                    let camera = if anchored { camera } else { [0.; 2] };
+                    let corner = [at[0] as f32 - camera[0], at[1] as f32 - camera[1]];
+                    let opacity = f32::from(opacity) / 255.;
+                    let start = self.scratch.arena.len();
+                    self.push_quad_with(corner, size, viewport, |v| v.opacity = opacity);
+                    self.zoom_since(start);
+                    let end = self.scratch.arena.len();
+                    match draws.last_mut() {
+                        Some(last) if last.texture == texture && last.vertices.end == start => {
+                            last.vertices.end = end;
+                        }
+                        _ => draws.push(overlay_draw(texture, start..end)),
+                    }
+                }
+            }
+        }
+        for (rgb, quads) in flat {
+            let key = format!("@weather/{rgb:06x}");
+            let Some(texture) = self.textures.id(&key).or_else(|| {
+                let [_, r, g, b] = rgb.to_be_bytes();
+                self.upload(
+                    &key,
+                    image::RgbaImage::from_pixel(1, 1, image::Rgba([r, g, b, 255])),
+                )
+            }) else {
+                continue;
+            };
+            let vertices = self.push_vertices(quads.iter().flat_map(|(corners, opacity)| {
+                [0, 1, 2, 0, 2, 3].map(|i| Vertex {
+                    position: clip(corners[i], 0.9, viewport),
+                    uv: [0.5, 0.5],
+                    opacity: *opacity,
+                    brightness: 1.,
+                })
+            }));
+            self.zoom_since(vertices.start);
+            draws.push(overlay_draw(texture, vertices));
+        }
+        self.weather = shapes;
+        self.weather_art = Some(art);
+    }
+    /// A copy of `path` multiplied by `rgb`, for coloured rain splashes.
+    fn tinted(&mut self, assets: &mut Assets, path: &str, rgb: u32) -> Option<textures::TextureId> {
+        let key = tint_key(path, rgb);
+        if let Some(id) = self.textures.id(&key) {
+            return Some(id);
+        }
+        let mut image = assets.image(path).ok()?;
+        let [_, r, g, b] = rgb.to_be_bytes();
+        for pixel in image.pixels_mut() {
+            for (channel, tint) in pixel.0.iter_mut().zip([r, g, b]) {
+                *channel = (u16::from(*channel) * u16::from(tint) / 255) as u8;
+            }
+        }
+        self.upload(&key, image)
+    }
+}
+
+fn tint_key(path: &str, rgb: u32) -> String {
+    format!("@weather/{rgb:06x}/{path}")
+}
+
+fn alpha(argb: u32) -> f32 {
+    f32::from(argb.to_be_bytes()[0]) / 255.
+}
+
+/// The corners of a one-pixel line between two pixel centres.
+fn line_quad(from: [i32; 2], to: [i32; 2]) -> [[f32; 2]; 4] {
+    let [a, b] = [from, to].map(|p| p.map(|v| v as f32 + 0.5));
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    let length = dx.hypot(dy);
+    let [nx, ny] = if length < 1. {
+        [0.5, 0.]
+    } else {
+        [-dy / length * 0.5, dx / length * 0.5]
+    };
+    let end = if length < 1. { [a[0], a[1] + 1.] } else { b };
+    [
+        [a[0] + nx, a[1] + ny],
+        [end[0] + nx, end[1] + ny],
+        [end[0] - nx, end[1] - ny],
+        [a[0] - nx, a[1] - ny],
+    ]
+}
+
+fn overlay_draw(texture: textures::TextureId, vertices: std::ops::Range<usize>) -> Draw {
+    Draw {
+        texture,
+        vertices,
+        depth_test: false,
+        depth_write: false,
+        depth_group: 0,
+        scissor: None,
+        blend: Blend::Alpha,
     }
 }

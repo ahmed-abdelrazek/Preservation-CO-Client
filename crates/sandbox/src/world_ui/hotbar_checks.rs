@@ -246,11 +246,13 @@ impl View {
         self.update(full);
         self.hotbar.slots[2] = Some(crate::hotbar::Binding::Consumable(mana));
         let previous_effect = self.activation;
+        self.take_refusal();
         for index in [1, 2] {
             let p = point(self, Action::Hotbar(index as u8))?;
             if !matches!(self.activate_hotbar(index), Command::None)
                 || !matches!(self.right_click(p, viewport), Command::None)
                 || self.activation != previous_effect
+                || !self.take_refusal()
             {
                 return Err(
                     "Full HP/mana potion must send no command, notice or new effect".into(),

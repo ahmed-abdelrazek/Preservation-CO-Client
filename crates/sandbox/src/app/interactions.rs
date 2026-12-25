@@ -352,6 +352,7 @@ impl App {
         if self.session.is_some() || self.snapshot_preview() {
             if self.npcs.actors.action_delay.is_none() {
                 self.npcs.actors.action_delay = Some(self.world_ui.action_delay.clone());
+                self.npcs.actors.weapon_effects = Some(self.world_ui.weapon_effects.clone());
             }
             if let Some(status) = &self.world_ui.status {
                 let held = |slot: u8| {
@@ -404,9 +405,10 @@ impl App {
                 self.spell_stun_until = None;
             }
             let hero = self.player.pose();
-            // Native passability for knockback flights (0x4b48a6): inside the map and
-            // the cell's access word is not 1.
+            // Native passability for knockback flights (0x4b48a6): inside the map,
+            // the cell's access word is not 1 and no NPC closes the cell.
             let map = &self.map;
+            let npcs = &self.npcs.records;
             let open = |p: [i32; 2]| {
                 p[0] >= 0
                     && p[1] >= 0
@@ -414,6 +416,7 @@ impl App {
                         .data
                         .cell(p[0] as u32, p[1] as u32)
                         .is_some_and(|c| c.access != 1)
+                    && !npcs.values().any(|n| crate::npc::closes_cell(n, p))
             };
             let now = std::time::Instant::now();
             self.npcs.actors.intake_hits(
@@ -505,6 +508,8 @@ impl App {
         self.queued_jump = None;
         self.spell_stun_until = None;
         self.player.stop();
+        self.fireworks.clear();
+        self.sky.clear();
         if let Some(audio) = &mut self.audio {
             audio.reset_combat();
         }

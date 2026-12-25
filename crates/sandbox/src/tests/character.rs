@@ -15,20 +15,16 @@ fn cool_layers_stay_upright_when_the_wearer_turns() {
             let particles = |p, angle| role.particle_vertices(p, 0.85, action, angle, Some(1.));
             let turn = -std::f32::consts::FRAC_PI_4;
             assert_ne!(mesh(&role.parts[0], 0.), mesh(&role.parts[0], turn));
-            for (effect, scale) in [
-                (role.cool.as_ref().unwrap(), 0.75),
-                (
-                    role.cool_full.as_ref().unwrap(),
-                    if profession == 10 { 1. } else { 0.75 },
-                ),
-            ] {
+            // Standalone effects are full size, the armor variant included.
+            for effect in [&role.cool, &role.cool_full] {
+                let effect = effect.as_ref().unwrap();
                 assert!(effect.sample(Action::Idle, Some(effect.delay)).is_none());
                 for part in &effect.parts {
-                    assert_eq!(part.effect.as_ref().unwrap().projection_scale, scale);
+                    assert_eq!(part.effect.as_ref().unwrap().projection_scale, 1.);
                     assert_eq!(mesh(part, 0.), mesh(part, turn));
                 }
                 for emitter in &effect.particles {
-                    assert_eq!(emitter.timing.projection_scale, scale);
+                    assert_eq!(emitter.timing.projection_scale, 1.);
                     assert_eq!(particles(emitter, 0.), particles(emitter, turn));
                 }
             }
@@ -277,4 +273,131 @@ fn resolve_head_key_matches_roleview_armet_and_garment_rules() {
     );
     // No armet and hair == 0 yields None.
     assert_eq!(resolve_head_key(None, None, None, 0), None);
+}
+
+#[test]
+fn a_refined_weapon_flashes_once_when_a_swing_starts() {
+    use super::flashes::{Playing, load};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/Action3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut role = Character::load_preview(&mut assets, 1, 10).unwrap();
+    let effects = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    let weapon = role.weapons[0].clone();
+    let mut equip = |item| {
+        let mut weapon = weapon.clone();
+        weapon.item = item;
+        load(&mut assets, &effects, &textures, &[weapon]).unwrap()
+    };
+    // Only quality 6 to 9 weapons have rows.
+    assert!(equip(410_005).is_empty());
+    assert!(
+        equip(510_009)
+            .iter()
+            .any(|f| f.action == 300 && f.effect.is_none())
+    );
+    let flashes = equip(410_006);
+    let swings: Vec<u32> = flashes.iter().map(|f| f.action).collect();
+    assert_eq!(swings, [401, 402, 403]);
+    let effect = flashes[0].effect.clone().unwrap();
+    assert_eq!(effect.name, "Flash4101");
+    // A weapon effect shares the model's scale and follows its socket.
+    assert!(
+        effect.meshes.is_empty()
+            && effect.ribbons.iter().all(|p| {
+                p.effect.as_ref().unwrap().projection_scale == crate::weapon_effects::MODEL_SCALE
+                    && p.track == weapon.track
+            })
+    );
+    role.flashes = flashes;
+
+    let start = std::time::Instant::now();
+    let at = |seconds: f32| start + std::time::Duration::from_secs_f32(seconds);
+    let swing = |playing: &mut Playing, seconds, progress| {
+        playing.update(&role, Action::Attack, Some(progress), 0., at(seconds))
+    };
+    let area = |trails: &[super::flashes::Layer]| -> f32 {
+        trails
+            .iter()
+            .flat_map(|t| t.vertices.as_chunks::<3>().0)
+            .map(|t| {
+                let [a, b, c] = [t[0].0, t[1].0, t[2].0];
+                ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.
+            })
+            .sum()
+    };
+    let mut playing = Playing::default();
+    // Already swinging when first seen: nothing starts.
+    assert!(swing(&mut playing, 0., 0.5).is_empty());
+    playing.update(&role, Action::Idle, None, 0., at(0.));
+    // The line has not moved yet, so the ribbon is there but empty.
+    assert!(area(&swing(&mut playing, 0., 0.)) < 1.);
+    let mut widest: f32 = 0.;
+    for frame in 1..=20 {
+        let trails = swing(&mut playing, frame as f32 / 60., frame as f32 / 20.);
+        assert!(!trails.is_empty());
+        widest = widest.max(area(&trails));
+    }
+    assert!(widest > 200., "swept {widest}");
+    // A second swing keeps the running effect's clock.
+    swing(&mut playing, 0.35, 0.);
+    assert!(swing(&mut playing, effect.duration + 0.01, 0.5).is_empty());
+    // Once it has played, the next swing starts it again.
+    assert!(!swing(&mut playing, effect.duration + 0.02, 0.).is_empty());
+    // Changing weapons drops the old weapon's effect.
+    role.flashes = Vec::new();
+    assert!(
+        playing
+            .update(
+                &role,
+                Action::Attack,
+                Some(0.1),
+                0.,
+                at(effect.duration + 0.03)
+            )
+            .is_empty()
+    );
+}
+
+/// Every shipped action row loads, apart from the four whose model file holds
+/// only a camera and so draws nothing.
+#[test]
+fn every_shipped_weapon_flash_loads_its_blade_line() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/Action3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let effects = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    let text = assets.read("ini/Action3DEffect.ini").unwrap();
+    let names: std::collections::BTreeSet<String> = String::from_utf8_lossy(&text)
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(_, name)| name.trim().to_owned())
+        .filter(|name| name.starts_with("Flash"))
+        .collect();
+    assert!(names.len() > 100);
+    let mut empty = Vec::new();
+    for name in &names {
+        match effects.named(&mut assets, name, 0, &textures) {
+            Ok((parts, particles)) => {
+                assert!(particles.is_empty(), "{name}");
+                assert!(
+                    parts.iter().any(|p| {
+                        p.mesh.vertices.len() as u32 == p.local.as_ref().unwrap().bone_count * 2
+                    }),
+                    "{name}"
+                );
+            }
+            Err(_) => empty.push(name.as_str()),
+        }
+    }
+    assert_eq!(
+        empty,
+        ["Flash56029", "Flash56030", "Flash56035", "Flash56036"]
+    );
 }

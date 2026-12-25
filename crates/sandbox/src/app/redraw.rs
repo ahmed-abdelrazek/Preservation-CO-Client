@@ -172,7 +172,8 @@ impl App {
                 .map_or(1, |s| s.character.level);
             renderer.revive_started = self.world_ui.status.as_ref().and_then(|s| s.revive_started);
             renderer.sync_speech(&self.world_ui, &self.npcs.actors.records);
-            renderer.weather = self.world_ui.status.as_ref().and_then(|s| s.weather);
+            renderer.fireworks.clear();
+            renderer.fireworks.extend(self.fireworks.sprites());
             renderer.ko_display = self.world_ui.status.as_ref().and_then(|s| {
                 let flags = s.attributes.get(&26).copied().unwrap_or(0);
                 if flags & 0x20 != 0 {
@@ -219,6 +220,26 @@ impl App {
                     elapsed,
                 );
             }
+            // Weather follows the camera this frame will use. It keeps falling
+            // through death and revival; only leaving the map drops it at once.
+            let world = !self.front.online || self.world_ready;
+            let (origin, size) = renderer.view(&self.map, pose.position);
+            let map = &self.map;
+            self.sky.advance(
+                Instant::now(),
+                self.world_ui
+                    .status
+                    .as_ref()
+                    .filter(|_| world)
+                    .and_then(|s| Some((s.weather?, s.weather_packets))),
+                crate::weather::View {
+                    origin: origin.map(|v| v.round() as i32),
+                    size: size.map(|v| v as i32),
+                },
+                &|point| map.blocked_at(point.map(|v| v as f32)),
+            );
+            renderer.weather.clear();
+            renderer.weather.extend_from_slice(self.sky.shapes());
             let draw_started = Instant::now();
             let result = renderer.set_world_info(&banner).and_then(|()| {
                 renderer.draw(

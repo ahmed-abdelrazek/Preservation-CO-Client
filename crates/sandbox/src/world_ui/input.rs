@@ -253,6 +253,24 @@ impl View {
             overlays: flags
                 .into_iter()
                 .fold(0, |bits, flag| bits << 1 | u32::from(flag)),
+            training: None,
+        }
+    }
+    /// The cue for releasing the pressed button: two buttons replace the click.
+    /// Whether a local refusal is waiting to be heard.
+    pub fn take_refusal(&self) -> bool {
+        self.refused.take()
+    }
+    pub fn release_cue(&self) -> crate::audio::Ui {
+        use crate::audio::Ui;
+        match self.pressed {
+            Some(Action::Allocate(_)) => Ui::AddPoint,
+            Some(Action::ShopPrevious | Action::ShopNext)
+                if matches!(self.panel, Some(Panel::Shop(_))) =>
+            {
+                Ui::ChangePage
+            }
+            _ => Ui::Click,
         }
     }
     pub fn button_released(&self) -> bool {

@@ -309,6 +309,9 @@ impl Character {
                 )
             })
             .transpose()?;
+        let flashes = super::flashes::load(assets, &effects, &textures, &weapons)
+            .inspect_err(|e| eprintln!("Weapon flashes unavailable: {e}"))
+            .unwrap_or_default();
         Ok(Self {
             display_scale: 1.,
             cool,
@@ -318,6 +321,7 @@ impl Character {
             parts,
             particles,
             weapons,
+            flashes,
             actions,
             intervals,
             body_id: body,
@@ -341,6 +345,7 @@ impl Character {
             maximum_health: number("MaximumHealth")?,
             monster_power: None,
             plain_death: false,
+            body_type: 0,
             flight: Default::default(),
         })
     }

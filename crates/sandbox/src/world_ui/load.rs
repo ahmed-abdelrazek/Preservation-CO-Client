@@ -54,6 +54,9 @@ impl View {
                 .and_then(|bytes| sandbox_data::action_delay::Table::parse(&bytes).ok())
                 .unwrap_or_default(),
         );
+        let weapon_effects = Arc::new(sandbox_data::weapon_effect::Catalog::parse(
+            &assets.read("ini/WeaponEffect.ini").unwrap_or_default(),
+        ));
         let icons = SectionCatalog::parse(&assets.read("ani/Magic.Ani")?);
         if let Some(path) = icons
             .section("XpSkillType2")
@@ -221,6 +224,7 @@ impl View {
             )),
             no_jump_forms: no_jump_forms(&assets.read("ini/TransForm.ini")?),
             action_delay,
+            weapon_effects,
             hotbar: crate::hotbar::Bar::default(),
             activation: None,
             actions_open: false,
@@ -235,6 +239,7 @@ impl View {
             slot_revision: 0,
             slot_frames: Vec::new(),
             gpu_pointer: false,
+            refused: Default::default(),
             battle_power: false,
             power_page: None,
             binding_edit: None,

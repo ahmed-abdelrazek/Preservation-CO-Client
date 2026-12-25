@@ -65,6 +65,15 @@ fn server_profiles_fill_only_known_gaps_in_the_client_catalog() {
                 );
             }
         }
+        // The NPC mesh is drawn at 75%, its `Effect=` at 100%.
+        assert!(
+            model
+                .effect_parts
+                .iter()
+                .filter_map(|part| part.effect.as_ref())
+                .chain(model.effect_particles.iter().map(|p| &p.timing))
+                .all(|timing| timing.projection_scale == 1.)
+        );
         assert_eq!((model.asb, model.adb, model.fix_dir), (5, 6, false));
         let vertices = model.vertices(&model.parts[0], 0.3, 6);
         assert!(!vertices.is_empty());

@@ -411,6 +411,8 @@ pub(crate) fn run() -> Result<()> {
         player,
         pre_ghost_running: None,
         audio,
+        fireworks: Default::default(),
+        sky: Default::default(),
         frontend_audio,
         world_audio,
         window: None,

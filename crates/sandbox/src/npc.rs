@@ -219,6 +219,7 @@ impl Catalog {
             match self
                 .effects(assets)
                 .and_then(|effects| effects.named(assets, name, 0, textures))
+                .map(crate::world_effects::full_size)
             {
                 Ok((eparts, eparticles)) => {
                     for p in &eparts {
@@ -296,6 +297,28 @@ impl Model {
                 )
             })
             .collect()
+    }
+}
+
+/// Whether the original closes cell `p` around this NPC. Conquer.exe 0x4c8f63
+/// writes access 1 on the cell's top layer when the NPC enters view, by the
+/// NPC's type: a 3x3 block, its own cell, or a booth shape that turns with it.
+pub(crate) fn closes_cell(npc: &NpcInfo, p: [i32; 2]) -> bool {
+    let [x, y] = [p[0] - i32::from(npc.x), p[1] - i32::from(npc.y)];
+    let block = x.abs() <= 1 && y.abs() <= 1;
+    match npc.kind {
+        1..=7 | 10 | 29 => block,
+        9 | 15 | 16 | 21..=23 => x == 0 && y == 0,
+        // Table 0x5360e8, five cells for each facing.
+        14 => {
+            block
+                && match (npc.lookface % 10) % 4 {
+                    0 => y == 0,
+                    2 => x == 0,
+                    _ => x == 0 || y == 0,
+                }
+        }
+        _ => false,
     }
 }
 

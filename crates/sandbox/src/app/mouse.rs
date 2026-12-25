@@ -341,7 +341,7 @@ impl App {
                 if self.world_ui.button_released()
                     && let Some(audio) = &mut self.audio
                 {
-                    audio.button_click();
+                    audio.cue(self.world_ui.release_cue());
                 }
                 let command = self.world_ui.release_at(floor);
                 self.world_ui_command(command, event_loop);

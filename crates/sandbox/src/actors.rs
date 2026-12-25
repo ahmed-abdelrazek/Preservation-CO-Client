@@ -247,8 +247,9 @@ impl Visual {
         }
     }
 }
-// At unit scale the visible King script spans 157 px vs 198 px in the reference.
-pub const NOBLE_SCALE: f32 = 1.25;
+// At 75% the visible King script spans 157 px vs 198 px in the reference, so it
+// is drawn at 1.25 times that, a little under the authored 100%.
+pub const NOBLE_SCALE: f32 = 0.9375;
 
 #[derive(Default)]
 pub struct Scene {
@@ -263,6 +264,8 @@ pub struct Scene {
     life: life::HeroLife,
     /// Native attacker delays (`ActionDelay.ini`); `None` keeps the 200 ms fallback.
     pub action_delay: Option<std::sync::Arc<sandbox_data::action_delay::Table>>,
+    /// Melee impact sparks and clips (`WeaponEffect.ini`).
+    pub weapon_effects: Option<std::sync::Arc<sandbox_data::weapon_effect::Catalog>>,
     /// The hero as an attacker: the facts the native delay key reads.
     pub hero_attacker: Attacker,
     /// Active-XP indicator window and the clock its looping effect started on.
@@ -301,6 +304,8 @@ pub struct Scene {
     /// Value of the last damaging hit received per creature (native role+0xdac).
     last_damage: HashMap<u32, u32>,
     deaths_seen: u64,
+    impacts: std::collections::VecDeque<impacts::Impact>,
+    impacts_seen: u64,
     pub records: BTreeMap<u32, Actor>,
     pub(crate) siege_tiles: BTreeMap<u32, [u16; 2]>,
     // Derived only when the worker publishes an actor snapshot.
@@ -521,6 +526,7 @@ pub fn is_local_level_up(event: &sandbox_net::combat::Event, local: u32) -> bool
 }
 
 mod combat_poses;
+mod impacts;
 mod life;
 mod map_pulse;
 mod missiles;

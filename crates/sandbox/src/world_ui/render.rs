@@ -258,8 +258,10 @@ impl View {
             return None;
         }
         let [x, y, _, h] = viewport_rect(viewport);
-        let line = self.broadcast_row_y() + 7.;
-        Some((start, [x, y + line * h / self.height as f32 - 37.]))
+        // Conquer.exe 0x455d84 draws the bird 20 px above the top of the
+        // broadcast text; the effect's `OffsetY` 37 is added on top.
+        let anchor = self.broadcast_row_y() - 20.;
+        Some((start, [x, y + anchor * h / self.height as f32]))
     }
     fn update_notice_strip(&mut self, now: std::time::Instant) {
         // A 38 Hz pulse changes at most three lines, independent of the HUD.

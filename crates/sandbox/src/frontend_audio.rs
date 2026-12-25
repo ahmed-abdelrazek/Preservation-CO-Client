@@ -142,6 +142,11 @@ impl FrontendAudio {
             voice.set_volume(volume);
         }
     }
+    /// Drops every player, for a new output device; `update` restarts music.
+    pub fn reset(&mut self) {
+        self.music = None;
+        self.voices.clear();
+    }
     fn play(&mut self, mixer: Option<&Mixer>, page: Page, section: &str, key: &str) {
         let Some(mixer) = mixer else { return };
         let Some(name) = self.configs[creation(page)]

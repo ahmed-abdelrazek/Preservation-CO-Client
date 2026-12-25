@@ -227,6 +227,8 @@ impl Renderer {
             .filter(|id| !scene.npcs.actors.records.contains_key(id))
             .copied()
             .collect();
+        self.flashes
+            .retain(|id, _| scene.npcs.actors.records.contains_key(id));
         for id in stale {
             self.labels.actor.remove(&id);
             self.textures.remove(&format!("@actor-label/{id}"));
@@ -405,6 +407,35 @@ impl Renderer {
                     depth_group: u64::from(actor.spawn.identity),
                     scissor: None,
                     blend: effect.timing.blend,
+                });
+            }
+            let playing = self.flashes.entry(actor.spawn.identity).or_default();
+            for trail in playing.update(model, pose.action, pose.progress, pose.facing, now) {
+                let Some(texture) = self.texture(assets, &trail.texture) else {
+                    continue;
+                };
+                let vertices = trail
+                    .vertices
+                    .into_iter()
+                    .map(|(p, uv, trail_opacity)| Vertex {
+                        brightness: 1.0,
+                        position: clip(
+                            [ground[0] + p[0], ground[1] + p[1]],
+                            (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                            viewport,
+                        ),
+                        uv,
+                        opacity: trail_opacity * opacity,
+                    });
+                let vertices = self.push_vertices(vertices);
+                actor_meshes.push(Draw {
+                    texture,
+                    vertices,
+                    depth_test: true,
+                    depth_write: false,
+                    depth_group: u64::from(actor.spawn.identity),
+                    scissor: None,
+                    blend: trail.blend,
                 });
             }
             actor_meshes.sort_by_key(|a| std::cmp::Reverse(a.depth_write));

@@ -46,6 +46,33 @@ fn swings_play_once_for_local_and_remote_attacks() {
     }
     assert_eq!(swing(&Event::Interaction(packet(2, 14)), 1, &scene), None);
 }
+
+#[test]
+fn only_wounding_blows_queue_a_hit_sound() {
+    let scene = Scene::default();
+    let blow = |kind, value| {
+        Event::Interaction(sandbox_net::combat::Interaction {
+            swing: Default::default(),
+            server_swing: false,
+            timestamp: 0,
+            actor: 2,
+            target: 3,
+            position: [0, 0],
+            kind,
+            value,
+            extra: 0,
+            raw: vec![],
+        })
+    };
+    let targets = |event| scene.hit_reactions((1, std::time::Instant::now()), &event);
+    assert_eq!(targets(blow(2, 5)), [(3, 0.)]);
+    assert_eq!(targets(blow(25, 5)).len(), 1);
+    assert!(targets(blow(2, 0)).is_empty(), "a miss has no hit sound");
+    assert!(
+        targets(blow(14, 5)).is_empty(),
+        "a kill plays the death clip"
+    );
+}
 use crate::actors::Scene;
 use sandbox_net::combat::SpellEffect;
 use std::time::Duration;
@@ -102,6 +129,17 @@ fn queue(
     }
 }
 impl super::MovementAudio {
+    pub(super) fn queue_impact(&mut self, received: Instant, delay: f32, target: u32, path: &str) {
+        if self.pending_sounds.len() >= CAPACITY {
+            self.pending_sounds.pop_front();
+        }
+        self.pending_sounds.push_back(Cue {
+            due: received + Duration::from_secs_f32(delay),
+            target: Some(target),
+            path: path.to_owned(),
+            missile: None,
+        });
+    }
     pub(super) fn queue_spell(&mut self, key: (u64, Instant), spell: &SpellEffect, actors: &Scene) {
         queue(&mut self.pending_sounds, key, spell, actors);
     }
@@ -137,8 +175,8 @@ impl super::MovementAudio {
             }
             let path = cue.path;
             if let Some(clip) = actors.effect_sounds.get(&path) {
-                if let Some(device) = &self.device {
-                    let voice = rodio::Player::connect_new(device.mixer());
+                if let Some(output) = &self.output {
+                    let voice = rodio::Player::connect_new(output);
                     voice.set_volume(gain * self.volume);
                     voice.append(clip.clone());
                     if self.spell_voices.len() >= 32 {

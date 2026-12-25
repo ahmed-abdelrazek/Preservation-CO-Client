@@ -449,6 +449,18 @@ impl Renderer {
             origin[1] + self.camera_shake[1],
         ]
     }
+    /// The view's top-left corner in map pixels, and its logical size.
+    pub fn view(&self, map: &Map, position: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+        (self.camera(map, position), self.logical())
+    }
+    /// Starts loading the firework frames ahead of the first burst.
+    pub fn request_fireworks(&mut self, assets: &mut Assets, colours: impl Iterator<Item = u8>) {
+        for colour in colours {
+            for frame in 0..crate::fireworks::FRAMES {
+                self.texture(assets, &crate::fireworks::frame_path(colour, frame));
+            }
+        }
+    }
     pub fn scroll_zoom(&mut self, lines: f32) {
         self.zoom.scroll(lines);
     }

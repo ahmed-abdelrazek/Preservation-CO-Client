@@ -90,6 +90,52 @@ impl Scene {
                 .and_then(|c| c.records.get(&(spell.skill.into(), spell.level.into())))
                 .is_some_and(|d| shows_presentation(d) && matches!(d.number(144), 800 | 801))
     }
+    /// Roles this event wounds, with the delay from receipt to the blow. Their
+    /// `320` action clip is the hit sound.
+    pub fn hit_reactions(
+        &self,
+        key: (u64, Instant),
+        event: &sandbox_net::combat::Event,
+    ) -> Vec<(u32, f32)> {
+        use sandbox_net::combat::Event;
+        match event {
+            Event::Interaction(p) if [2, 25].contains(&p.kind) && p.value > 0 => {
+                let delay = if p.kind == 25 {
+                    self.arrow_delay(key, p.target)
+                } else {
+                    // Blows on the hero are posted at once.
+                    self.impact(key).map_or(0., |impact| impact.delay)
+                };
+                vec![(p.target, delay)]
+            }
+            Event::Spell(p) => {
+                let Some(d) = self
+                    .magic
+                    .as_ref()
+                    .and_then(|c| c.records.get(&(u32::from(p.skill), u32::from(p.level))))
+                else {
+                    return Vec::new();
+                };
+                if !shows_presentation(d) || ![1, 3, 4, 5].contains(&d.sort()) {
+                    return Vec::new();
+                }
+                let delay = self.flight(p, d).map_or_else(
+                    || Self::role_delay(d),
+                    |(_, _, distance)| crate::projectile::arrival(distance),
+                );
+                p.targets
+                    .iter()
+                    .filter(|t| t.0 != p.actor && t.1 > 0)
+                    .map(|t| (t.0, delay))
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+    /// The hero drops reactions it cannot show (see `intake_hits`).
+    pub fn hero_reaction_allowed(&self, sequence: u64) -> bool {
+        !self.suppressed.contains(&sequence)
+    }
     /// Path, delay from receipt, and impact offset (absent for caster sounds).
     pub fn spell_sounds(
         &self,
@@ -160,6 +206,7 @@ impl Scene {
             ));
         }
         self.noble_visuals(&mut result);
+        self.impact_visuals(&mut result);
         for actor in self.records.values() {
             let Motion::Social(data) = actor.motion else {
                 continue;

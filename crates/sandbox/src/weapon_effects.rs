@@ -22,6 +22,9 @@ impl Blend {
         }
     }
 }
+/// The scale character, NPC and weapon models are drawn at.
+pub const MODEL_SCALE: f32 = 0.75;
+
 #[derive(Clone)]
 pub struct Timing {
     pub interval_ms: f32,
@@ -98,12 +101,13 @@ impl Catalog {
             return Err("Too many weapon effect layers".into());
         }
         let interval_ms = number("FrameInterval")?.clamp(5, 1000) as f32;
-        // Recording 014848: the full Trojan phoenix spans the authored
-        // width. Keep the smaller armor variant and weapon sockets unchanged.
-        let projection_scale = if track == usize::MAX && name == "warrior" {
+        // A standalone effect (track `MAX`) is drawn at 100%: Role3D.dll
+        // 0x10006500 starts every effect at scale 1 and GraphicData.dll defaults
+        // its part `Scale` to 100. One bound to a model shares the model's 75%.
+        let projection_scale = if track == usize::MAX {
             1.0
         } else {
-            0.75
+            MODEL_SCALE
         };
         let mut parts = Vec::new();
         let mut particles = Vec::new();

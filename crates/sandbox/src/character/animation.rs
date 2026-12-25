@@ -5,6 +5,14 @@ impl Character {
             .iter()
             .map(|p| p.texture.as_str())
             .chain(self.particles.iter().map(|p| p.texture.as_str()))
+            .chain(self.flashes.iter().flat_map(|f| {
+                f.effect.iter().flat_map(|e| {
+                    e.ribbons
+                        .iter()
+                        .chain(&e.meshes)
+                        .map(|p| p.texture.as_str())
+                })
+            }))
             .chain(self.cool.iter().chain(self.cool_full.iter()).flat_map(|c| {
                 c.parts
                     .iter()

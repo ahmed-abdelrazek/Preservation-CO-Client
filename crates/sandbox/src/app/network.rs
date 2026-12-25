@@ -292,6 +292,8 @@ impl App {
                     self.character = world.character;
                     self.portrait_character = world.portrait_character;
                     self.player = world.player;
+                    self.fireworks.clear();
+                    self.sky.clear();
                     if let Some(audio) = &mut self.audio {
                         audio.reset_combat();
                     }

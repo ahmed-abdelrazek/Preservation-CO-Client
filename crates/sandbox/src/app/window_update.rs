@@ -67,29 +67,45 @@ impl App {
             renderer.show_names = show_names;
             renderer.full_shadow = self.world_ui.preferences.full_shadow;
         }
+        let bursts = self.fireworks.advance(Instant::now());
         let preferences = &self.world_ui.preferences;
-        if let Some(audio) = &mut self.audio {
-            audio.set_volume(preferences.sound);
-            let training = matches!(
-                self.front.confirmation,
-                Some(frontend::Confirmation::Training(..))
-            );
-            audio.update_windows(self.world_ui.audible_windows().with_training(training));
+        let (music, effects) =
+            audio::levels(preferences.music_level(), preferences.sound, self.focused);
+        if let Some(audio) = &mut self.audio
+            && audio.recover(Instant::now())
+        {
+            self.frontend_audio.reset();
+            self.world_audio.reset();
         }
-        self.frontend_audio
-            .set_levels(preferences.music_level(), preferences.sound);
+        if let Some(audio) = &mut self.audio {
+            audio.set_volume(effects);
+            let training = match &self.front.confirmation {
+                Some(frontend::Confirmation::Training(offer, ..)) => Some(match offer {
+                    sandbox_net::session::training::Offer::Start(_) => audio::Training::Offer,
+                    _ => audio::Training::Report,
+                }),
+                _ => None,
+            };
+            audio.update_windows(self.world_ui.audible_windows().with_training(training));
+            // The loop follows what is on screen, ramps included.
+            let sky = (self.front.page == frontend::Page::World && self.world_ready)
+                .then(|| self.sky.audible())
+                .flatten();
+            audio.world_tick(sky, bursts);
+        }
+        self.frontend_audio.set_levels(music, effects);
         self.world_audio.update(
             self.map.id,
             self.player.cell().map(|v| v.max(0) as u32),
             self.audio.as_ref().and_then(|a| a.mixer()),
-            preferences.music_level(),
+            music,
             self.front.page == frontend::Page::World && self.world_ready,
         );
         self.world_audio.update_ambient(
             &self.map,
             self.player.position,
             self.audio.as_ref().and_then(|a| a.mixer()),
-            preferences.sound,
+            effects,
             self.front.page == frontend::Page::World && self.world_ready,
         );
         if self.front.page == frontend::Page::World && self.world_ready {

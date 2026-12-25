@@ -32,9 +32,11 @@ fn export(
     view.export_interaction_checks(&output, &character)?;
     view.export_hotbar_checks(&mut assets, &output, &character)?;
     view.export_skill_checks(&output, &character)?;
+    let mut audio_report = audio::Prepared::load(&mut assets, &character)?.report();
+    audio_report["shared"] = audio::Prepared::shared_report(&mut assets);
     std::fs::write(
         output.join("combat-audio.json"),
-        serde_json::to_vec_pretty(&audio::Prepared::load(&mut assets, &character)?.report())?,
+        serde_json::to_vec_pretty(&audio_report)?,
     )?;
     view.export_shop_checks(&mut assets, &output, &character)?;
     if unicode_text::enabled() {

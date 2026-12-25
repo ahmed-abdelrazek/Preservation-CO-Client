@@ -276,6 +276,11 @@ impl Scene {
         }
         names.extend(self.noble_assets());
         names.extend(self.extra_effects.iter().take(32).cloned());
+        for name in self.impact_assets().filter_map(|pair| pair.effect.as_ref()) {
+            if names.len() < 64 {
+                names.insert(name.clone());
+            }
+        }
         if (!self.souls.is_empty() || !self.records.is_empty()) && names.len() + 2 <= 64 {
             names.insert(SOUL_EFFECT.into());
             names.insert(SOUL_ARRIVAL_EFFECT.into());
@@ -356,6 +361,7 @@ impl Scene {
         }) {
             sounds.insert(sandbox_net::state::LEVEL_UP_SOUND.to_owned());
         }
+        sounds.extend(self.impact_assets().filter_map(|pair| pair.sound.clone()));
         self.effect_sounds.retain(|name, _| sounds.contains(name));
         self.failed_sounds.retain(|name| sounds.contains(name));
         let missing_audio: Vec<_> = sounds

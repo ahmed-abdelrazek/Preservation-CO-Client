@@ -5,6 +5,9 @@ impl App {
         command: world_ui::Command,
         event_loop: &ActiveEventLoop,
     ) {
+        if self.world_ui.take_refusal() {
+            self.cue(audio::Ui::Error);
+        }
         self.cancel_attack_intent();
         if self.world_ui.modal() || matches!(&command, world_ui::Command::Exit) {
             self.held = false;

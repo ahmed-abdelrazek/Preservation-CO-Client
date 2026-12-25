@@ -819,3 +819,156 @@ fn supplied_rapid_arrow_draws_along_the_flight_heading() {
     assert!(vertices.iter().any(|(p, _, a)| p[0] > 5. && *a > 0.));
     assert!(vertices.iter().all(|(p, _, _)| p[1].abs() < 20.));
 }
+#[test]
+fn line_skills_draw_full_size_along_the_attack_in_all_eight_directions() {
+    let mut scene = Scene::default();
+    let mut catalog = sandbox_data::magic::Catalog {
+        records: Default::default(),
+    };
+    // Sort 14 is the line skills; sort 4 is another directional sequence.
+    for (identity, sort) in [(1045_u16, 14_u32), (9000, 4)] {
+        let mut raw = vec![0_u8; 1584];
+        raw[4..8].copy_from_slice(&sort.to_le_bytes());
+        raw[140..144].copy_from_slice(&3_u32.to_le_bytes());
+        raw[1120..1123].copy_from_slice(b"hit");
+        raw[1444..1449].copy_from_slice(b"a.tme");
+        catalog.records.insert(
+            (u32::from(identity), 0),
+            sandbox_data::magic::Definition {
+                identity: u32::from(identity),
+                level: 0,
+                name: "Synthetic".into(),
+                raw,
+            },
+        );
+    }
+    scene.magic = Some(std::sync::Arc::new(catalog));
+    let mut bytes = 1_u32.to_le_bytes().to_vec();
+    bytes.resize(4 + 144, 0);
+    bytes[4..7].copy_from_slice(b"gas");
+    // Authored X 64, so the row sits two quantized steps along the attack.
+    bytes[4 + 136..4 + 140].copy_from_slice(&64_i32.to_le_bytes());
+    scene.terrain.insert(
+        "a.tme".into(),
+        sandbox_data::terrain_magic::Sequence::parse(&bytes).unwrap(),
+    );
+    for skill in [1045, 9000] {
+        for delta in [
+            [0_i16, 8],
+            [-8, 8],
+            [-8, 0],
+            [-8, -8],
+            [0, -8],
+            [8, -8],
+            [8, 0],
+            [8, 8],
+        ] {
+            scene.events = vec![(
+                1,
+                Instant::now(),
+                sandbox_net::combat::Event::Spell(sandbox_net::combat::SpellEffect {
+                    source_position: Some([100, 100]),
+                    actor: 1,
+                    position: [(100 + delta[0]) as u16, (100 + delta[1]) as u16],
+                    skill,
+                    level: 0,
+                    targets: vec![(7, 5, 0)],
+                    raw: Vec::new(),
+                }),
+            )];
+            let visuals = scene.visuals();
+            assert_eq!(visuals.len(), 2);
+            assert!(visuals.iter().all(|v| v.scale == 1.));
+            let gas = visuals.iter().find(|v| v.name == "gas").unwrap();
+            assert_eq!(gas.fixed_position, Some([100., 100.]));
+            let screen = [
+                f32::from(delta[0] - delta[1]),
+                f32::from(delta[0] + delta[1]),
+            ];
+            // The model's forward (+X) axis and the row offset both point at the target.
+            let forward = [
+                gas.rotation.cos(),
+                -gas.rotation.sin() * std::f32::consts::FRAC_1_SQRT_2,
+            ];
+            for axis in 0..2 {
+                for along in [forward[axis], gas.offset[axis]] {
+                    if screen[axis] == 0. {
+                        assert!(along.abs() < 0.02, "{delta:?} {along}");
+                    } else {
+                        assert!(along * screen[axis] > 0., "{delta:?} {along}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn each_level_of_the_line_skills_plays_its_own_longer_sequence() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/MagicType.dat").exists() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let catalog = std::sync::Arc::new(
+        sandbox_data::magic::Catalog::parse(&assets.read("ini/MagicType.dat").unwrap()).unwrap(),
+    );
+    let effects = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures =
+        sandbox_data::ini::IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    // Fast Blade and Scent Sword, levels 0 to 4.
+    // Per level: sequence rows and the farthest one. The distance in tiles the
+    // skill hits (record+64) is 4 to 8, and the sequences reach in step with it.
+    for (skill, rows, reach) in [
+        (1045_u16, [6, 8, 10, 11, 13], [210., 270., 330., 380., 444.]),
+        (1046, [6, 11, 15, 17, 20], [210., 270., 330., 390., 450.]),
+    ] {
+        for ((level, rows), (distance, reach)) in (0_u16..).zip(rows).zip((4_u32..).zip(reach)) {
+            let definition = &catalog.records[&(u32::from(skill), u32::from(level))];
+            let file = definition.asset(1444).unwrap();
+            let sequence = sandbox_data::terrain_magic::Sequence::parse(
+                &assets.read(&format!("ini/tme/{file}")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(sequence.entries.len(), rows, "{skill} L{level}");
+            assert_eq!(definition.number(64), distance, "{skill} L{level}");
+            let farthest = sequence
+                .entries
+                .iter()
+                .map(|e| e.offset[0].abs())
+                .fold(0., f32::max);
+            assert_eq!(farthest, reach, "{skill} L{level}");
+            let mut scene = Scene {
+                magic: Some(catalog.clone()),
+                ..Default::default()
+            };
+            scene.terrain.insert(file, sequence);
+            scene.events = vec![(
+                1,
+                Instant::now(),
+                sandbox_net::combat::Event::Spell(sandbox_net::combat::SpellEffect {
+                    source_position: Some([100, 100]),
+                    actor: 1,
+                    position: [108, 100],
+                    skill,
+                    level,
+                    targets: vec![(7, 5, 0)],
+                    raw: Vec::new(),
+                }),
+            )];
+            let visuals = scene.visuals();
+            // The sequence rows plus the hit on the one target.
+            assert_eq!(visuals.len(), rows + 1, "{skill} L{level}");
+            assert!(visuals.iter().all(|v| v.scale == 1.));
+            for visual in &visuals {
+                crate::character::CoolEffect::load(
+                    &mut assets,
+                    &effects,
+                    &textures,
+                    visual.name.clone(),
+                )
+                .unwrap_or_else(|e| panic!("{skill} L{level} {}: {e}", visual.name));
+            }
+        }
+    }
+}

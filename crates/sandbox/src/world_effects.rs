@@ -38,7 +38,7 @@ pub fn load(assets: &mut Assets, map: &DMap) -> Result<Vec<Instance>> {
     // the Exit effect at its projected coordinates, with persistent looping.
     // It does not use the decorative wave/flying DMap effects as portals.
     if !map.portals.is_empty() {
-        let (parts, particles) = catalog.named(assets, "Exit", 0, &textures)?;
+        let (parts, particles) = full_size(catalog.named(assets, "Exit", 0, &textures)?);
         let model = Arc::new(Model {
             name: "Exit".into(),
             parts,
@@ -65,7 +65,7 @@ pub fn load(assets: &mut Assets, map: &DMap) -> Result<Vec<Instance>> {
         if let Some(entry) = cache.get(name) {
             return entry.clone();
         }
-        let loaded = match catalog.named(assets, name, 0, &textures) {
+        let loaded = match catalog.named(assets, name, 0, &textures).map(full_size) {
             Ok((parts, particles)) => Some(Arc::new(Model {
                 name: name.to_owned(),
                 parts,
@@ -118,7 +118,11 @@ fn pigeon_authored_flight() {
     assert_eq!((e.parts.len(), e.particles.len()), (2, 2));
     assert!((e.duration - 2.925).abs() < 0.001);
     assert_eq!(e.offset, [0., 37.]);
-    for (fraction, range) in [(0.2, 30.0..140.), (0.5, 750.0..850.), (0.6, 910.0..1010.)] {
+    for (fraction, range) in [
+        (0.2, 40.0..187.),
+        (0.5, 1000.0..1134.),
+        (0.6, 1213.0..1347.),
+    ] {
         let batches = Model::sample_parts(&e.parts, &e.particles, fraction * e.duration, false);
         assert!(!batches[0].vertices.is_empty());
         assert!(
@@ -131,6 +135,21 @@ fn pigeon_authored_flight() {
             assert!(batches.iter().skip(2).any(|b| !b.vertices.is_empty()))
         }
     }
+}
+/// DMap and NPC effects loop on a motion track but belong to no model, so they
+/// are standalone effects and drawn at 100%. An NPC's `Effect=` goes into the
+/// actor's `Game3DEffect` holder (actor+0x84c), not onto the NPC mesh.
+pub(crate) fn full_size(
+    (mut parts, mut particles): (Vec<Part>, Vec<ParticleEffect>),
+) -> (Vec<Part>, Vec<ParticleEffect>) {
+    for timing in parts
+        .iter_mut()
+        .filter_map(|p| p.effect.as_mut())
+        .chain(particles.iter_mut().map(|p| &mut p.timing))
+    {
+        timing.projection_scale = 1.;
+    }
+    (parts, particles)
 }
 fn project(p: Vector3, rotation: f32, scale: f32) -> [f32; 3] {
     let (rs, rc) = rotation.sin_cos();

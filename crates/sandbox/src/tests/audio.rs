@@ -2,25 +2,29 @@ use super::*;
 
 #[test]
 fn window_events_only_fire_on_transitions() {
+    let cues = |from: Windows, to| from.cues(to).collect::<Vec<_>>();
     let empty = Windows::default();
     let visible = Windows {
         panel: Some(crate::world_ui::Panel::Team),
-        overlays: 0,
+        ..empty
     };
-    assert_eq!(empty.changes(visible), [false, true]);
-    assert_eq!(visible.changes(visible), [false, false]);
-    assert_eq!(visible.changes(empty), [true, false]);
+    assert_eq!(cues(empty, visible), [Ui::Open]);
+    assert_eq!(cues(visible, visible), []);
+    assert_eq!(cues(visible, empty), [Ui::Close]);
     let nested = Windows {
         overlays: 1,
         ..visible
     };
-    assert_eq!(visible.changes(nested), [false, true]);
-    assert_eq!(nested.changes(nested), [false, false]);
-    assert_eq!(nested.changes(visible), [true, false]);
-    let training = nested.with_training(true);
-    assert_eq!(nested.changes(training), [false, true]);
-    assert_eq!(training.changes(training), [false, false]);
-    assert_eq!(training.changes(nested), [true, false]);
+    assert_eq!(cues(visible, nested), [Ui::Open]);
+    assert_eq!(cues(nested, nested), []);
+    assert_eq!(cues(nested, visible), [Ui::Close]);
+    let offer = nested.with_training(Some(Training::Offer));
+    let report = nested.with_training(Some(Training::Report));
+    assert_eq!(cues(nested, offer), [Ui::OfferOpen]);
+    assert_eq!(cues(offer, offer), []);
+    assert_eq!(cues(offer, nested), [Ui::WindowClose]);
+    assert_eq!(cues(nested, report), [Ui::Open]);
+    assert_eq!(cues(offer, report), [Ui::WindowClose, Ui::Open]);
     let c = ActionSoundCatalog::parse_action_sound(b"3.999.110=sound/walk.wav\n");
     assert_eq!(
         action_sound(&c, 3, 410, Action::WalkRight),
@@ -143,9 +147,9 @@ fn media_effect_maps_hp_mp_and_arrow_sounds_and_decodes_cleanly() {
         "sound/gethp.wav",
         "sound/getmp.wav",
         "sound/getarrow.wav",
-        OPEN,
-        CLOSE,
-        CLICK,
+        Ui::Open.path(),
+        Ui::Close.path(),
+        Ui::Click.path(),
         "sound/jump.wav",
         "sound/walk.wav",
         "sound/runl.wav",
@@ -156,4 +160,128 @@ fn media_effect_maps_hp_mp_and_arrow_sounds_and_decodes_cleanly() {
         assert!(clip.total_duration().is_some());
         assert!(clip.any(|sample| sample.abs() > 0.0), "{path}");
     }
+}
+
+#[test]
+fn slider_curves_follow_the_native_steps() {
+    assert_eq!(effects_gain(1.), 1.);
+    // Forty steps of 0.5 dB.
+    assert!((effects_gain(0.6) - 0.1).abs() < 1e-6);
+    assert!(effects_gain(0.2) > 0.);
+    assert_eq!(effects_gain(0.19), 0.);
+    assert_eq!(music_gain(1.), 1.);
+    assert!((music_gain(1. / 3.) - 0.1).abs() < 1e-3);
+    assert!(music_gain(0.01) > 0.);
+    assert_eq!(music_gain(0.), 0.);
+}
+
+#[test]
+fn music_and_effects_are_silenced_independently() {
+    assert_eq!(levels(1., 1., true), (1., 1.));
+    assert_eq!(levels(0., 1., true), (0., 1.));
+    assert_eq!(levels(1., 0., true), (1., 0.));
+    // Out of focus, only the effects stop.
+    assert_eq!(levels(1., 1., false), (1., 0.));
+}
+
+#[test]
+fn only_a_dead_stream_is_reopened() {
+    use rodio::CpalErrorKind as Kind;
+    assert!(fatal(Kind::DeviceNotAvailable));
+    assert!(fatal(Kind::StreamInvalidated));
+    for kind in [
+        Kind::DeviceBusy,
+        Kind::DeviceChanged,
+        Kind::HostUnavailable,
+        Kind::RealtimeDenied,
+    ] {
+        assert!(!fatal(kind), "{kind:?}");
+    }
+}
+
+/// Loaded audio playing into a mixer that nothing listens to.
+fn silent_output() -> Option<(MovementAudio, rodio::mixer::MixerSource)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/MediaEffect.ini").is_file() {
+        return None;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let character = crate::character::Character::load(&mut assets, 3).unwrap();
+    let mut audio = MovementAudio::load(&mut assets, &character).unwrap();
+    let (mixer, source) = rodio::mixer::mixer(
+        std::num::NonZero::new(1).unwrap(),
+        std::num::NonZero::new(8000).unwrap(),
+    );
+    audio.output = Some(mixer);
+    Some((audio, source))
+}
+
+fn volumes(audio: &MovementAudio) -> Vec<f32> {
+    audio
+        .voices
+        .values()
+        .chain(&audio.spell_voices)
+        .map(|(voice, _)| voice.volume())
+        .chain(audio.world.volumes())
+        .collect()
+}
+
+#[test]
+fn the_effects_volume_reaches_every_effect_voice() {
+    let Some((mut audio, _source)) = silent_output() else {
+        return;
+    };
+    let rain = sandbox_net::packet::Weather {
+        weather_type: 2,
+        intensity: 500,
+        direction: 0,
+        appearance: 0,
+    };
+    let play = |audio: &mut MovementAudio, sequence| {
+        audio.play_action(Action::Jump);
+        audio.cue(Ui::Click);
+        audio.play_item_use(1_000_000);
+        audio.service_cues(&[(
+            sequence,
+            std::time::Instant::now(),
+            sandbox_net::state::ServiceCue::Enchanted,
+        )]);
+        audio.world_tick(Some(rain), 1);
+    };
+    play(&mut audio, 1);
+    let spell = rodio::Player::connect_new(audio.mixer().unwrap());
+    audio.spell_voices.push_back((spell, 0.8));
+    let full = volumes(&audio);
+    // Jump, click, item, spell, enchant, firework and the rain loop.
+    assert_eq!(full.len(), 7);
+    assert!(full.iter().all(|v| *v > 0.), "{full:?}");
+
+    audio.set_volume(0.);
+    audio.world_tick(Some(rain), 0);
+    assert!(volumes(&audio).iter().all(|v| *v == 0.));
+    // Sounds that start while muted stay muted.
+    play(&mut audio, 2);
+    assert!(volumes(&audio).iter().all(|v| *v == 0.));
+
+    audio.set_volume(1.);
+    audio.world_tick(Some(rain), 0);
+    assert!(volumes(&audio).iter().all(|v| *v > 0.));
+}
+
+#[test]
+fn a_lost_device_is_dropped_once_and_then_retried_quietly() {
+    let Some((mut audio, _source)) = silent_output() else {
+        return;
+    };
+    audio.cue(Ui::Click);
+    audio.world_tick(None, 1);
+    let now = std::time::Instant::now();
+    assert!(!audio.recover(now), "nothing was lost");
+    assert!(!volumes(&audio).is_empty());
+
+    audio.lost.store(true, Ordering::Relaxed);
+    assert!(audio.recover(now));
+    assert!(volumes(&audio).is_empty());
+    // Whether or not a device opened, the same loss is not handled twice.
+    assert!(!audio.recover(now));
 }

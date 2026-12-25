@@ -140,8 +140,12 @@ impl Renderer {
             // cover status icons, the hero-overhead KO counter, and autorun effects.
             self.draw_status_icons(assets, scene, time, &mut ui);
             if let Some((name, started, looping)) = self.autorun_effect.clone() {
-                let anchor = [ground[0], ground[1] - 72.0 - player.height * 0.5];
+                // Conquer.exe adds `autorun` to the hero's role effect holder, which
+                // the actor draw 0x4a42e3 places at the feet, less any height.
+                let anchor = [ground[0], ground[1] - player.height];
+                let start = self.scratch.arena.len();
                 self.draw_overlay_effect(assets, &name, started, looping, anchor, &mut ui);
+                self.zoom_since(start);
             }
             // Native 0x4a8a52 draws XpBlock before the active CountK glyphs.
             if let Some((frame, blocks)) = self.hud_xp_blocks.clone()
@@ -270,7 +274,8 @@ impl Renderer {
             self.draw_xp_fire(assets, scene, &mut ui);
             self.zoom_since(fire_start);
             if let Some((name, started)) = self.region_banner.clone() {
-                let anchor = [viewport[0] * 0.5, viewport[1] * 0.48];
+                // Conquer.exe 0x48e4f0 draws the region effect at the screen's centre.
+                let anchor = [viewport[0] * 0.5, viewport[1] * 0.5];
                 self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);
             }
             self.draw_revive_countdown(assets, &mut ui);
@@ -349,7 +354,8 @@ impl Renderer {
                 }
             }
         }
-        self.draw_weather(time, draws);
+        self.draw_fireworks(assets, camera, draws);
+        self.draw_weather(assets, camera, draws);
         draws.extend(ui);
         Ok(())
     }

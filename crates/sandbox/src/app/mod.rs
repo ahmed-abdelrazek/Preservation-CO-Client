@@ -97,6 +97,8 @@ struct App {
     player: movement::Player,
     pre_ghost_running: Option<bool>,
     audio: Option<audio::MovementAudio>,
+    fireworks: crate::fireworks::Fireworks,
+    sky: crate::weather::Sky,
     frontend_audio: frontend_audio::FrontendAudio,
     world_audio: world_audio::WorldAudio,
     window: Option<Arc<Window>>,
@@ -144,6 +146,8 @@ impl App {
         self.npcs = npc::Scene::default();
         self.npc_dialog
             .replace(&mut self.assets, sandbox_net::dialog::Snapshot::default());
+        self.fireworks.clear();
+        self.sky.clear();
         if let Some(audio) = &mut self.audio {
             audio.reset_combat();
         }

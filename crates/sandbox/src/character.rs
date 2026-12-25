@@ -25,6 +25,8 @@ pub struct Character {
     pub parts: Vec<Part>,
     pub particles: Vec<crate::weapon_effects::ParticleEffect>,
     pub weapons: Vec<WeaponBinding>,
+    /// Action effects of the equipped weapons.
+    pub flashes: Vec<flashes::Flash>,
     actions: Vec<C3Document>,
     intervals: [f32; Action::ALL.len()],
     pub body_id: u32,
@@ -40,6 +42,8 @@ pub struct Character {
     /// fall. Native 0x4be685 tests bit 0 of record+0x18; that this key is the field is a
     /// hypothesis (the loader's key names are not strings in the executable).
     pub plain_death: bool,
+    /// Monster.dat `BodyType`; shifts the native weapon-impact key.
+    pub body_type: u32,
     flight: flight::Controls,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +284,7 @@ fn step_frame(progress: f32, count: u32) -> f32 {
 
 mod animation;
 mod assembly;
+pub mod flashes;
 mod flight;
 mod loading;
 #[cfg(test)]

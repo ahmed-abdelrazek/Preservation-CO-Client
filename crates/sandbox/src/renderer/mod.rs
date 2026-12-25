@@ -234,6 +234,9 @@ pub struct Renderer {
     hero_name_color: [u8; 3],
     pub hero_power: Option<u32>,
     picking: PickingState,
+    /// Weapon action effects playing on the local player and on other roles.
+    hero_flashes: crate::character::flashes::Playing,
+    flashes: HashMap<u32, crate::character::flashes::Playing>,
     world_cursor: Option<[f32; 2]>,
     pub minimap_visible: bool,
     pub minimap_region: Option<String>,
@@ -246,7 +249,10 @@ pub struct Renderer {
     speech_last: u64,
     hud_pigeon: Option<(std::time::Instant, [f32; 2])>,
     pub revive_started: Option<std::time::Instant>,
-    pub weather: Option<sandbox_net::packet::Weather>,
+    /// The latest weather frame, and the art it draws from.
+    pub weather: Vec<crate::weather::Shape>,
+    weather_art: Option<crate::weather::Art>,
+    pub fireworks: Vec<crate::fireworks::Sprite>,
     xp_pop: Option<(u32, std::time::Instant)>,
     stream: Option<crate::texture_stream::Stream>,
     warming: bool,

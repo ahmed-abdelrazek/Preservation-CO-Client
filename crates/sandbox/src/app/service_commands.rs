@@ -76,6 +76,8 @@ impl App {
         if let Err(error) = result {
             self.front.notice = Some(error.to_string());
             self.front.edited();
+        } else {
+            self.cue(audio::Ui::Repair);
         }
     }
     pub(super) fn handle_improve(&mut self, equip: u32, material: u32, uplevel: bool) {
@@ -198,6 +200,13 @@ impl App {
         if let Err(e) = result {
             self.front.notice = Some(e.to_string());
             self.front.edited();
+        } else if sell {
+            self.cue(audio::Ui::Sell);
+        }
+    }
+    pub(super) fn cue(&mut self, cue: audio::Ui) {
+        if let Some(audio) = &mut self.audio {
+            audio.cue(cue);
         }
     }
     pub(super) fn handle_allocate(&mut self, revision: u64, points: [u8; 4]) {
@@ -231,7 +240,15 @@ impl App {
         if let Err(e) = result {
             self.front.notice = Some(e.to_string());
             self.front.edited();
-        } else if let (Some(item_kind), Some(audio)) = (item_kind, &mut self.audio) {
+            return;
+        }
+        match (kind, parameter) {
+            // Equipping into a garment slot (9) is silent natively.
+            (4, 1..=8) => self.cue(audio::Ui::Equip),
+            (6, _) => self.cue(audio::Ui::Unequip),
+            _ => {}
+        }
+        if let (Some(item_kind), Some(audio)) = (item_kind, &mut self.audio) {
             audio.play_item_use(item_kind);
         }
     }

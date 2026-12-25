@@ -51,15 +51,17 @@ fn pheasant_knockback_matches_recorded_landings() {
     scene.appearance_keys.insert(victim, name.clone());
     scene.models.insert(name, model);
 
-    // Sequence 3 checks the native six-cell rule. Sequence 9 isolates
-    // the effect of denying the final cell, a hypothesis for flight54.
+    // Sequence 3 is flight54: the map leaves all six cells open, but the NPC
+    // TheBeasts at (81,81) closes the sixth, so the original rests one short.
     // Captures 5 and 7 have the same severity. Facing selects the
     // diagonal, and the wall cuts the forward flight short at (43,62).
     assert!(!open([42, 61]));
     assert!(open([80, 82]));
+    let beasts = npc(81, 81, 2, 8150);
+    assert!(crate::npc::closes_cell(&beasts, [80, 82]));
     for (sequence, attacker, origin, facing, damage, flight, landing) in [
         (1, [75., 70.], [74, 70], 6, 80, Flight::Back, [68., 70.]),
-        (3, [73., 75.], [74, 76], 3, 80, Flight::Back, [80., 82.]),
+        (3, [73., 75.], [74, 76], 3, 80, Flight::Back, [79., 81.]),
         (5, [75., 70.], [74, 70], 7, 19_800, Flight::Back, [66., 62.]),
         (
             7,
@@ -70,7 +72,6 @@ fn pheasant_knockback_matches_recorded_landings() {
             Flight::Forward,
             [43., 62.],
         ),
-        (9, [73., 75.], [74, 76], 3, 80, Flight::Back, [79., 81.]),
     ] {
         actor.position = origin;
         actor.facing = facing;
@@ -82,7 +83,7 @@ fn pheasant_knockback_matches_recorded_landings() {
             .events
             .push(event_at(sequence + 1, interaction(hero, victim, 14, 0)));
         scene.intake_deaths(attacker, 0, &|tile| {
-            open(tile) && !(sequence == 9 && tile == [80, 82])
+            open(tile) && !crate::npc::closes_cell(&beasts, tile)
         });
         let fall = scene.death_actions(victim);
         assert_eq!(fall.delay, 0.3);
@@ -102,10 +103,9 @@ fn pheasant_knockback_matches_recorded_landings() {
         // Negative offsets use the native double truncation, not round().
         let offsets = match sequence {
             1 => [[-3, -1], [-28, -13], [-76, -37], [-116, -58], [-172, -85]],
-            3 => [[0, 4], [0, 29], [0, 77], [0, 117], [0, 173]],
+            3 => [[0, 3], [0, 24], [0, 64], [0, 98], [0, 144]],
             5 => [[0, -4], [0, -37], [0, -101], [0, -155], [0, -229]],
             7 => [[0, 0], [0, -9], [0, -25], [0, -38], [0, -57]],
-            9 => [[0, 3], [0, 24], [0, 64], [0, 98], [0, 144]],
             _ => unreachable!(),
         };
         for (ms, expected) in [570, 612, 774, 977, 1248].into_iter().zip(offsets) {
@@ -120,8 +120,8 @@ fn pheasant_knockback_matches_recorded_landings() {
         }
         assert_eq!(sample(1652).action, Action::FlightAir(flight));
         if sequence == 3 {
-            // Compare the left wing relative to the shadow, independently of
-            // the disputed landing tile. See the flight54 measurements.
+            // Compare the left wing relative to the shadow. See the flight54
+            // measurements.
             for (frame, left, height) in [
                 (27, -41., 4.5),
                 (28, -41., 18.6),
@@ -152,6 +152,49 @@ fn pheasant_knockback_matches_recorded_landings() {
             assert_eq!(corpse.position, landing);
         }
         assert_eq!(actor.position, origin);
+    }
+}
+
+fn npc(x: u16, y: u16, kind: u16, lookface: u16) -> sandbox_net::packet::NpcInfo {
+    let mut raw = vec![0; 20];
+    raw[..4].copy_from_slice(&[20, 0, 0xee, 7]);
+    raw[4..8].copy_from_slice(&819u32.to_le_bytes());
+    raw[8..10].copy_from_slice(&x.to_le_bytes());
+    raw[10..12].copy_from_slice(&y.to_le_bytes());
+    raw[12..14].copy_from_slice(&lookface.to_le_bytes());
+    raw[14..16].copy_from_slice(&kind.to_le_bytes());
+    sandbox_net::packet::NpcInfo::decode(&raw).unwrap()
+}
+
+#[test]
+fn npcs_close_the_cells_the_original_marks() {
+    let closed = |kind, lookface| {
+        let n = npc(10, 10, kind, lookface);
+        let mut cells = Vec::new();
+        for y in 8..=12 {
+            for x in 8..=12 {
+                if crate::npc::closes_cell(&n, [x, y]) {
+                    cells.push([x - 10, y - 10]);
+                }
+            }
+        }
+        cells
+    };
+    for kind in [1, 2, 7, 10, 29] {
+        assert_eq!(closed(kind, 0).len(), 9, "{kind}");
+    }
+    for kind in [9, 15, 16, 21, 23] {
+        assert_eq!(closed(kind, 0), [[0, 0]], "{kind}");
+    }
+    // Booths turn with their facing, the last digit of the lookface.
+    assert_eq!(closed(14, 4060), [[-1, 0], [0, 0], [1, 0]]);
+    assert_eq!(closed(14, 4066), [[0, -1], [0, 0], [0, 1]]);
+    for odd in [4061, 4067] {
+        assert_eq!(closed(14, odd), [[0, -1], [-1, 0], [0, 0], [1, 0], [0, 1]]);
+    }
+    // Gates and other types leave the map alone.
+    for kind in [0, 8, 11, 17, 25, 26] {
+        assert!(closed(kind, 0).is_empty(), "{kind}");
     }
 }
 

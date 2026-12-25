@@ -62,6 +62,8 @@ struct App {
     appearance_job:
         Option<std::thread::JoinHandle<std::result::Result<online_world::Appearance, String>>>,
     world_ui: world_ui::View,
+    #[cfg(unix)]
+    clipboard: crate::clipboard::Worker,
     warmup_check: Option<warmup_check::Check>,
     front: frontend::Frontend,
     front_view: frontend_view::View,

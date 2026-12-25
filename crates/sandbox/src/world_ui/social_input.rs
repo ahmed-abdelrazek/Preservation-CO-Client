@@ -1,7 +1,29 @@
 use super::{social_panels::SocialTextField, *};
 use crate::enums::world_ui::TargetPick;
 
+#[cfg(unix)]
+#[derive(PartialEq, Eq)]
+pub(crate) struct EditTarget(SocialTextField, String, super::text_edit::EditCursor);
+
 impl View {
+    #[cfg(unix)]
+    pub(crate) fn edit_target(&self) -> Option<EditTarget> {
+        let ui = &self.social_ui;
+        let field = ui.active_input?;
+        let (text, cursor) = match field {
+            SocialTextField::Chat => (&ui.chat_input, ui.chat_cursor),
+            SocialTextField::Recipient => (&ui.chat_recipient, ui.recipient_cursor),
+            _ => return None,
+        };
+        Some(EditTarget(field, text.clone(), cursor))
+    }
+
+    pub(crate) fn finish_cut(&mut self, copied: bool) {
+        if copied {
+            self.handle_edit_cut();
+        }
+    }
+
     pub(super) fn toggle_panel(&mut self, panel: Panel) {
         self.panel = if self.panel == Some(panel) {
             None

@@ -1386,6 +1386,12 @@ established the following HUD and panel parity fixes:
   clicking outside an edit control clears text focus, and both `Chat` and `Recipient` fields
   support caret movement (`Left`/`Right`/`Home`/`End`), `Delete`, `Shift+Arrow` selection,
   mouse click/drag selection, and `Ctrl+C`/`Ctrl+V`/`Ctrl+X`/`Ctrl+A`.
+  Clipboard access is local to the client. A cut removes text only after
+  successful copying. Windows uses the game window as owner for writes and
+  checks the allocation size and UTF-16 terminator on reads. Linux runs
+  wl-clipboard, xclip or xsel on a worker with a one-second deadline and
+  a 32 KiB read limit. If no helper is installed, the worker keeps an
+  in-game clipboard. Delayed edits require the same field, text and selection.
 - **Center GM notices (`Conquer.exe` `0x4d3bc3` → `0x47c9cd`/`0x47d43b`/`0x47c29f`/`0x47ac60`/`0x47dc9a`/`0x47b563`; `MsgServer.exe` `0x45877c`)**:
   Channel `2011` (`0x7db`, `_TXTATR_GM`) uses a dedicated single-slot center queue outside
   bottom-left chat history, expires after `15 s`, wraps at `x = 100` (width `912` on `1024px`)

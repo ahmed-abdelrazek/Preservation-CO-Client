@@ -210,7 +210,10 @@ fn footer_chat_and_recipient_support_caret_selection_clipboard_and_focus_clear()
         assert!(view.handle_edit_delete());
         assert!(view.handle_edit_select_all());
         let expected = "ello woRLd";
-        assert_eq!(view.handle_edit_cut().as_deref(), Some(expected));
+        view.finish_cut(false);
+        assert_eq!(view.handle_edit_copy().as_deref(), Some(expected));
+        view.finish_cut(true);
+        assert_eq!(view.handle_edit_copy(), None);
         assert!(view.handle_edit_paste("abc"));
         let value = if field == SocialTextField::Chat {
             &view.social_ui.chat_input

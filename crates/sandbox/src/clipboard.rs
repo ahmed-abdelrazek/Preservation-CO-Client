@@ -6,7 +6,8 @@ mod imp {
 
     const CF_UNICODETEXT: u32 = 13;
     const GMEM_MOVEABLE: u32 = 0x0002;
-    const MAX_CHARS: usize = 8192;
+    use super::{MAX_CHARS, decode_text};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -20,6 +21,7 @@ mod imp {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalSize(mem: *mut c_void) -> usize;
         fn GlobalLock(mem: *mut c_void) -> *mut c_void;
         fn GlobalUnlock(mem: *mut c_void) -> i32;
         fn GlobalFree(mem: *mut c_void) -> *mut c_void;
@@ -44,112 +46,98 @@ mod imp {
             if handle.is_null() {
                 return None;
             }
+            let size = GlobalSize(handle);
+            if size < 2 || !size.is_multiple_of(2) {
+                return None;
+            }
             let ptr = GlobalLock(handle) as *const u16;
             if ptr.is_null() {
                 return None;
             }
-            let mut len = 0;
-            while len < MAX_CHARS && *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let slice = std::slice::from_raw_parts(ptr, len);
-            let text = String::from_utf16_lossy(slice);
+            // GlobalLock keeps this allocation stable until GlobalUnlock.
+            let text = decode_text(ptr, size / 2);
             GlobalUnlock(handle);
-            Some(text)
+            text
         }
     }
 
-    pub fn set_text(text: &str) {
-        let mut utf16: Vec<u16> = text.encode_utf16().take(MAX_CHARS).collect();
+    pub fn set_text(window: &winit::window::Window, text: &str) -> bool {
+        let Ok(handle) = window.window_handle() else {
+            return false;
+        };
+        let RawWindowHandle::Win32(owner) = handle.as_raw() else {
+            return false;
+        };
+        let mut utf16: Vec<u16> = text.encode_utf16().take(MAX_CHARS + 1).collect();
+        if utf16.len() > MAX_CHARS || utf16.contains(&0) {
+            return false;
+        }
         utf16.push(0);
         let bytes = utf16.len() * std::mem::size_of::<u16>();
         unsafe {
-            if OpenClipboard(std::ptr::null_mut()) == 0 {
-                return;
+            if OpenClipboard(owner.hwnd.get() as *mut c_void) == 0 {
+                return false;
             }
             let _guard = ClipboardGuard;
-            if EmptyClipboard() == 0 {
-                return;
-            }
             let mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
             if mem.is_null() {
-                return;
+                return false;
             }
             let dst = GlobalLock(mem) as *mut u16;
             if dst.is_null() {
                 GlobalFree(mem);
-                return;
+                return false;
             }
             std::ptr::copy_nonoverlapping(utf16.as_ptr(), dst, utf16.len());
             GlobalUnlock(mem);
-            if SetClipboardData(CF_UNICODETEXT, mem).is_null() {
+            // Only a successful SetClipboardData transfers ownership.
+            if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, mem).is_null() {
                 GlobalFree(mem);
+                return false;
             }
+            true
         }
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-mod imp {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-    use std::sync::{Mutex, OnceLock};
+#[cfg(any(windows, test))]
+const MAX_CHARS: usize = 8192;
 
-    const MAX_BYTES: usize = 32 * 1024;
-    static FALLBACK: OnceLock<Mutex<String>> = OnceLock::new();
-
-    fn fallback() -> &'static Mutex<String> {
-        FALLBACK.get_or_init(|| Mutex::new(String::new()))
-    }
-
-    pub fn get_text() -> Option<String> {
-        for (cmd, args) in [
-            ("wl-paste", &["--no-newline"][..]),
-            ("xclip", &["-selection", "clipboard", "-o"][..]),
-            ("xsel", &["--clipboard", "--output"][..]),
-        ] {
-            if let Ok(output) = Command::new(cmd).args(args).output()
-                && output.status.success()
-                && output.stdout.len() <= MAX_BYTES
-                && let Ok(text) = String::from_utf8(output.stdout)
-            {
-                return Some(text);
-            }
-        }
-        fallback().lock().ok().map(|s| s.clone())
-    }
-
-    pub fn set_text(text: &str) {
-        if let Ok(mut guard) = fallback().lock() {
-            *guard = text.to_owned();
-        }
-        for (cmd, args) in [
-            ("wl-copy", &[][..]),
-            ("xclip", &["-selection", "clipboard"][..]),
-            ("xsel", &["--clipboard", "--input"][..]),
-        ] {
-            if let Ok(mut child) = Command::new(cmd)
-                .args(args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(text.as_bytes());
-                }
-                if child.wait().is_ok_and(|status| status.success()) {
-                    return;
-                }
-            }
+#[cfg(any(windows, test))]
+// Safety: ptr must be readable for units UTF-16 code units or up to the first NUL.
+unsafe fn decode_text(ptr: *const u16, units: usize) -> Option<String> {
+    for i in 0..units.min(MAX_CHARS + 1) {
+        if unsafe { *ptr.add(i) } == 0 {
+            return String::from_utf16(unsafe { std::slice::from_raw_parts(ptr, i) }).ok();
         }
     }
+    None
 }
 
-pub fn get_text() -> Option<String> {
-    imp::get_text()
+#[test]
+fn clipboard_requires_bounded_terminated_utf16() {
+    let decode = |s: &[u16]| unsafe { decode_text(s.as_ptr(), s.len()) };
+    assert_eq!(decode(&[]), None);
+    assert_eq!(decode(&[65]), None);
+    assert_eq!(decode(&[0xd800, 0]), None);
+    assert_eq!(decode(&[65, 0, 66]).as_deref(), Some("A"));
+    let mut full = vec![65; MAX_CHARS];
+    full.push(0);
+    assert_eq!(decode(&full).unwrap().len(), MAX_CHARS);
+    full.insert(0, 65);
+    assert_eq!(decode(&full), None);
 }
 
-pub fn set_text(text: &str) {
-    imp::set_text(text);
+#[cfg(windows)]
+pub use imp::{get_text, set_text};
+
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+pub use unix::Worker;
+
+pub enum Action {
+    Copy,
+    Cut,
+    Paste,
 }

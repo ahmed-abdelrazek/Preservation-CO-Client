@@ -2,6 +2,32 @@ use super::events::hotbar_key_index;
 use super::*;
 
 impl App {
+    fn clipboard_action(&mut self, action: crate::clipboard::Action) {
+        #[cfg(windows)]
+        {
+            use crate::clipboard::{Action, get_text, set_text};
+            match action {
+                Action::Copy | Action::Cut => {
+                    if let (Some(window), Some(text)) =
+                        (&self.window, self.world_ui.handle_edit_copy())
+                    {
+                        let copied = set_text(window, &text);
+                        if matches!(action, Action::Cut) {
+                            self.world_ui.finish_cut(copied);
+                        }
+                    }
+                }
+                Action::Paste => {
+                    if let Some(text) = get_text().filter(|text| !text.is_empty()) {
+                        self.world_ui.handle_edit_paste(&text);
+                    }
+                }
+            }
+        }
+        #[cfg(unix)]
+        self.clipboard.request(&self.world_ui, action);
+    }
+
     pub(super) fn key_pressed(
         &mut self,
         event: winit::event::KeyEvent,
@@ -128,21 +154,9 @@ impl App {
             if ctrl && let PhysicalKey::Code(code) = event.physical_key {
                 if !event.repeat {
                     match code {
-                        KeyCode::KeyC => {
-                            if let Some(text) = self.world_ui.handle_edit_copy() {
-                                crate::clipboard::set_text(&text);
-                            }
-                        }
-                        KeyCode::KeyX => {
-                            if let Some(text) = self.world_ui.handle_edit_cut() {
-                                crate::clipboard::set_text(&text);
-                            }
-                        }
-                        KeyCode::KeyV => {
-                            if let Some(text) = crate::clipboard::get_text() {
-                                self.world_ui.handle_edit_paste(&text);
-                            }
-                        }
+                        KeyCode::KeyC => self.clipboard_action(crate::clipboard::Action::Copy),
+                        KeyCode::KeyX => self.clipboard_action(crate::clipboard::Action::Cut),
+                        KeyCode::KeyV => self.clipboard_action(crate::clipboard::Action::Paste),
                         KeyCode::KeyA => {
                             self.world_ui.handle_edit_select_all();
                         }

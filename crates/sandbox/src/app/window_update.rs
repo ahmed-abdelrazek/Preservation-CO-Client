@@ -2,6 +2,15 @@ use super::*;
 impl App {
     pub(super) fn update_window(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_network();
+        #[cfg(unix)]
+        self.clipboard.poll(
+            &mut self.world_ui,
+            self.focused
+                && self.world_ready
+                && self.front.page == frontend::Page::World
+                && !self.front.has_modal()
+                && !self.npc_dialog.input_focused,
+        );
         self.update_status();
         self.npcs.furniture.preview = None;
         self.npcs.furniture.requested = None;

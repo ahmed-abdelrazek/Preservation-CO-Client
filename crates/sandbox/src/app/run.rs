@@ -402,6 +402,8 @@ pub(crate) fn run() -> Result<()> {
         human_look: None,
         appearance_revision: None,
         appearance_job: None,
+        #[cfg(unix)]
+        clipboard: Default::default(),
         world_ui: match captured_ui {
             Some(view) => view,
             None => world_ui::View::load(&mut assets, ui_root.join("settings.json"))?,

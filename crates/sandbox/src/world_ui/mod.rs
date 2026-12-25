@@ -440,6 +440,8 @@ mod partner_panel;
 #[cfg(feature = "dev-checks")]
 mod social_checks;
 mod social_input;
+#[cfg(unix)]
+pub(crate) use social_input::EditTarget;
 mod social_overlays;
 mod social_panels;
 mod team_panel;

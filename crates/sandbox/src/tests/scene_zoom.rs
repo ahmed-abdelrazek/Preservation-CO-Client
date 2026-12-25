@@ -51,12 +51,12 @@ fn wheel_limits_fractional_input_and_return_to_original() {
     let mut zoom = SceneZoom::default();
     assert_eq!(zoom.factor(), 1.0);
     zoom.scroll(0.5);
-    assert_eq!(zoom.factor(), 1.05);
+    assert_eq!(zoom.factor(), 1.0625);
     zoom.scroll(100.0);
-    assert_eq!(zoom.factor(), 2.5);
+    assert_eq!(zoom.factor(), 2.0);
     zoom.scroll(f32::NAN);
     zoom.scroll(f32::INFINITY);
-    assert_eq!(zoom.factor(), 2.5);
+    assert_eq!(zoom.factor(), 2.0);
     zoom.scroll(-100.0);
     assert_eq!(zoom.factor(), 1.0);
 }
@@ -82,7 +82,7 @@ fn inverse_preserves_world_targets_and_center_at_each_viewport() {
 #[test]
 fn clamped_camera_keeps_the_off_center_player_as_zoom_anchor() {
     let mut zoom = SceneZoom::default();
-    zoom.scroll(15.);
+    zoom.scroll(8.);
     let anchor = [40., 710.];
     let original = [240., 510.];
     let displayed =
@@ -99,7 +99,7 @@ fn displayed_camera_picks_the_same_world_point_during_shake_and_pending_zoom() {
         for shift in [[-8., 0.], [8., 0.], [0., -8.], [0., 8.]] {
             let camera = [base[0] + shift[0], base[1] + shift[1]];
             let anchor = [hero[0] - camera[0], hero[1] - camera[1]];
-            for steps in [0., 4.5, 15.] {
+            for steps in [0., 4.5, 8.] {
                 let mut zoom = SceneZoom::default();
                 zoom.scroll(steps);
                 let displayed = PresentedView {
@@ -113,7 +113,7 @@ fn displayed_camera_picks_the_same_world_point_during_shake_and_pending_zoom() {
                     anchor[0] + 32. * zoom.factor(),
                     anchor[1] - 16. * zoom.factor(),
                 ];
-                zoom.scroll(if steps == 0. { 15. } else { -steps });
+                zoom.scroll(if steps == 0. { 8. } else { -steps });
                 assert_ne!(zoom.factor(), displayed.zoom.factor());
                 assert_eq!(displayed.map_point(anchor), hero);
                 assert_eq!(displayed.map_point(point), [hero[0] + 32., hero[1] - 16.]);

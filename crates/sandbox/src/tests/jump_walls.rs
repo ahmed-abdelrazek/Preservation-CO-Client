@@ -272,3 +272,27 @@ fn corners_gates_and_low_obstacles_have_distinct_jump_rules() {
     assert_eq!(network_jump(&map, [165, 214], [169, 214]), Ok([169, 214]));
     assert_eq!(network_jump(&map, [168, 214], [166, 214]), Err(BAD_LANDING));
 }
+
+#[test]
+fn mystical_castle_stairs_allow_relative_200_unit_climbs_at_high_elevation() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/GameMap.dat").exists() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let map = Map::load(&mut assets, 1001).unwrap();
+    for (start, end) in [
+        ([296, 201], [286, 198]),
+        ([286, 198], [296, 201]),
+        ([277, 196], [273, 184]),
+        ([273, 184], [277, 196]),
+    ] {
+        assert_eq!(
+            network_jump(&map, start.map(|v| v as u16), end),
+            Ok(end.map(|v| v as u16)),
+            "{start:?} -> {end:?}"
+        );
+    }
+    // Crossing the elev=5000 cliff wall is still rejected as too high.
+    assert_eq!(network_jump(&map, [276, 185], [278, 183]), Err(TOO_HIGH));
+}

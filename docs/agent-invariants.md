@@ -377,8 +377,8 @@ Primary docs: [frontend-preview.md](frontend-preview.md), [login-ui-reference.md
   layout, input and quads use logical units (`physical / scale`); never use
   `inner_size()` or `config.width/height` as layout/input units; convert
   scissors once with `scaled_scissor`. Scene wheel zoom is presentation-only,
-  centered on the player's ground position, clamped 100–250% (10 pp/notch);
-  invert zoom for movement picking, leave HUD/minimap/dialogs unscaled, and
+  centered on the player's ground position and clamped to 100–200% (12.5 pp/notch).
+  Invert zoom for movement picking, leave HUD/minimap/dialogs unscaled, and
   block wheel changes in modals, frontend pages, and unfocused windows.
 - **Audio & EXE icon**: world music uses `MusicRegion.ini` and a bounded decode
   worker sharing the output mixer and Music setting; frontend audio uses

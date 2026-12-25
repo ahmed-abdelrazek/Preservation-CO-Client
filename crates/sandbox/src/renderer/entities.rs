@@ -199,7 +199,7 @@ impl Renderer {
         assets: &mut Assets,
         scene: Scene<'_>,
         objects: &mut Vec<WorldObject>,
-        overlays: &mut Vec<Draw>,
+        ground_labels: &mut Vec<(textures::TextureId, [f32; 2])>,
     ) -> Vec<GroundPick> {
         let mut picks = Vec::new();
         let camera = self.camera(scene.map, scene.player.position);
@@ -262,17 +262,13 @@ impl Renderer {
                     self.labels.ground.insert(item.identity, name);
                 }
                 if let Some(texture) = self.textures.id(&texture) {
-                    let vertices =
-                        self.push_quad([p[0] - 128.0, p[1] - 35.0], [256.0, 18.0], viewport);
-                    overlays.push(Draw {
-                        texture,
-                        vertices,
-                        depth_test: false,
-                        depth_write: false,
-                        depth_group: 0,
-                        scissor: None,
-                        blend: Blend::Alpha,
-                    });
+                    // Conquer.exe 0x493a94 projects the item center and draws its
+                    // ground name unscaled (`ShowStringEx`) after zoom.
+                    let zoom = self.zoom.factor();
+                    let anchor = clip(self.zoom_anchor, 0.0, viewport);
+                    let gx = (anchor[0] + (p[0] - anchor[0]) * zoom - 128.0).round();
+                    let gy = (anchor[1] + ((p[1] - 35.0) - anchor[1]) * zoom).round();
+                    ground_labels.push((texture, [gx, gy]));
                 }
             }
         }

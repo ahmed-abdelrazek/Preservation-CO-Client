@@ -64,18 +64,22 @@ The planner and worker use the same integer check before sending 1010/133.
 MsgServer.exe 0x45d64a case 0x85 independently checks timestamp and distance
 below 19 before applying the server position.
 
-The height check at 0x4a81bf precedes the access and role checks. The rewrite
-retains the [conservative wall and gate checks](dec17-gates-trials.md#jumps-over-walls-on-any-map)
-and notice 100022. An unsuitable landing now returns 100023 without moving
+The height check at `0x4a81bf` (`CHero::CheckJumpHeight`) checks `highest_alt - start_alt <= 200`
+using `CHero::m_nMaxJumpHeight` (`+0x1df0`, initialized to `200` at `0x4a55d2` and `0x4a5dae`).
+The rewrite uses this relative `200`-unit limit (`MAX_JUMP_HEIGHT`) rather than an absolute
+elevation cap, so high-elevation stairs and platforms in maps like `AncientMaze` (`1001`,
+`d_antre01.DMap`, `elev = 1520..1862`) remain jumpable while `220+` castle walls stay blocked,
+returning `100022` on violation. An unsuitable landing now returns 100023 without moving
 to a shorter destination. Online, 0x4c964c supplies the role at the clicked
 tile and 0x4a64f3 allows the dead flag 0x20. Rust also recognizes a received
 death motion before the status update. The check uses the latest visible
 actor positions. Occupancy can change before the server receives a request.
 
 In the world, scroll up to magnify the scene around the character and scroll
-down to return to the original 100% view. Each wheel notch adds 10 percentage
-points, up to 250%; fractional touchpad input is supported. Zoom never goes
-below 100%. The title displays the current percentage. The HUD, minimap, cursor
+down to return to the original 100% view. Per `Conquer.exe` `0x479435`
+(`CMyShellDlg::OnMouseWheel`) and `0x4823dc`, each wheel notch adds 12.5
+percentage points (`32 / 256`), up to 200% (`512 / 256`); fractional touchpad
+input is supported. Zoom never goes below 100%. The title displays the current percentage. The HUD, minimap, cursor
 and dialogs keep their normal sizes. Walk/run and jump targets use the inverse
 zoom transform; simulation speed and animation timing are unchanged. Wheel
 zoom is inactive on frontend pages, while unfocused or while a modal is open.

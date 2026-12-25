@@ -556,7 +556,8 @@ impl Renderer {
         // Magnify only the scene around the player's ground position. HUD,
         // minimap, cursors and dialogs below remain in window coordinates.
         let terrain_picks = self.draw_furniture(assets, &scene, time, &mut world_objects);
-        let ground_picks = self.draw_ground(assets, scene, &mut world_objects, &mut world_overlays);
+        let mut ground_labels = Vec::new();
+        let ground_picks = self.draw_ground(assets, scene, &mut world_objects, &mut ground_labels);
         let npc_picks = self.draw_npcs(
             assets,
             scene,
@@ -591,6 +592,18 @@ impl Renderer {
         }
         draws.extend(world_overlays);
         self.zoom_since(0);
+        for (texture, origin) in ground_labels {
+            let vertices = self.push_quad(origin, [256.0, 18.0], viewport);
+            draws.push(Draw {
+                texture,
+                vertices,
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+        }
         self.draw_interface(assets, scene, time, overlay, ground, &mut draws)?;
         if let Some(stream) = self.stream.as_mut() {
             let mut remaining = 8;

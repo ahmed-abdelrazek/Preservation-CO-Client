@@ -2,8 +2,8 @@
 use sandbox_net::movement::StepTiming;
 use std::f32::consts::PI;
 
-pub const MAX_JUMP_CLIMB: i32 = 120;
-pub const MAX_JUMP_RISE: i32 = 210;
+// Conquer.exe 0x4a55d2 / 0x4a5dae / 0x4a81bf: CHero::m_nMaxJumpHeight (+0x1df0) = 200.
+pub const MAX_JUMP_HEIGHT: i32 = 200;
 
 #[derive(Clone, Copy, Debug)]
 pub struct JumpClip {

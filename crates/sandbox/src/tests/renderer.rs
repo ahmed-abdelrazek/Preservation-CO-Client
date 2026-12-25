@@ -13,6 +13,9 @@ fn creature_nameplates_keep_sharp_health_bars_when_magnified() {
         "@label",
         "@label-hover",
         "@build",
+        "@ground-name/42",
+        "data/MapItemIcon/1000000.dds",
+        "data/map/puzzle/tile.dds",
     ] {
         assert!(use_nearest_sampler(key), "{key}");
     }
@@ -21,6 +24,7 @@ fn creature_nameplates_keep_sharp_health_bars_when_magnified() {
         "@actor-label/",
         "@actor-label/12x",
         "@npc-label/415153",
+        "c3/texture/001.dds",
     ] {
         assert!(!use_nearest_sampler(key), "{key}");
     }

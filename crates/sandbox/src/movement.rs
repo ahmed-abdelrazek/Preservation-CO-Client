@@ -421,15 +421,13 @@ fn jump_landing(map: &Map, start: [i32; 2], to: [i32; 2]) -> Result<[i32; 2], &'
     let landing = cell(to);
     let height = landing.map_or(from, |c| i32::from(c.elevation));
     let lower = from.min(height);
-    if height - from > MAX_JUMP_CLIMB
+    if height - from > MAX_JUMP_HEIGHT
         || sandbox_net::pathing::crosses_tiles(start, to, |p| {
             map.gates.blocks(p)
                 || cell(p).is_some_and(|c| {
                     let elevation = i32::from(c.elevation);
-                    elevation > from + MAX_JUMP_RISE
-                        || (c.access != 0
-                            && elevation > lower
-                            && (elevation > MAX_JUMP_RISE || elevation - lower > MAX_JUMP_CLIMB))
+                    elevation > from + MAX_JUMP_HEIGHT
+                        || (c.access != 0 && elevation > lower + MAX_JUMP_HEIGHT)
                 })
         })
     {

@@ -29,12 +29,14 @@ impl PresentedView {
 impl SceneZoom {
     pub fn scroll(&mut self, lines: f32) {
         if lines.is_finite() {
-            self.steps = (self.steps + lines).clamp(0.0, 15.0);
+            // Conquer.exe 0x479435 scales [esi+0x90110] between 256 (100%) and
+            // 512 (200%) in steps of 32 (12.5%).
+            self.steps = (self.steps + lines).clamp(0.0, 8.0);
         }
     }
 
     pub fn factor(&self) -> f32 {
-        1.0 + self.steps * 0.1
+        1.0 + self.steps * 0.125
     }
 
     pub fn unzoom_about(&self, point: [f32; 2], anchor: [f32; 2]) -> [f32; 2] {

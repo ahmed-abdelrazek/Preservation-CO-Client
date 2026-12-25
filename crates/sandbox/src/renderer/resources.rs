@@ -4,9 +4,17 @@ const PERIODIC_TRIM_AGE: u64 = 1800;
 const PERIODIC_TRIM_MIN_BYTES: u64 = 192 * 1024 * 1024;
 
 pub(super) fn use_nearest_sampler(path: &str) -> bool {
-    // Creature nameplates include a four-pixel HP track. Linear filtering
-    // blends its edges into the ground when scene zoom magnifies the quad.
+    // Creature nameplates include a four-pixel HP track, and 2D ground
+    // sprites/tiles/labels match Conquer.exe POINT filtering (`Sprite_Prepare` /
+    // `Font_Prepare` in `C3_CORE_DLL.dll`) so scene zoom stays crisp.
     matches!(path, "@label" | "@label-hover" | "@build")
+        || path.starts_with("@ground-name/")
+        || path
+            .get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case("data/map/"))
+        || path
+            .get(..17)
+            .is_some_and(|p| p.eq_ignore_ascii_case("data/mapitemicon/"))
         || path
             .strip_prefix("@actor-label/")
             .and_then(|id| id.parse::<u32>().ok())

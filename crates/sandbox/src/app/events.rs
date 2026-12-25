@@ -10,11 +10,7 @@ impl ApplicationHandler for App {
                 event_loop.create_window(
                     Window::default_attributes()
                         .with_window_icon(icon)
-                        .with_title(if self.front.online {
-                            "Conquer 5065 | Online | FPS: -- | Frame: -- ms"
-                        } else {
-                            "Conquer 5065 | Offline preview | FPS: -- | Frame: -- ms"
-                        })
+                        .with_title(super::redraw::initial_title(self.front.online))
                         .with_inner_size(winit::dpi::LogicalSize::new(1366.0, 768.0))
                         .with_min_inner_size(winit::dpi::LogicalSize::new(640.0, 480.0)),
                 )?,

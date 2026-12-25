@@ -107,10 +107,11 @@ at login, follows Back during creation, and opens the in-game exit panel in the
 world. An existing modal or account dropdown is dismissed first. Held Escape
 does not repeatedly toggle dialogs or confirm exit.
 
-The bracketed name at the top of the world and in its window title comes from
-the selected Server.dat server's display name. Returning to login and choosing
-another server updates both labels on the next world entry. Banner rasterization
-is cached by server name. This displays the local selection, not a live connection.
+The bracketed name at the top of the world comes from the selected Server.dat
+server's display name (omitted from the window title). Returning to login and
+choosing another server updates the banner on the next world entry. Banner
+rasterization is cached by server name. This displays the local selection, not
+a live connection.
 
 Groups, server order, names, endpoints and artwork paths are parsed dynamically
 from assets/5065/Server.dat. Larger catalogs paginate; empty groups are retained.

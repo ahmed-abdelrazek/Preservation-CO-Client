@@ -295,21 +295,90 @@ impl App {
                 } else {
                     "-- ms".to_owned()
                 };
-                window.set_title(&format!(
-                            "Conquer 5065 | {} | [{server}] | {} | {} | Zoom: {:.0}% | FPS: {:.1} | Frame: {frame_time} | Cap: {}",
-                            if self.front.online {"Online"} else {"Offline preview"},
-                            self.character.name,
-                            self.character.profession_name(),
-                            self.renderer.as_ref().map_or(100.0, |renderer| renderer.zoom_factor() * 100.0),
-                            frames / seconds,
-                            frames_config.limit().map_or_else(
-                                || if frames_config.vsync { "display" } else { "unlimited" }.to_owned(),
-                                |fps| fps.to_string()),
-                        ));
+                window.set_title(&world_title(
+                    self.front.online,
+                    &self.character.name,
+                    self.character.profession_name(),
+                    self.renderer
+                        .as_ref()
+                        .map_or(100.0, |renderer| renderer.zoom_factor() * 100.0),
+                    frames / seconds,
+                    &frame_time,
+                    &frames_config.limit().map_or_else(
+                        || {
+                            if frames_config.vsync {
+                                "display"
+                            } else {
+                                "unlimited"
+                            }
+                            .to_owned()
+                        },
+                        |fps| fps.to_string(),
+                    ),
+                ));
                 self.frame_stats.reset(sampled_at);
             }
         }
     }
+}
+
+pub(super) fn initial_title(online: bool) -> &'static str {
+    if online {
+        "Conquer 5065 | FPS: -- | Frame: -- ms"
+    } else {
+        "Conquer 5065 | Offline preview | FPS: -- | Frame: -- ms"
+    }
+}
+
+pub(super) fn frontend_title(online: bool, phase: &str, fps: f64, frame_ms: f64) -> String {
+    if online {
+        format!("Conquer 5065 | {phase} | FPS: {fps:.1} | Frame: {frame_ms:.2} ms")
+    } else {
+        format!(
+            "Conquer 5065 | Offline preview | {phase} | FPS: {fps:.1} | Frame: {frame_ms:.2} ms"
+        )
+    }
+}
+
+pub(super) fn world_title(
+    online: bool,
+    name: &str,
+    profession: &str,
+    zoom_pct: f32,
+    fps: f64,
+    frame_time: &str,
+    cap: &str,
+) -> String {
+    if online {
+        format!(
+            "Conquer 5065 | {name} | {profession} | Zoom: {zoom_pct:.0}% | FPS: {fps:.1} | Frame: {frame_time} | Cap: {cap}"
+        )
+    } else {
+        format!(
+            "Conquer 5065 | Offline preview | {name} | {profession} | Zoom: {zoom_pct:.0}% | FPS: {fps:.1} | Frame: {frame_time} | Cap: {cap}"
+        )
+    }
+}
+
+#[test]
+fn online_titlebar_omits_online_tag_and_server_name() {
+    assert_eq!(initial_title(true), "Conquer 5065 | FPS: -- | Frame: -- ms");
+    assert!(initial_title(false).contains("Offline preview"));
+
+    let front_online = frontend_title(true, "Login", 60.0, 16.67);
+    assert!(!front_online.contains("Online"));
+    assert!(front_online.contains("Login"));
+    assert!(frontend_title(false, "Login", 60.0, 16.67).contains("Offline preview"));
+
+    let world_online = world_title(true, "Hero", "Trojan", 100.0, 60.0, "16.67 ms", "display");
+    assert!(world_online.contains("Hero"));
+    assert!(world_online.contains("Trojan"));
+    assert!(!world_online.contains("Online"));
+    assert!(!world_online.contains('['));
+    assert!(
+        world_title(false, "Hero", "Trojan", 100.0, 60.0, "16.67 ms", "display")
+            .contains("Offline preview")
+    );
 }
 
 #[test]

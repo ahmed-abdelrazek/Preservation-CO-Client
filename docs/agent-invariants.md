@@ -211,9 +211,10 @@ Primary docs: [world-ui.md](world-ui.md), [actions-hotbar.md](actions-hotbar.md)
   `top+30`. Keep padded frames; upload once and animate separately on GPU
   without recomposing/uploading the HUD every animation frame. No local HP gains
   or consumption prediction.
-- **World banner & time**: world banner bracketed name and window title use the
-  selected `Server.dat` display name, not a fixed Preservation label or the
-  character name; cache by formatted content. Show native English status fields:
+- **World banner & time**: world banner bracketed name uses the selected
+  `Server.dat` display name, not a fixed Preservation label or the character
+  name; cache by formatted content. The window title omits the server name and
+  omits an `Online` tag (online is the default; offline shows `Offline preview`). Show native English status fields:
   selected server, worker-owned tile coordinates, matched `1009/27` RTT,
   measured presented FPS and `1033` server calendar with weekday/time (yellow
   italic 12px text). Missing ping/clock stays unknown; never substitute host

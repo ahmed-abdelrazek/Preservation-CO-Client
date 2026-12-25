@@ -122,16 +122,11 @@ impl App {
             };
             if let Some(window) = &self.window {
                 let frames = f64::from(self.frame_stats.count);
-                window.set_title(&format!(
-                    "Conquer 5065 | {} | {} | FPS: {:.1} | Frame: {:.2} ms",
-                    if self.front.online {
-                        "Online"
-                    } else {
-                        "Offline preview"
-                    },
+                window.set_title(&super::redraw::frontend_title(
+                    self.front.online,
                     phase,
                     frames / elapsed.as_secs_f64(),
-                    elapsed.as_secs_f64() * 1000.0 / frames.max(1.0)
+                    elapsed.as_secs_f64() * 1000.0 / frames.max(1.0),
                 ));
             }
             self.frame_stats.reset(Instant::now());

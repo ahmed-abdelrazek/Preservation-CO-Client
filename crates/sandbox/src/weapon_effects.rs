@@ -26,6 +26,7 @@ impl Blend {
 pub struct Timing {
     pub interval_ms: f32,
     pub blend: Blend,
+    pub projection_scale: f32,
 }
 #[derive(Clone)]
 pub struct ParticleEffect {
@@ -97,6 +98,13 @@ impl Catalog {
             return Err("Too many weapon effect layers".into());
         }
         let interval_ms = number("FrameInterval")?.clamp(5, 1000) as f32;
+        // Recording 014848: the full Trojan phoenix spans the authored
+        // width. Keep the smaller armor variant and weapon sockets unchanged.
+        let projection_scale = if track == usize::MAX && name == "warrior" {
+            1.0
+        } else {
+            0.75
+        };
         let mut parts = Vec::new();
         let mut particles = Vec::new();
         let mut ribbon_matrices = 0usize;
@@ -111,6 +119,11 @@ impl Catalog {
                 ("480009" | "480019", 2252, 3601, Blend::Alpha)
                 | ("440009" | "440019", 2242, 3601, Blend::Alpha) => Blend::Additive,
                 _ => blend,
+            };
+            let timing = Timing {
+                interval_ms,
+                blend,
+                projection_scale,
             };
             let doc = C3Document::parse(
                 &assets.read(
@@ -141,7 +154,7 @@ impl Catalog {
                     texture: texture.clone(),
                     local: Some(motion),
                     track,
-                    effect: Some(Timing { interval_ms, blend }),
+                    effect: Some(timing.clone()),
                 });
             }
             for system in doc.particles {
@@ -149,7 +162,7 @@ impl Catalog {
                     system,
                     texture: texture.clone(),
                     track,
-                    timing: Timing { interval_ms, blend },
+                    timing: timing.clone(),
                 });
             }
             for (index, mesh) in doc.meshes.into_iter().enumerate() {
@@ -164,7 +177,7 @@ impl Catalog {
                     texture: texture.clone(),
                     local: Some(motion),
                     track,
-                    effect: Some(Timing { interval_ms, blend }),
+                    effect: Some(timing.clone()),
                 });
             }
         }

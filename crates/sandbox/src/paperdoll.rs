@@ -140,6 +140,7 @@ pub fn render_batches(
                 &texture,
                 [(v[0].0, v[0].1), (v[1].0, v[1].1), (v[2].0, v[2].1)],
                 batch.blend,
+                batch.depth_write,
                 [v[0].2, v[1].2, v[2].2],
             );
         }
@@ -227,76 +228,7 @@ pub fn export_cool(
     .into_iter()
     .enumerate()
     {
-        let social = Action::Social(sandbox_net::social::Social::Cool);
-        let (action, progress) =
-            social.presentation(seconds, character.duration(social).as_secs_f32());
-        let burst = effect.sample(social, Some(seconds));
-        let mut image = RgbaImage::from_pixel(512, 512, image::Rgba([24, 28, 32, 255]));
-        let mut depth = vec![f32::INFINITY; 512 * 512];
-        let convert = |p: [f32; 3]| [256. + p[0], 380. + p[1], p[2]];
-        for (part, time) in character.parts.iter().map(|p| (p, seconds)).chain(
-            burst
-                .into_iter()
-                .flat_map(|t| effect.parts.iter().map(move |p| (p, t))),
-        ) {
-            let opacity = part.opacity(time);
-            if opacity <= 0. {
-                continue;
-            }
-            let vertices = character.vertices(part, time, action, 0., progress);
-            let texture = assets.image(&part.texture)?;
-            for ids in part
-                .mesh
-                .opaque_indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .chain(part.mesh.alpha_indices.as_chunks::<3>().0.iter())
-            {
-                let v = ids
-                    .iter()
-                    .map(|i| vertices[*i as usize])
-                    .collect::<Vec<_>>();
-                raster(
-                    &mut image,
-                    &mut depth,
-                    &texture,
-                    [
-                        (convert(v[0].0), v[0].1),
-                        (convert(v[1].0), v[1].1),
-                        (convert(v[2].0), v[2].1),
-                    ],
-                    part.effect.as_ref().map_or(Blend::Alpha, |e| e.blend),
-                    [opacity; 3],
-                );
-            }
-        }
-        for (p, time) in character.particles.iter().map(|p| (p, seconds)).chain(
-            burst
-                .into_iter()
-                .flat_map(|t| effect.particles.iter().map(move |p| (p, t))),
-        ) {
-            let texture = assets.image(&p.texture)?;
-            for v in character
-                .particle_vertices(p, time, action, 0., progress)
-                .as_chunks::<3>()
-                .0
-                .iter()
-            {
-                raster(
-                    &mut image,
-                    &mut depth,
-                    &texture,
-                    [
-                        (convert(v[0].0), v[0].1),
-                        (convert(v[1].0), v[1].1),
-                        (convert(v[2].0), v[2].1),
-                    ],
-                    p.timing.blend,
-                    [v[0].2, v[1].2, v[2].2],
-                );
-            }
-        }
+        let image = cool_frame(assets, character, effect, seconds)?;
         image.save(directory.join(format!("cool-effect-{i}.png")))?;
         image::imageops::overlay(
             &mut strip,
@@ -327,12 +259,94 @@ pub fn export_cool(
     )?;
     Ok(())
 }
+#[cfg(any(test, feature = "dev-checks"))]
+fn cool_frame(
+    assets: &mut Assets,
+    character: &Character,
+    effect: &crate::character::CoolEffect,
+    seconds: f32,
+) -> Result<RgbaImage> {
+    let social = Action::Social(sandbox_net::social::Social::Cool);
+    let (action, progress) = social.presentation(seconds, character.duration(social).as_secs_f32());
+    let burst = effect.sample(social, Some(seconds));
+    let mut image = RgbaImage::from_pixel(512, 512, image::Rgba([24, 28, 32, 255]));
+    let mut depth = vec![f32::INFINITY; 512 * 512];
+    let convert = |p: [f32; 3]| [256. + p[0], 380. + p[1], p[2]];
+    for (part, time) in character.parts.iter().map(|p| (p, seconds)).chain(
+        burst
+            .into_iter()
+            .flat_map(|t| effect.parts.iter().map(move |p| (p, t))),
+    ) {
+        let opacity = part.opacity(time);
+        if opacity <= 0. {
+            continue;
+        }
+        let vertices = character.vertices(part, time, action, 0., progress);
+        let texture = assets.image(&part.texture)?;
+        for ids in part
+            .mesh
+            .opaque_indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .chain(part.mesh.alpha_indices.as_chunks::<3>().0.iter())
+        {
+            let v = ids
+                .iter()
+                .map(|i| vertices[*i as usize])
+                .collect::<Vec<_>>();
+            raster(
+                &mut image,
+                &mut depth,
+                &texture,
+                [
+                    (convert(v[0].0), v[0].1),
+                    (convert(v[1].0), v[1].1),
+                    (convert(v[2].0), v[2].1),
+                ],
+                part.effect.as_ref().map_or(Blend::Alpha, |e| e.blend),
+                part.effect.is_none(),
+                [opacity; 3],
+            );
+        }
+    }
+    for (p, time) in character.particles.iter().map(|p| (p, seconds)).chain(
+        burst
+            .into_iter()
+            .flat_map(|t| effect.particles.iter().map(move |p| (p, t))),
+    ) {
+        let texture = assets.image(&p.texture)?;
+        for v in character
+            .particle_vertices(p, time, action, 0., progress)
+            .as_chunks::<3>()
+            .0
+            .iter()
+        {
+            raster(
+                &mut image,
+                &mut depth,
+                &texture,
+                [
+                    (convert(v[0].0), v[0].1),
+                    (convert(v[1].0), v[1].1),
+                    (convert(v[2].0), v[2].1),
+                ],
+                p.timing.blend,
+                false,
+                [v[0].2, v[1].2, v[2].2],
+            );
+        }
+    }
+    Ok(image)
+}
+
 fn raster(
     image: &mut RgbaImage,
     depth: &mut [f32],
     texture: &RgbaImage,
     v: [Vertex; 3],
     blend: Blend,
+    depth_write: bool,
     opacity: [f32; 3],
 ) {
     let edge = |a: [f32; 3], b: [f32; 3], p: [f32; 3]| {
@@ -374,7 +388,7 @@ fn raster(
             }
             let z = (0..3).map(|i| weights[i] * v[i].0[2]).sum::<f32>();
             let index = (y * image.width() + x) as usize;
-            if z >= depth[index] {
+            if z > depth[index] {
                 continue;
             }
             let uv = [0, 1].map(|a| {
@@ -397,10 +411,14 @@ fn raster(
             }
             // Straight-alpha compositing preserves the native translucent hair edges.
             let target = image.get_pixel_mut(x, y);
+            // Match the GPU's LessEqual test and independent depth-write
+            // flag. A translucent effect can use the body's blend mode.
+            if depth_write {
+                depth[index] = z;
+            }
             match blend {
                 Blend::Alpha => {
                     image::Pixel::blend(target, &tex);
-                    depth[index] = z;
                 }
                 _ => {
                     let old_alpha = f32::from(target[3]) / 255.0;

@@ -34,6 +34,50 @@ fn twin_city_jumps_match_recorded_shoe_heights_and_land_on_time() {
 }
 
 #[test]
+fn twin_city_bridge_jump_matches_recorded_terrain_motion() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/GameMap.dat").exists() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let map = Map::load(&mut assets, 1002).unwrap();
+    let mut player = Player::new(&map, Some([443, 443]), [Duration::from_millis(200); 4]).unwrap();
+    let start = map.project(player.position);
+    player.jump(&map, [440, 431], CLIP).unwrap();
+    assert_eq!(
+        player.segment.as_ref().unwrap().duration,
+        Duration::from_millis(1050)
+    );
+    // Recording 205800. Align by the staircase's horizontal displacement
+    // because the video contains duplicate frames. Check the other axis
+    // independently. The shadow follows the ground throughout the jump.
+    let mut elapsed = 0.;
+    for (left, down) in [
+        (69., 57.),
+        (125., 105.),
+        (138., 114.),
+        (216., 179.),
+        (276., 229.),
+    ] {
+        let time = 1.05 * left / 288.;
+        player.tick(&map, time - elapsed);
+        elapsed = time;
+        let ground = map.project(player.position);
+        assert!((start[1] - ground[1] - down).abs() <= 1.1);
+        assert_eq!(player.action, Action::Jump);
+        if left == 138. {
+            assert!((player.height - 203.2).abs() < 0.2);
+        }
+    }
+    player.tick(&map, 1.051 - elapsed);
+    assert_eq!(player.cell(), [440, 431]);
+    assert_eq!(player.height, 0.);
+    assert_eq!(player.action, Action::Idle);
+    let end = map.project(player.position);
+    assert_eq!([start[0] - end[0], start[1] - end[1]], [-288., 240.]);
+}
+
+#[test]
 fn faction_black_jump_projects_only_clearance_over_the_current_layer() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     if !root.join("ini/GameMap.dat").exists() {

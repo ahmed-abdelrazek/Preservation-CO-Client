@@ -140,7 +140,7 @@ fn count_b_glyphs_crop_transparent_margins_for_tight_kerning_and_scale() {
     assert_eq!(cropped.height(), 42);
 }
 #[test]
-fn multi_tile_noticeboard_sorts_behind_ghostmaster_and_in_front_of_rear_actor() {
+fn multi_tile_noticeboard_sorts_between_actors_on_opposite_sides() {
     let obj = |tag: usize, tile: [f32; 2], base: [f32; 2]| super::WorldObject {
         tile,
         base,

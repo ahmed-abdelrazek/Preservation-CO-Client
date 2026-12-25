@@ -413,6 +413,76 @@ identified 0x49c592 as a bitmap outline draw and 0x4b64f3 as actor text.
 Neither established a general static NPC placement formula. The offset
 and color are a compatibility adjustment based on the measured frames.
 
+## Guard1 crossing behind GhostMaster (December 22)
+
+Use the supplied `Screen Recording 2026-12-02 205800.mp4` at native
+resolution. Starting at 9.75 s, sample three seconds at 4 fps and crop
+264×220 at (90,252). Count samples from one. The camera stays fixed at
+[the run82 comparison position](#twin-city-npc-names-at-the-original-camera-center-december-22).
+
+* Sample 1 shows Guard1 in front of the board, to the left of GhostMaster.
+  The guard's feet are near (225,416) in the full image.
+* Samples 7–8 show the guard turning toward the NPC. The blade passes
+  behind the NPC's sleeve.
+* Samples 10–12 show the sleeve covering part of the guard while the
+  blade extends past the other side of the robe. The green NPC name
+  overlaps the guard's helmet. At 12.42 s the board is visible behind
+  both figures. The guard's feet are near (257,368).
+
+The asset test `twin_city_guard_crosses_behind_ghostmaster_in_front_of_the_noticeboard`
+loads map 1002 and checks the resolved `capital54.dds` footprint. With
+screen center (513,464) and player tile (443,443), the two guard foot
+positions correspond to (437,446) and (436,444). Those are estimates
+from the recording. The server-confirmed NPC tile (437,444) projects
+to (289,384). The [native ordering rules](#scenery-and-crowded-tiles-december-22)
+put the board first at both positions. Guard1 sorts after GhostMaster
+at the first position and before him at the second. Only the latter
+pair overlaps enough to see the occlusion directly.
+
+This checks projected positions and draw order. It does not compare
+the pixels of a Rust GPU capture, establish the original guard packet
+coordinates or test an active gem. The original recording remains under
+`references/recordings` and the crops can be regenerated in memory.
+
+## Twin City gate and weapon light (December 22)
+
+The supplied `Screen Recording 2026-12-05 014523.mp4` shows a dual-wielding
+player jumping through Twin City's gate onto the wooden bridge. Use the
+1018×772 source at its original size. Seek to 9.2 s, sample at 10 fps
+and compare the first eight frames. Read the HUD from the top left and
+inspect the 240×224 crop at (392,176).
+
+At sample 1 the wall covers the player. At sample 3 the white name
+appears over the stone and part of the gold weapon light is visible
+on the right. At sample 5 a blade is visible through the arch on the
+left while the wall covers the torso. At sample 6 the torso enters
+the opening. By sample 8 the player is passing out onto the bridge.
+The footage shows continuing weapon light. It does not identify a gem
+activation or the equipped item IDs.
+
+The asset regression `twin_city_arch_masks_the_player_and_weapons_together`
+loads map 1002 and applies the [world ordering rules](#scenery-and-crowded-tiles-december-22)
+to the player and nearby map objects. It reads the first texture of
+each sprite in front of the player, starting with the frontmost one.
+For this diagnostic, a texel with alpha above 128 counts as cover.
+The paths below are relative to `data/map/mapobj/newplain/city/`.
+
+| HUD tile | Two offsets from projected feet | Frontmost cover at those points |
+| --- | --- | --- |
+| 439,419 | (−48,−96), (+16,−96) | ct080.dds, ct080.dds |
+| 439,421 | (−48,−144), (+16,−144) | ct085.dds, clear |
+| 439,423 | (−56,−64), (0,−64) | clear, ct084.dds |
+| 439,425 | (0,−80), (+56,−80) | clear, ct084.dds |
+| 439,427 | (0,−80), (+56,−80) | clear, clear |
+
+The renderer groups the hero meshes and weapon effects before ordering
+the world objects. The name is a later overlay. The test samples the
+cover over that group at integer cells, without rendering weapons or
+labels. It does not establish a pixel match at the fractional position
+in each original frame. The [jump request](movement-timing.md#december-21-jump-calibration)
+has no fields for sprite coverage. This comparison uses the original
+recording and local assets only.
+
 ## Player idle entry and recurrence (December 22)
 
 In the original flight54 sequence, use the unarmed body 3 upper torso
@@ -3486,7 +3556,12 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 - **Monster-kill soul tail (`Conquer.exe 0x491eeb`, `c3/effect/soul/1.c3` & `2.c3`, `c3/effect/soul/1.dds`)**:
   `3DEffect.ini [soul]` pairs `soul/2.c3` (`PTCL` glowing orb) with `soul/1.c3` (two `SHAP` 12-segment crossed ribbon strips, stationary `SMOT`, additive/alpha blend `(5, 6)` `Blend::Alpha`). Because `c3/effect/soul/1.dds` (`64x64` `DXT3`) still has `alpha = 136/255` at its top/bottom edges (`y = 0, 63`), `renderer.rs` (`trail_ribbon_vertices` in `draw_combat`) uses a `5.2 px` head half-width (tapering to `~0.6 px`) with a 3-vertex cross-section (`opacity = 0.0` at left/right edges, `0.72 * (1 - frac)^1.35` along the center spine) so the tail feathers smoothly to transparent without hard pixelated edges (`trail_ribbon_feathers_outer_edges_to_transparent_and_tapers_center`).
 - **Multi-tile DMap depth sorting (`Conquer.exe 0x48b224` `CInteractiveLayer::InsertObj`, `0x4818f4` `GetBase`, `0x48bb64`)**:
-  Twin City noticeboard (`capital54.tga` at `(435, 446)`) has DMap `base=(2, 5)` spanning `X: [434..435], Y: [442..446]`, while `GhostMaster` stands at `(436, 443)` `base=(1, 1)`. Instead of scalar `(x + y)` depth values (which sorted `435+446 = 881` in front of `436+443 = 879`), `crates/sandbox/src/map.rs` now stores `tile: [f32; 2]` and `base: [f32; 2]` on `Sprite`, and `renderer.rs` (`WorldObject`, `order_world_objects`, `insert_world_object`) orders world objects using the native `0x48b224` 2D footprint overlap rules before depth-clearing/overlay passes.
+  The Twin City noticeboard resolves to `capital54.dds` at (435,446).
+  Its 2×5 footprint spans X 434–435 and Y 442–446. GhostMaster stands
+  at (437,444). The older test tile (436,443) is a separate example of
+  an actor in front of the board despite a smaller X+Y sum (879 vs 881).
+  `map.rs` stores the tile and footprint on each sprite. The renderer
+  orders overlapping footprints before the depth and overlay passes.
 - **19-cell out-of-range culling & preserved corpse fade (`Conquer.exe 0x482396`, `0x488258`, `0x4c9ac5`, `MsgServer.exe 0x47ae4c`)**:
   `MsgServer.exe 0x47ae4c` deletes monster corpses on a server timer without guaranteeing an explicit `1010/132` vanish packet when the hero moves away, and repeated `0x800` fade updates must not reset `fade_started`. `sandbox-net::actors` now uses `fade_started.get_or_insert(now)` (cleared only on revive), `entities::Entities::prune_out_of_range` + `state::State::prune_ground_out_of_range` + `session::Session::prune_out_of_range` evict remote actors, NPCs, and ground items when `abs(hero_x - x) >= 19 || abs(hero_y - y) >= 19` (`OUT_OF_RANGE_DISTANCE = 19`), matching native `0x488258`/`0x4c9ac5`.
 - **Live skill & weapon EXP updates via `1104` `MsgFlushExp` (`MsgServer.exe 0x47d779`, `Conquer.exe 0x4e739b`)**:

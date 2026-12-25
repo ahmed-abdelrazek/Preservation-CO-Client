@@ -95,6 +95,7 @@ impl CoolEffect {
             effect: Some(crate::weapon_effects::Timing {
                 interval_ms: 33.,
                 blend: crate::weapon_effects::Blend::Alpha,
+                projection_scale: 0.75,
             }),
         };
         Ok(Self {

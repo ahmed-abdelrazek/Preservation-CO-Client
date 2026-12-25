@@ -47,6 +47,127 @@ when type modulo ten is nine. Only other items take the secondary attribute
 Families 10–15 share the Taoist effects. Character loading now includes the
 Earth entries 152–155 from ProfessionalName.ini. No new creation class was added.
 
+## Two recorded phoenix bursts (December 22)
+
+The supplied `Screen Recording 2026-12-05 014848.mp4` shows two Cool
+bursts on the same floor. Sample at 30 fps from zero with FFmpeg,
+crop 240×320 at (392,80), then scale to 12×16 with area filtering
+and output RGB24. Number the output frames from zero. Weight each
+cell by `max(0, R − B − 25)`. Sum the first twelve rows for the
+upper light and the last four for the floor. The first floor sums
+over 1000 are frames 98 and 305. Use each as time zero for its burst.
+These are visible events, not timestamps for a server reply.
+
+The upper sum exceeds 1000 on frames 119–166 and 325–373 inclusive.
+The first strong upper light therefore trails the floor flash by
+700 and 667 ms. Both sequences fall below the threshold before 2.5 s.
+The horizontal center below weights cell centers at x=10,30,…,230
+relative to the crop. Round each recorded center to a pixel before
+taking the rounded midpoint used by the test.
+
+| Seconds after flash | Recorded upper sums | Recorded centers | Initial software upper sum | Initial software center |
+| ---: | ---: | ---: | ---: | ---: |
+| 0.8 | 10905 / 11946 | 129 / 126 | 5461 | 133 |
+| 1.6 | 10099 / 8649 | 121 / 120 | 3807 | 141 |
+| 2.0 | 7806 / 6465 | 124 / 124 | 1988 | 137 |
+
+The regression `full_trojan_phoenix_plays_once_above_the_held_pose`
+uses body 4, profession 10 and the software export's full-set
+`warrior` profile. Its five effects 2804–2808 use textures 5814–5818
+in `ini/3DEffect.ini`, with 500 ms delay and 41 ms per frame. The
+longest track lasts 4.141 s after the delay. Sample the software image
+at the delay plus each listed age with a 240×320 crop at (136,76).
+The test checks the floor flash, upper light, horizontal center within
+24 pixels and low residual light at 2.5 and 5 s. Faint late frames
+are not grounds to shorten the track or repeat it while holding Cool.
+
+The initial software fixture had lower orange intensity and its center was
+5–20 pixels right of the rounded reference midpoints. The floor,
+equipment, sampling and rendering paths differ. A matched GPU capture
+is needed before changing brightness or placement. This test does not
+identify the recorded body or gear, exercise network input or change
+the [server-granted variant rules](#december-5-cool-pose-and-server-granted-variants).
+
+### Windows GPU phoenix comparison (December 23)
+
+Before the scale correction, an isolated Windows GNU build of 03129c1 with local changes ran the
+offline Twin City scene twice at (443,443), once per male body. The
+probe used `Character::load_preview` with profession 10, forced the
+full `warrior` effect and sampled action 230 facing zero. This bypassed
+the network grant for measurement only. The online renderer still
+requires the server echo.
+
+For reproduction, hold the animation and effect clocks at 0.5 s plus
+each age below for six draws. Use the screenshot render target on the
+sixth draw and sample RGB before JPEG encoding. At 1366×768 and zoom
+1 the ground anchor was (683,384). Apply the same 12×16 grid to a
+240×320 crop at (563,80). Repeat with only depth-tested draws in hero
+group zero over the black clear color. Each entry gives upper sum
+and center in crop pixels. The final column uses the updated software
+fixture for body 4.
+
+| Age (s) | Twin City body 3 | Twin City body 4 | Isolated body 3 | Isolated body 4 | Software body 4 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.8 | 6449 / 109 | 6268 / 109 | 9642 / 126 | 9457 / 127 | 5461 / 133 |
+| 1.6 | 5844 / 109 | 5701 / 110 | 8170 / 123 | 8015 / 124 | 4296 / 138 |
+| 2.0 | 4947 / 103 | 4854 / 103 | 7890 / 120 | 7756 / 120 | 2595 / 134 |
+
+The isolated GPU centers are within four pixels of the rounded
+recording midpoints. The full scene includes orange scenery even before
+the flash (upper sums 847 and 850, center 61). This shifts the measured
+centers left. Do not translate or brighten the live effect based on the
+software comparison. At age 2.5 the isolated upper sums were 8 and 48.
+At age 5 the pose was still held, the burst was absent and the sums
+were 0 and 27. There was no second burst.
+
+The software rasterizer used to write depth on every alpha-blended
+triangle. The Windows renderer tests depth with LessEqual and disables
+depth writes for the glow, including its alpha-blended layers. The
+software fixture now follows the batch depth-write flag and allows
+equal depths. At 2.0 s this raised the software sum from 1988 to 2595.
+Nearest texture sampling and software color blending still differ
+from the GPU. These checks do not establish identical brightness on
+the original checkerboard floor or verify live grant latency.
+
+### Job Center wing measurements (December 23)
+
+The preceding 014523 recording shows entry near Twin City (406,394)
+and arrival at (51,70). In the supplied server baseline, cq_passway
+row 7 connects map 1002 index 2 to map 1004 index 0, and cq_portal
+row 12 places that exit at (51,70). Rendering the coordinates visible
+in 014848, (48,62), on map 1004 matches the checkerboard seams and
+stone textures. The offline Windows probe used the preserved inventory's
+club 480339 and sword 420339. Body 3 with hair 510 resembles the
+recorded silhouette. The exact equipment and body remain inferred.
+
+At 30 fps, frames 122 and 329 are 0.8 s after their respective floor
+flashes. Starting 150 px left and 108 px above the ground anchor,
+inspect 300×64 RGB pixels at zoom 1. Keep columns with at least three
+pixels where red exceeds blue by more than 130. Count from the first
+through the last retained column inclusive. Both recorded bursts span
+224 px. With the matched floor and gear, body 3 spanned 164 px at
+0.75 scale. At 1.0 both male bodies span 229 px.
+
+| Age after flash (s) | Body 3 before, sum / center | Body 3 after | Body 4 after |
+| ---: | ---: | ---: | ---: |
+| 0.8 | 6126 / 121 | 13174 / 121 | 13014 / 121 |
+| 1.6 | 5309 / 119 | 10930 / 120 | 10839 / 120 |
+| 2.0 | 4635 / 120 | 9132 / 121 | 9053 / 121 |
+
+The corrected GPU centers are within seven pixels of the recorded
+midpoints. Orange sums still exceed the recordings at some ages.
+The software body 4 center differs by 23 px at 1.6 s, so the preview
+test allows 10% of the crop width. It separately checks the local
+wing span (228 px measured) against the recording and the isolated
+observer batches on transparent black against their own 254 px baseline.
+
+Conquer.exe 0x4a42e3 draws the role component at actor+0x84c
+independently of mesh scale and facing. The 1.0 projection factor
+is an empirical match for the full Trojan `warrior` meshes and
+particles only. The [server grant](#december-5-cool-pose-and-server-granted-variants),
+armor-only `warrior-s`, other classes, socket effects, timing, facing
+and color are unchanged. Live observer playback remains unverified.
+
 ## Weapon padding and class effect orientation (December 22)
 
 The Trojan test used blade 410009 and club 480009. On texture 3601

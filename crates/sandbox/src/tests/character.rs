@@ -15,15 +15,20 @@ fn cool_layers_stay_upright_when_the_wearer_turns() {
             let particles = |p, angle| role.particle_vertices(p, 0.85, action, angle, Some(1.));
             let turn = -std::f32::consts::FRAC_PI_4;
             assert_ne!(mesh(&role.parts[0], 0.), mesh(&role.parts[0], turn));
-            for effect in [
-                role.cool.as_ref().unwrap(),
-                role.cool_full.as_ref().unwrap(),
+            for (effect, scale) in [
+                (role.cool.as_ref().unwrap(), 0.75),
+                (
+                    role.cool_full.as_ref().unwrap(),
+                    if profession == 10 { 1. } else { 0.75 },
+                ),
             ] {
                 assert!(effect.sample(Action::Idle, Some(effect.delay)).is_none());
                 for part in &effect.parts {
+                    assert_eq!(part.effect.as_ref().unwrap().projection_scale, scale);
                     assert_eq!(mesh(part, 0.), mesh(part, turn));
                 }
                 for emitter in &effect.particles {
+                    assert_eq!(emitter.timing.projection_scale, scale);
                     assert_eq!(particles(emitter, 0.), particles(emitter, turn));
                 }
             }

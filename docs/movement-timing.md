@@ -137,6 +137,51 @@ peaks of 127.277/127.272 and 82.023/82.020 pixels respectively. They
 performed the legs separately and both reported idle at (432,379) with
 zero height. These are online pose logs, not captured GPU pixels.
 
+### Twin City bridge jump and shadow (December 22)
+
+The supplied `Screen Recording 2026-12-02 205800.mp4` continues from
+[GhostMaster](actors-combat.md#guard1-crossing-behind-ghostmaster-december-22)
+to the bridge. The HUD advances from (443,443) through (441,434) to
+(440,431) before the next jump. The first and last cells predict a
+background translation of (−288,+240) pixels. The visible stairway
+and deck on this route have no extra DMap layer height on map 1002.
+This is a longer flat-ground sample. It does not settle the raised
+layer question below.
+
+Use FFmpeg input seeks at the listed times, decoding one grayscale frame
+per seek without resizing. From the 12.85 s reference, sample x=602…696
+and y=222…284 every two pixels. Find the integer translation minimizing
+mean absolute difference with each difference capped at 40. Search ±48
+pixels horizontally and ±40 vertically around the nearest quarter of
+the predicted displacement. At 14.01 s the match is (−289,+240).
+
+| Seek (s) | Background shift (px) | Shadow center (px) | Mean central darkening |
+| ---: | ---: | ---: | ---: |
+| 13.31 | −69,+57 | 511,464 | 45% |
+| 13.50 | −125,+105 | 511,464 | 47% |
+| 13.56 | −138,+114 | 510,465 | 46% |
+| 13.82 | −216,+179 | 510,464 | 46% |
+| 13.96 | −276,+229 | 510,464 | 46% |
+
+For the shadow, compare each pixel with its background in the reference
+using the measured translation. Relative to (513,464), use radius
+`hypot(dx, 1.6 * dy)` and omit background values below 50. Average
+`1 − current / background` inside radius 12. For the center, weight
+pixels through radius 34 by that darkening minus 0.08 clamped to
+0…0.75. Round the centroid to whole pixels. Compression, changing
+weapon light and texture detail limit precision. The shadow stays
+near the ground anchor while the lit weapons move with the body.
+This agrees with the [separate shadow draw](actors-combat.md#character-shadow-opacity).
+The measured darkening includes texture alpha and is not the draw multiplier.
+
+The asset regression `twin_city_bridge_jump_matches_recorded_terrain_motion`
+checks the 25 × 42 ms clip from the timing formula above. It aligns
+by horizontal shift and checks the independent vertical shift within
+1.1 pixels, then verifies the landing and zero lift. Its 203.2 px
+screen lift near the midpoint is a Rust prediction. The recording
+does not independently measure the model origin or packet timing.
+No new server run or Rust GPU capture was used for this comparison.
+
 ### Raised terrain and jump direction (December 22)
 
 The same REA 7.2.0 trace distinguishes the highest point sampled by

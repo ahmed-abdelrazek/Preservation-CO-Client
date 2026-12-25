@@ -132,7 +132,7 @@ fn pigeon_authored_flight() {
         }
     }
 }
-fn project(p: Vector3, rotation: f32) -> [f32; 3] {
+fn project(p: Vector3, rotation: f32, scale: f32) -> [f32; 3] {
     let (rs, rc) = rotation.sin_cos();
     let p = Vector3 {
         x: p.x * rc - p.y * rs,
@@ -141,9 +141,9 @@ fn project(p: Vector3, rotation: f32) -> [f32; 3] {
     };
     let (s, c) = (-std::f32::consts::FRAC_PI_4).sin_cos();
     [
-        p.x * 0.75,
-        (p.y * s + p.z * c) * 0.75,
-        (p.y * c - p.z * s) * 0.75,
+        p.x * scale,
+        (p.y * s + p.z * c) * scale,
+        (p.y * c - p.z * s) * scale,
     ]
 }
 impl Model {
@@ -218,7 +218,11 @@ impl Model {
                         .and_then(|i| palette.get(v.bone_indices[i] as usize))
                         .unwrap_or(&part.mesh.initial_matrix);
                     (
-                        project(matrix.transform_point(v.position), rotation),
+                        project(
+                            matrix.transform_point(v.position),
+                            rotation,
+                            timing.projection_scale,
+                        ),
                         [
                             v.texture_coordinate.x + offset.x,
                             v.texture_coordinate.y + offset.y,
@@ -245,8 +249,13 @@ impl Model {
             let cell = 1. / rows as f32;
             let mut vertices = Vec::new();
             for particle in &sample.particles {
-                let center = project(sample.matrix.transform_point(particle.position), rotation);
-                let radius = particle.size * 0.75;
+                let scale = effect.timing.projection_scale;
+                let center = project(
+                    sample.matrix.transform_point(particle.position),
+                    rotation,
+                    scale,
+                );
+                let radius = particle.size * scale;
                 let tile = (particle.age.clamp(0., 1.) * (rows * rows - 1) as f32).floor() as u32;
                 let (u, v) = ((tile % rows) as f32 * cell, (tile / rows) as f32 * cell);
                 for (dx, dy, uv) in [

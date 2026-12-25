@@ -162,6 +162,8 @@ differences with timestamps and retain a reproducible case for each open gap.
   in two original recordings and verify the reaction change online (run99).
 - [x] **4.1 Twin City jumps** Compare [two flat-ground jumps](movement-timing.md#twin-city-jump-projection-december-22)
   with 49 original frames and verify both peaks online from two clients (run100).
+- [x] **4.1 bridge** Compare [five terrain shifts and shadow positions](movement-timing.md#twin-city-bridge-jump-and-shadow-december-22)
+  on the original jump from (443,443) to (440,431). Map 1002 is flat here.
 - [x] **4.1 raised terrain** Check [jump clearance and facing](movement-timing.md#raised-terrain-and-jump-direction-december-22)
   in both directions on map 1037 with two clients and a temporary map entry
   (run101d). Matching original footage over a raised scene remains open.
@@ -183,6 +185,16 @@ differences with timestamps and retain a reproducible case for each open gap.
   from a fixed observer camera. Measure the route with unlimited and capped FPS.
 - [x] **4.2 NPC names** Compare [GhostMaster, Conductress and TCCaptain](actors-combat.md#twin-city-npc-names-at-the-original-camera-center-december-22)
   at (443,443) and verify stable green labels on the original server.
+- [x] **4.2 guard** Check [Guard1 crossing behind GhostMaster](actors-combat.md#guard1-crossing-behind-ghostmaster-december-22)
+  against two projected positions and the map 1002 noticeboard footprint.
+- [x] **4.2 gate** Compare [weapon light through the Twin City arch](actors-combat.md#twin-city-gate-and-weapon-light-december-22)
+  with the foreground texture masks at five recorded player cells.
+- [x] **4.2 phoenix** Compare [two full-set Cool bursts](weapon-effects.md#two-recorded-phoenix-bursts-december-22)
+  with the software preview.
+- [x] **4.2 phoenix GPU** Measure [both male bodies in Twin City and in isolation](weapon-effects.md#windows-gpu-phoenix-comparison-december-23).
+  Correct software depth writes.
+- [x] **4.2 phoenix size** Match the [Job Center wing span](weapon-effects.md#job-center-wing-measurements-december-23)
+  on both male bodies. Exact brightness and live observer playback remain open.
 - [x] **4.2 steps** Inspect [two original players beside the steps](actors-combat.md#two-players-beside-the-twin-city-steps-december-22)
   through the first weapon light, name overlap and separated shadow.
 - [ ] **4.2** Verify [attachments](weapon-effects.md), [gems](gem-effects.md),
@@ -370,6 +382,12 @@ and update the current task at the top.
 
 | Task and date | Build and lab | Expected and observed | Check type and result | Evidence | Next action |
 |---|---|---|---|---|---|
+| 4.2 Phoenix size · Dec 23 | Offline Windows, Job Center (48,62) | 229 px on both male bodies vs 224 recorded, previously 164 on body 3 | 🟢 PASSED · wing span | [Matched floor](weapon-effects.md#job-center-wing-measurements-december-23) | Check residual brightness and live observer playback |
+| 4.2 Phoenix GPU · Dec 23 | 03129c1 + local changes, offline Windows probe | Before resizing, isolated centers within 4 px of the original midpoints on bodies 3 and 4. Neither burst repeated | 🟢 PASSED · GPU readback and software tests | [GPU comparison](weapon-effects.md#windows-gpu-phoenix-comparison-december-23) | See Job Center comparison above |
+| 4.2 Phoenix · Dec 22 | 03129c1 + local tests, recording 014848 | Both bursts brighten after the floor flash and fade by 2.5 s. Software centers differ by 5–20 px | 🟢 PASSED · timing and one-cell placement check | [phoenix](weapon-effects.md#two-recorded-phoenix-bursts-december-22) | Match GPU brightness and position |
+| 4.2 Gate · Dec 22 | 03129c1 + local tests, recording 014523 | Stone covers both sides, then opens on the left as the player crosses the arch | 🟢 PASSED · original video and ten texture samples | [gate](actors-combat.md#twin-city-gate-and-weapon-light-december-22) | Match GPU and gem frames |
+| 4.1 Bridge · Dec 22 | 03129c1 + local tests, recording 205800 | Five vertical shifts agree within 1.1 px after horizontal alignment. The original shadow stays near the ground anchor | 🟢 PASSED · original video and movement regression | [bridge](movement-timing.md#twin-city-bridge-jump-and-shadow-december-22) | Match a raised scene |
+| 4.2 Guard · Dec 22 | 03129c1 + local tests, recording 205800 | Guard1 passes behind GhostMaster with the board behind both | 🟢 PASSED · original video and map regression | [crossing](actors-combat.md#guard1-crossing-behind-ghostmaster-december-22) | Match crowd and gem frames |
 | 4.1 Idle · Dec 22 | 8fec1c5 + local edits, run111 probe 113 | Both views started idle at zero after about ten seconds | 🟢 PASSED · online pose logs, 774 tests, Windows check and build | [idle](actors-combat.md#player-idle-entry-and-recurrence-december-22) | Match remaining forms |
 | 4.2 Steps · Dec 22 | Original social recording, part 2 | White labels, overlap, weapon light and shadow visible | Open for matched crowd frames | [steps](actors-combat.md#two-players-beside-the-twin-city-steps-december-22) | Match camera and gem timing |
 | 4.3 Observer return · Dec 22 | Original social recording, part 2 and run53 | Name, body and hair at samples 5, 9 and 10. Rust holds the cold first draw for hair | 🟢 PASSED · recorded comparison | [return](dec16-online-transactions.md#original-observer-at-twin-city-re-entry-december-22) | Retain the documented loading difference |

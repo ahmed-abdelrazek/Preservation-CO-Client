@@ -161,6 +161,101 @@ fn overlapping_terrain_attaches_once_to_first_matching_part() {
 }
 
 #[test]
+fn twin_city_guard_crosses_behind_ghostmaster_in_front_of_the_noticeboard() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let map = crate::map::Map::load(&mut assets, 1002).unwrap();
+    let board = map
+        .sprites
+        .iter()
+        .find(|s| s.tile == [435., 446.] && s.frame(0., 0).ends_with("capital54.dds"))
+        .expect("Twin City noticeboard");
+    assert_eq!(board.base, [2., 5.]);
+    assert!(!board.scene_part);
+
+    // Recording 205800, fixed camera before the jump. The guard's cells
+    // are inferred from his feet, not from a captured movement packet.
+    let center = map.project([443., 443.]);
+    let screen = |tile| {
+        let [x, y] = map.project(tile);
+        [x - center[0] + 513., y - center[1] + 464.]
+    };
+    let ghostmaster = [437., 444.];
+    assert_eq!(screen(ghostmaster), [289., 384.]);
+    for (guard, feet, expected) in [
+        ([437., 446.], [225., 416.], [0, 1, 2]),
+        ([436., 444.], [257., 368.], [0, 2, 1]),
+    ] {
+        assert_eq!(screen(guard), feet);
+        let ordered = order_world_objects(vec![
+            dummy_object(0, board.tile, board.base, board.scene_part),
+            dummy_object(1, ghostmaster, [1., 1.], false),
+            dummy_object(2, guard, [1., 1.], false),
+        ]);
+        let layers: Vec<_> = ordered.iter().map(|o| o.draws[0].texture).collect();
+        assert_eq!(layers, expected.map(TextureId));
+    }
+}
+
+#[test]
+fn twin_city_arch_masks_the_player_and_weapons_together() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.is_dir() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let map = crate::map::Map::load(&mut assets, 1002).unwrap();
+    let gate: Vec<_> = map
+        .sprites
+        .iter()
+        .filter(|s| (430.0..=448.0).contains(&s.tile[0]) && (410.0..=432.0).contains(&s.tile[1]))
+        .map(|s| (s, assets.image(s.frame(0., 0)).unwrap()))
+        .collect();
+    // 014523 at 9.2–9.9 s. Sample the cover in front of the hero's
+    // draw group at offsets from the projected ground, including both
+    // sides of the arch opening. The name belongs to a later overlay.
+    for (y, dy, left, right, expected) in [
+        (419., -96, -48, 16, [Some("ct080.dds"), Some("ct080.dds")]),
+        (421., -144, -48, 16, [Some("ct085.dds"), None]),
+        (423., -64, -56, 0, [None, Some("ct084.dds")]),
+        (425., -80, 0, 56, [None, Some("ct084.dds")]),
+        (427., -80, 0, 56, [None, None]),
+    ] {
+        let tile = [439., y];
+        let ground = map.project(tile);
+        let mut objects: Vec<_> = gate
+            .iter()
+            .enumerate()
+            .map(|(id, (s, _))| dummy_object(id, s.tile, s.base, s.scene_part))
+            .collect();
+        let hero = TextureId(gate.len());
+        objects.push(dummy_object(hero.0, tile, [1., 1.], false));
+        let layers = order_world_objects(objects);
+        let index = layers
+            .iter()
+            .position(|o| o.draws[0].texture == hero)
+            .unwrap();
+        let cover = |dx: i32| {
+            layers[index + 1..].iter().rev().find_map(|o| {
+                let (s, image) = &gate[o.draws[0].texture.0];
+                let x = (ground[0] - s.origin[0]) as i32 + dx;
+                let y = (ground[1] - s.origin[1]) as i32 + dy;
+                let pixel = image.get_pixel_checked(x as u32, y as u32)?;
+                (pixel[3] > 128).then(|| s.frame(0., 0).rsplit('/').next().unwrap())
+            })
+        };
+        assert_eq!(
+            [cover(left), cover(right)],
+            expected,
+            "ground tile {tile:?}"
+        );
+    }
+}
+
+#[test]
 fn noticeboard_occludes_until_the_actor_crosses_the_cell_boundary() {
     for (x, expected) in [(435.49, [1, 0]), (435.5, [0, 1])] {
         let ordered = order_world_objects(vec![

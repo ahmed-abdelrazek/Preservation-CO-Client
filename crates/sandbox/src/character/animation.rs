@@ -160,6 +160,7 @@ impl Character {
         let (s, c) = facing.sin_cos();
         let (ts, tc) = tilt.sin_cos();
         let rows = effect.system.rows;
+        let scale = effect.timing.projection_scale;
         let cell = 1.0 / rows as f32;
         let mut result = Vec::with_capacity(sample.particles.len() * 6);
         for particle in &sample.particles {
@@ -167,11 +168,11 @@ impl Character {
             let x = p.x * c - p.y * s;
             let y = p.x * s + p.y * c;
             let center = [
-                x * 0.75,
-                (y * ts + p.z * tc) * 0.75,
-                (y * tc - p.z * ts) * 0.75,
+                x * scale,
+                (y * ts + p.z * tc) * scale,
+                (y * tc - p.z * ts) * scale,
             ];
-            let radius = particle.size * 0.75;
+            let radius = particle.size * scale;
             let tile = (particle.age.clamp(0.0, 1.0) * (rows * rows - 1) as f32).floor() as u32;
             let u = (tile % rows) as f32 * cell;
             let v = (tile / rows) as f32 * cell;
@@ -255,6 +256,10 @@ impl Character {
         let (s, c) = facing.sin_cos();
         let (ts, tc) = tilt.sin_cos();
         let fallback = part.mesh.initial_matrix.multiply(attachment);
+        let scale = part
+            .effect
+            .as_ref()
+            .map_or(0.75, |effect| effect.projection_scale);
         let texture_offset = if part.effect.is_some() {
             part.mesh.texture_offset_at(local_frame)
         } else {
@@ -276,9 +281,9 @@ impl Character {
                 };
                 (
                     [
-                        rotated.x * 0.75 * self.display_scale,
-                        (rotated.y * ts + rotated.z * tc) * 0.75 * self.display_scale,
-                        (rotated.y * tc - rotated.z * ts) * 0.75 * self.display_scale,
+                        rotated.x * scale * self.display_scale,
+                        (rotated.y * ts + rotated.z * tc) * scale * self.display_scale,
+                        (rotated.y * tc - rotated.z * ts) * scale * self.display_scale,
                     ],
                     [
                         v.texture_coordinate.x + texture_offset.x,

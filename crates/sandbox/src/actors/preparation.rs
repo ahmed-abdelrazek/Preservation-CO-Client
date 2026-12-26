@@ -56,11 +56,15 @@ impl Scene {
         self.remote_lifts.retain(|id, _| identities.contains(id));
         for actor in &actors {
             let id = actor.spawn.identity;
-            let previous = self.remote_lifts.remove(&id).filter(|_| {
-                self.records
-                    .get(&id)
-                    .is_some_and(|old| old.visible_since == actor.visible_since)
-            });
+            let previous_flags = self
+                .records
+                .get(&id)
+                .filter(|old| old.visible_since == actor.visible_since)
+                .map(|old| old.spawn.flags);
+            let previous = self
+                .remote_lifts
+                .remove(&id)
+                .filter(|_| previous_flags.is_some());
             // A kind 14 interaction can arrive before the dead status.
             let flags = actor.spawn.flags
                 | if actor.motion == Motion::Dead {
@@ -68,7 +72,7 @@ impl Scene {
                 } else {
                     0
                 };
-            if let Some(lift) = Lift::update(previous, flags, now) {
+            if let Some(lift) = Lift::sync(previous, previous_flags, flags, now) {
                 self.remote_lifts.insert(id, lift);
             }
         }

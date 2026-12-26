@@ -385,7 +385,16 @@ impl Scene {
     pub fn set_xp_fire(&mut self, remaining: Option<u32>, now: Instant) {
         self.xp_fire = remaining.map(|r| (r, self.xp_fire.map_or(now, |(_, started)| started)));
     }
-    pub fn sync_status(&mut self, local_identity: u32, local_flags: u64) {
+    #[cfg(test)]
+    fn sync_status(&mut self, local_identity: u32, local_flags: u64) {
+        self.sync_role_status(local_identity, local_flags, false);
+    }
+    pub fn sync_role_status(
+        &mut self,
+        local_identity: u32,
+        local_flags: u64,
+        second_rebirth: bool,
+    ) {
         use sandbox_net::combat::attack_accelerated;
         if self.local_identity != local_identity {
             self.attack_speed_ended = None;
@@ -407,21 +416,45 @@ impl Scene {
         if self.local_identity != local_identity {
             self.local_lift = None;
         }
-        self.local_lift = Lift::update(self.local_lift, local_flags, Instant::now());
+        let previous = (self.local_identity == local_identity).then_some(self.local_flags);
+        self.local_lift = Lift::sync(self.local_lift, previous, local_flags, Instant::now());
         self.local_identity = local_identity;
         self.local_flags = local_flags;
-        let Some(catalog) = &self.status_catalog else {
-            return;
-        };
         let mut active = BTreeMap::new();
-        for (identity, flags) in std::iter::once((local_identity, local_flags)).chain(
-            self.records
-                .values()
-                .map(|a| (a.spawn.identity, a.spawn.flags)),
-        ) {
+        for (identity, flags, reborn, since) in
+            std::iter::once((local_identity, local_flags, second_rebirth, None)).chain(
+                self.records
+                    .values()
+                    .filter(|a| a.spawn.identity != local_identity)
+                    .map(|a| {
+                        (
+                            a.spawn.identity,
+                            a.spawn.flags,
+                            a.second_rebirth(),
+                            Some(a.visible_since),
+                        )
+                    }),
+            )
+        {
             if identity == 0 {
                 continue;
             }
+            // Zero cannot be a status bit. Use it for the count-driven holder
+            // so repeated snapshots preserve its clock without inventing flags.
+            if reborn && active.len() < 128 {
+                let value = self
+                    .status_clocks
+                    .get(&(identity, 0))
+                    .filter(|(_, start)| since.is_none_or(|spawned| *start >= spawned))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        (crate::weapon_effects::SECOND_REBIRTH.into(), Instant::now())
+                    });
+                active.insert((identity, 0), value);
+            }
+            let Some(catalog) = &self.status_catalog else {
+                continue;
+            };
             for (mask, name) in &catalog.effects {
                 if flags & mask != 0 && active.len() < 128 {
                     let value = self

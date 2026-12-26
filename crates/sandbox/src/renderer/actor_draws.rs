@@ -63,9 +63,54 @@ fn fallen(actor: &Actor) -> bool {
     actor.motion == Motion::Dead || actor.is_ghost() || actor.spawn.flags & 0x20 != 0
 }
 
+// 0x4b5962 gates ordinary monster labels, not the corpse or its shadow.
+// The alternate 0x4b64f3 branch tests death for every sub-million ID.
+fn hide_actor_label(id: u32, flags: u64, hovered: bool) -> bool {
+    if hovered {
+        id < 1_000_000 && flags & 0x20 != 0
+    } else {
+        (400_001..500_000).contains(&id) && flags & 0x820 != 0
+    }
+}
+
+// 0x4b5962 sets the role color alpha to 0x66 for Invisibility.
+// Keep this independent of the shadow, name and corpse fade clocks.
+pub(super) fn role_alpha(flags: u64, ghost: bool) -> f32 {
+    if ghost {
+        0.55
+    } else if flags & 0x0040_0000 != 0 {
+        102. / 255.
+    } else {
+        1.
+    }
+}
+
+// 0x4b5d53 and 0x4b5a69 use the integer role scale at +0xa8.
+// Mesh bounds vary with facing, weapon light and the current animation.
+fn role_offset(scale: f32, pixels: u32) -> f32 {
+    let percent = (scale * 100.).round() as u32;
+    (percent.saturating_mul(pixels) / 100) as f32
+}
+
+pub(super) fn name_offset(scale: f32, action: crate::action::Action) -> f32 {
+    role_offset(
+        scale,
+        if action == crate::action::Action::Jump {
+            130
+        } else {
+            90
+        },
+    ) + 12.
+}
+
 // The frame applies scene zoom after building the label quad. Snap its
 // projected origin so a fractional pose height doesn't blur the HP bar.
-fn creature_label_origin(origin: [f32; 2], anchor: [f32; 2], zoom: f32, scale: f32) -> [f32; 2] {
+pub(super) fn snap_label_origin(
+    origin: [f32; 2],
+    anchor: [f32; 2],
+    zoom: f32,
+    scale: f32,
+) -> [f32; 2] {
     std::array::from_fn(|i| {
         let pixel = (anchor[i] + (origin[i] - anchor[i]) * zoom) * scale;
         origin[i] + (pixel.round() - pixel) / (zoom * scale)
@@ -271,7 +316,7 @@ impl Renderer {
             }
             let mut actor_draws = Vec::new();
             let ghost = actor.is_ghost();
-            let part_opacity_scale = if ghost { 0.55 } else { 1.0 };
+            let part_opacity_scale = role_alpha(actor.spawn.flags, ghost);
             if shadow_opacity > 0.
                 && let Some((shadow_id, shadow)) = self.textures.get_by_name("@shadow")
             {
@@ -317,7 +362,6 @@ impl Renderer {
                 &mut pose.progress,
                 now,
             );
-            let mut top = f32::INFINITY;
             let mut bounds = [
                 f32::INFINITY,
                 f32::INFINITY,
@@ -332,9 +376,6 @@ impl Renderer {
                 let tex_id = self.texture(assets, &part.texture);
                 let pickable = part.effect.is_none() && tex_id.is_some();
                 let vertices = model.vertices(part, time, pose.action, pose.facing, pose.progress);
-                for (p, _) in &vertices {
-                    top = top.min(p[1]);
-                }
                 if let Some(texture) = tex_id {
                     let part_opacity = part.opacity(time) * opacity * part_opacity_scale;
                     let start = self.scratch.arena.len();
@@ -457,11 +498,18 @@ impl Renderer {
             if !actor_draws.is_empty() {
                 objects.push(object(actor_draws));
             }
-            if !top.is_finite()
-                || !self.show_names && self.hover_actor != Some(actor.spawn.identity)
+            let selected = self.hover_actor == Some(actor.spawn.identity);
+            if !bounds[0].is_finite()
+                || !self.show_names && !selected
+                || hide_actor_label(actor.spawn.identity, actor.spawn.flags, selected)
             {
                 continue;
             }
+            let zoom = self.zoom.factor();
+            let feet_y = ground[1] + pose.height;
+            // The original projects the name anchor before subtracting motion height.
+            let name_y =
+                feet_y - name_offset(model.display_scale, pose.action) - pose.height / zoom;
             let name = actor.spawn.name();
             if self.hover_actor == Some(actor.spawn.identity)
                 && !fallen(actor)
@@ -473,13 +521,13 @@ impl Renderer {
                     actor.spawn.identity,
                     monster,
                     power,
-                    [ground[0], ground[1] + top - 56.],
+                    [ground[0], name_y - 20.],
                     overlays,
                 )?;
                 comparing = true;
             }
             if actor.spawn.human() {
-                self.draw_speech(name, [ground[0], ground[1] + top - 32.], viewport, overlays);
+                self.draw_speech(name, [ground[0], name_y + 4.], viewport, overlays);
             }
             let label = format!("@actor-label/{}", actor.spawn.identity);
             let health = actor.displayed_health(|key| scene.npcs.actors.missile_pending(key));
@@ -514,7 +562,7 @@ impl Renderer {
                     scene,
                     actor.spawn.identity,
                     name,
-                    [ground[0], ground[1] + top - 36.],
+                    [ground[0], name_y],
                     overlays,
                 )?;
             }
@@ -545,19 +593,44 @@ impl Renderer {
                 self.labels.actor.insert(actor.spawn.identity, label_key);
             }
             if let Some(label_id) = self.textures.id(&label) {
-                let mut origin = [ground[0] - 128., ground[1] + top - 36. - lift];
-                if actor.spawn.identity < 1_000_000 {
-                    origin = creature_label_origin(
-                        origin,
+                let creature = actor.spawn.identity < 1_000_000;
+                let first = self.scratch.arena.len();
+                if creature && health > 0 {
+                    // Only the 50x4 track zooms with the world. Its source rectangle
+                    // is independent of the moving name in the same cached texture.
+                    let bar = snap_label_origin(
+                        [
+                            ground[0] - 25.,
+                            feet_y - role_offset(model.display_scale, 90) + 1.,
+                        ],
                         self.zoom_anchor,
-                        self.zoom.factor(),
+                        zoom,
                         self.scale,
                     );
-                }
-                let vertices =
-                    self.push_quad_with(origin, [256., 34. + lift], viewport, |vertex| {
-                        vertex.opacity *= opacity
+                    let pixels = |x: f32| (x * self.scale).round();
+                    let uv = [
+                        pixels(103.) / pixels(256.),
+                        pixels(153.) / pixels(256.),
+                        pixels(21. + lift) / pixels(34. + lift),
+                        pixels(25. + lift) / pixels(34. + lift),
+                    ];
+                    self.push_quad_with(bar, [50., 4.], viewport, |v| {
+                        v.uv = [uv[v.uv[0] as usize], uv[2 + v.uv[1] as usize]];
+                        v.opacity = opacity;
                     });
+                }
+                let h = if creature { 18. } else { 34. } + lift;
+                let origin = snap_label_origin(
+                    [ground[0] - 128. / zoom, name_y - lift / zoom],
+                    self.zoom_anchor,
+                    zoom,
+                    self.scale,
+                );
+                self.push_quad_with(origin, [256. / zoom, h / zoom], viewport, |v| {
+                    v.uv[1] *= h / (34. + lift);
+                    v.opacity = opacity;
+                });
+                let vertices = first..self.scratch.arena.len();
                 overlays.push(Draw {
                     texture: label_id,
                     vertices,

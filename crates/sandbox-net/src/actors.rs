@@ -142,6 +142,16 @@ pub struct Actor {
     pub attribute_trailer: Vec<u8>,
 }
 impl Actor {
+    /// MsgPlayer byte 60 initializes the count. MsgUserAttrib 23 supersedes it.
+    pub fn second_rebirth(&self) -> bool {
+        self.spawn.human()
+            && self
+                .attributes
+                .get(&23)
+                .copied()
+                .or_else(|| self.spawn.raw.get(60).copied().map(u64::from))
+                == Some(2)
+    }
     pub const fn is_ghost(&self) -> bool {
         self.spawn.is_ghost()
     }

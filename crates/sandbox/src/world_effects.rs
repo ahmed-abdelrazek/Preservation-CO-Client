@@ -105,6 +105,113 @@ pub fn load(assets: &mut Assets, map: &DMap) -> Result<Vec<Instance>> {
     Ok(instances)
 }
 #[test]
+fn role_effect_coverage() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    // Quarter-size casts keep the long rays inside the diagnostic canvas.
+    for (name, time, looping, scale, expected_pixels, expected_alpha) in [
+        ("LevelUp", 0.396, false, 1., 106569., 32.4),
+        ("Tornado", 0.8, true, 1., 4457., 62.1),
+        ("SuperSoldier", 0.14, true, 1., 5805., 26.8),
+        ("SuperXp", 1.36, false, 0.25, 24632., 38.8),
+        ("SuperXp-3", 1.36, false, 0.25, 24632., 38.8),
+    ] {
+        let effect =
+            crate::character::CoolEffect::load(&mut assets, &catalog, &textures, name.into())
+                .unwrap();
+        let mut batches = Model::sample_parts(&effect.parts, &effect.particles, time, looping);
+        for batch in &mut batches {
+            for (p, _, _) in &mut batch.vertices {
+                p[0] = p[0] * scale + 384.;
+                p[1] = p[1] * scale + 450.;
+            }
+        }
+        let image = crate::paperdoll::render_batches(&mut assets, batches, [768, 768]).unwrap();
+        let mut min = [768; 2];
+        let mut max = [0; 2];
+        let mut pixels = 0.;
+        let mut sum = 0.;
+        for (x, y, p) in image.enumerate_pixels().filter(|(_, _, p)| p[3] > 0) {
+            min = [min[0].min(x), min[1].min(y)];
+            max = [max[0].max(x), max[1].max(y)];
+            pixels += 1.;
+            sum += f64::from(p[3]);
+        }
+        assert!(pixels > 0., "{name}");
+        let alpha = sum / (pixels * 2.55);
+        println!(
+            "{name} {}x{} pixels {pixels} alpha {alpha:.2}%",
+            max[0] + 1 - min[0],
+            max[1] + 1 - min[1]
+        );
+        assert!(
+            (pixels / expected_pixels - 1.).abs() < 0.02,
+            "{name}: {pixels}"
+        );
+        assert!((alpha - expected_alpha).abs() < 0.5, "{name}: {alpha}");
+    }
+}
+#[test]
+fn installed_rebirth_and_mesh_profiles() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DEffect.ini").exists() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let catalog = weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures = IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    let mut load = |name: &str| {
+        crate::character::CoolEffect::load(&mut assets, &catalog, &textures, name.into()).unwrap()
+    };
+    let effect = load(weapon_effects::SECOND_REBIRTH);
+    assert_eq!(effect.parts.len(), 5);
+    assert_eq!(effect.role_time(f32::NAN, true), None);
+    assert_eq!(effect.role_time(effect.duration, true), None);
+    assert_eq!(effect.role_time(effect.duration + 2.99, true), None);
+    assert_eq!(
+        effect.role_time(effect.duration + 3., true),
+        Some((0., false))
+    );
+    assert_eq!(effect.role_time(effect.duration + 3., false), None);
+    for (name, count) in [
+        ("goldendragon", 8),
+        ("phoenix", 2),
+        ("fastflash", 4),
+        ("goldenkylin", 2),
+        ("purpleray", 3),
+        ("warrior-s", 2),
+        ("fighter", 18),
+        ("fighter-s", 11),
+        ("archer-s", 12),
+        ("taoist", 6),
+        ("taoist-s", 3), // The other ten layers are SHAP ribbons.
+    ] {
+        let effect = load(name);
+        assert_eq!(
+            effect
+                .parts
+                .iter()
+                .filter(|p| p.effect.as_ref().unwrap().cull_clockwise)
+                .count(),
+            count,
+            "{name}"
+        );
+        assert!(effect.particles.iter().all(|p| !p.timing.cull_clockwise));
+        if name == "goldendragon" {
+            assert_eq!(effect.parts.len(), 16);
+        }
+        if name == "taoist-s" {
+            assert_eq!(effect.parts.len(), 13);
+        }
+    }
+}
+
+#[test]
 fn pigeon_authored_flight() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     if !root.join("ini/3DEffect.ini").exists() {
@@ -151,6 +258,19 @@ pub(crate) fn full_size(
     }
     (parts, particles)
 }
+// Screen Y increases downward. C3 Phy_Prepare defaults to D3DCULL_CW.
+pub(crate) fn front_facing([a, b, c]: [[f32; 3]; 3]) -> bool {
+    (b[0] - a[0]) * (c[1] - a[1]) < (b[1] - a[1]) * (c[0] - a[0])
+}
+
+#[test]
+fn projected_winding() {
+    let [a, b, c] = [[0.; 3], [1., 0., 0.], [0., 1., 0.]];
+    assert!(front_facing([a, c, b]));
+    assert!(!front_facing([a, b, c]));
+    assert!(!front_facing([a, b, b]));
+}
+
 fn project(p: Vector3, rotation: f32, scale: f32) -> [f32; 3] {
     let (rs, rc) = rotation.sin_cos();
     let p = Vector3 {
@@ -225,31 +345,35 @@ impl Model {
                 })
                 .collect();
             let offset = part.mesh.texture_offset_at(frame);
-            let vertices: Vec<ParticleVertex> = part
-                .mesh
-                .opaque_indices
-                .iter()
-                .chain(&part.mesh.alpha_indices)
-                .map(|index| {
-                    let v = &part.mesh.vertices[*index as usize];
-                    let matrix = (0..2)
-                        .find(|i| v.bone_weights[*i] > 0.)
-                        .and_then(|i| palette.get(v.bone_indices[i] as usize))
-                        .unwrap_or(&part.mesh.initial_matrix);
-                    (
-                        project(
-                            matrix.transform_point(v.position),
-                            rotation,
-                            timing.projection_scale,
-                        ),
-                        [
-                            v.texture_coordinate.x + offset.x,
-                            v.texture_coordinate.y + offset.y,
-                        ],
-                        opacity,
-                    )
-                })
-                .collect();
+            let project_vertex = |index: u16| {
+                let v = &part.mesh.vertices[index as usize];
+                let matrix = (0..2)
+                    .find(|i| v.bone_weights[*i] > 0.)
+                    .and_then(|i| palette.get(v.bone_indices[i] as usize))
+                    .unwrap_or(&part.mesh.initial_matrix);
+                (
+                    project(
+                        matrix.transform_point(v.position),
+                        rotation,
+                        timing.projection_scale,
+                    ),
+                    [
+                        v.texture_coordinate.x + offset.x,
+                        v.texture_coordinate.y + offset.y,
+                    ],
+                    opacity,
+                )
+            };
+            let vertices: Vec<ParticleVertex> =
+                [&part.mesh.opaque_indices, &part.mesh.alpha_indices]
+                    .into_iter()
+                    .flat_map(|indices| indices.as_chunks::<3>().0)
+                    .map(|triangle| triangle.map(project_vertex))
+                    .filter(|triangle| {
+                        !timing.cull_clockwise || front_facing(triangle.map(|v| v.0))
+                    })
+                    .flatten()
+                    .collect();
             batches.push(Batch {
                 texture: part.texture.clone(),
                 vertices,

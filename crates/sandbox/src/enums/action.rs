@@ -20,6 +20,8 @@ pub enum Action {
     FlyAttack,
     FlyHit,
     FlyDead,
+    Takeoff,
+    Land,
     WalkLeft,
     WalkRight,
     RunLeft,

@@ -10,6 +10,7 @@ pub(super) struct Lift {
     from: u8,
     rising: bool,
     fallen: bool,
+    transition: bool,
 }
 
 impl Lift {
@@ -45,7 +46,47 @@ impl Lift {
                 from,
                 rising,
                 fallen,
+                transition: false,
             }))
+    }
+
+    // 0x4b7305 posts commands 12/13 on a change, not a repeated snapshot.
+    pub(super) fn sync(
+        old: Option<Self>,
+        previous: Option<u64>,
+        flags: u64,
+        now: Instant,
+    ) -> Option<Self> {
+        let mut lift = Self::update(old, flags, now)?;
+        if previous
+            .is_some_and(|before| (before ^ flags) & FLY != 0 && (before | flags) & 0x420 == 0)
+        {
+            lift.transition = true;
+        }
+        Some(lift)
+    }
+
+    pub(super) fn transition_pose(
+        self,
+        action: Action,
+        model: &Character,
+        now: Instant,
+    ) -> Option<(Action, f32)> {
+        if !self.transition
+            || self.fallen
+            || !(1..=4).contains(&model.body_id)
+            || !matches!(action, Action::Idle | Action::CombatIdle)
+        {
+            return None;
+        }
+        let clip = if self.rising {
+            Action::Takeoff
+        } else {
+            Action::Land
+        };
+        let elapsed = now.saturating_duration_since(self.changed);
+        let duration = model.duration(clip);
+        (elapsed < duration).then(|| (clip, elapsed.as_secs_f32() / duration.as_secs_f32()))
     }
 }
 

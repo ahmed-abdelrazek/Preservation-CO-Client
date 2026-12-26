@@ -273,10 +273,9 @@ impl Renderer {
             let Some(effect) = scene.npcs.actors.effects.get(&visual.name) else {
                 continue;
             };
-            let seconds = elapsed - effect.delay;
-            if seconds < 0. || !visual.looping && seconds >= effect.duration {
+            let Some((seconds, looping)) = effect.role_time(elapsed, visual.looping) else {
                 continue;
-            }
+            };
             let depth_group = if visual.fixed_position.is_some() {
                 (1u64 << 48) | visual_index as u64
             } else if actor_id == scene.npcs.local_identity {
@@ -288,7 +287,7 @@ impl Renderer {
                 &effect.parts,
                 &effect.particles,
                 seconds,
-                visual.looping,
+                looping,
                 visual.rotation,
             );
             let mut visual_draws = Vec::with_capacity(batches.len() + 1);

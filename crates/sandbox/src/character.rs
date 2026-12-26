@@ -66,6 +66,7 @@ pub struct CoolEffect {
     pub particles: Vec<crate::weapon_effects::ParticleEffect>,
     pub delay: f32,
     pub duration: f32,
+    repeat_pause: f32,
     /// Authored 3DEffect.ini `OffsetX`/`OffsetY` (pixels).
     pub offset: [f32; 2],
 }
@@ -100,6 +101,7 @@ impl CoolEffect {
                 interval_ms: 33.,
                 blend: crate::weapon_effects::Blend::Alpha,
                 projection_scale: 0.75,
+                cull_clockwise: false,
             }),
         };
         Ok(Self {
@@ -108,6 +110,7 @@ impl CoolEffect {
             parts: vec![part],
             particles: Vec::new(),
             delay: 0.,
+            repeat_pause: 0.,
             offset: [0.; 2],
         })
     }
@@ -133,12 +136,29 @@ impl CoolEffect {
             .fold(0., f32::max);
         Ok(Self {
             delay: effects.delay(&name)?,
+            repeat_pause: if name == crate::weapon_effects::SECOND_REBIRTH {
+                effects.rebirth_pause()?
+            } else {
+                0.
+            },
             offset: effects.offset(&name),
             name,
             parts,
             particles,
             duration,
         })
+    }
+    /// Role3D 0x10007850 includes the idle interval in each cycle.
+    pub fn role_time(&self, elapsed: f32, looping: bool) -> Option<(f32, bool)> {
+        let seconds = elapsed - self.delay;
+        if !seconds.is_finite() || seconds < 0. || self.duration <= 0. {
+            return None;
+        }
+        if looping && self.repeat_pause > 0. {
+            let time = seconds % (self.duration + self.repeat_pause);
+            return (time < self.duration).then_some((time, false));
+        }
+        (looping || seconds < self.duration).then_some((seconds, looping))
     }
     pub fn sample(&self, action: Action, elapsed: Option<f32>) -> Option<f32> {
         if action != Action::Social(sandbox_net::social::Social::Cool) {
@@ -189,6 +209,18 @@ fn effect_sampling_interpolates_then_wraps_or_holds() {
     assert_eq!(effect_frame(0.3, 100., 3, false), 2.);
 }
 impl Part {
+    pub fn projected_triangles<'a>(
+        &'a self,
+        vertices: &'a [([f32; 3], [f32; 2])],
+    ) -> impl Iterator<Item = &'a [u16; 3]> {
+        let cull = self.effect.as_ref().is_some_and(|e| e.cull_clockwise);
+        [&self.mesh.opaque_indices, &self.mesh.alpha_indices]
+            .into_iter()
+            .flat_map(|indices| indices.as_chunks::<3>().0)
+            .filter(move |ids| {
+                !cull || crate::world_effects::front_facing(ids.map(|i| vertices[i as usize].0))
+            })
+    }
     pub fn effect_duration(&self) -> f32 {
         self.effect.as_ref().map_or(0., |e| {
             self.local.as_ref().map_or(1, |m| m.frame_count.max(1)) as f32 * e.interval_ms / 1000.

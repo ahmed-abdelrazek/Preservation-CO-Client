@@ -44,7 +44,7 @@ impl Action {
             _ => (self, Some(progress.fract())),
         }
     }
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 53] = [
         Self::Idle,
         Self::WalkLeft,
         Self::WalkRight,
@@ -96,6 +96,8 @@ impl Action {
         Self::FlyAttack,
         Self::FlyHit,
         Self::FlyDead,
+        Self::Takeoff,
+        Self::Land,
     ];
 
     pub const fn index(self) -> usize {
@@ -110,6 +112,8 @@ impl Action {
             Self::FlyAttack => 48,
             Self::FlyHit => 49,
             Self::FlyDead => 50,
+            Self::Takeoff => 51,
+            Self::Land => 52,
             Self::WalkLeft => 1,
             Self::WalkRight => 2,
             Self::RunLeft => 3,
@@ -147,6 +151,8 @@ impl Action {
             Self::FlyAttack => 520,
             Self::FlyHit => 560,
             Self::FlyDead => 550,
+            Self::Takeoff => 540,
+            Self::Land => 530,
             Self::WalkLeft => 110,
             Self::WalkRight => 111,
             Self::RunLeft => 120,
@@ -194,7 +200,7 @@ impl Action {
             Self::CombatIdle | Self::FlyIdle | Self::FlyCombatIdle | Self::FlyMove => {
                 Some(Self::Idle)
             }
-            Self::Revive => Some(Self::Idle),
+            Self::Revive | Self::Takeoff | Self::Land => Some(Self::Idle),
             _ => None,
         }
     }

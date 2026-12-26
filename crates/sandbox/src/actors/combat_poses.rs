@@ -380,6 +380,12 @@ impl Scene {
                 };
             }
         }
+        if let Some((clip, p)) = self
+            .local_lift
+            .and_then(|l| l.transition_pose(action, model, now))
+        {
+            return (clip, Some(p), attack_facing);
+        }
         (
             fly_action(
                 action,

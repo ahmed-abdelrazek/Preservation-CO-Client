@@ -3,12 +3,49 @@ use sandbox_net::actors::Spawn;
 use std::time::Duration;
 
 #[test]
+fn guard_name_and_bar_match_the_fixed_twin_city_camera() {
+    use crate::action::Action;
+    // Recording 205800 at the two guard positions beside GhostMaster.
+    for (feet, name, bar) in [(416., 314., 327.), (368., 266., 279.)] {
+        for action in [Action::Idle, Action::WalkLeft, Action::Attack] {
+            assert_eq!(feet - name_offset(1., action), name);
+            assert_eq!(feet - role_offset(1., 90) + 1., bar);
+        }
+    }
+    assert_eq!(name_offset(0.6, Action::Idle), 66.);
+    assert_eq!(name_offset(1.1, Action::Jump), 155.);
+    assert_eq!(name_offset(0.95, Action::Idle), 97.);
+}
+
+#[test]
+fn death_and_fade_filter_only_the_native_label_ranges() {
+    for id in [400_001, 499_999] {
+        assert!(!hide_actor_label(id, 0, false));
+        assert!(hide_actor_label(id, 0x800, false));
+        assert!(!hide_actor_label(id, 0x800, true));
+        assert!(hide_actor_label(id, 0x820, true));
+    }
+    for id in [400_000, 500_000, 999_999, 1_000_000] {
+        assert!(!hide_actor_label(id, 0x820, false));
+        assert_eq!(hide_actor_label(id, 0x20, true), id < 1_000_000);
+    }
+}
+
+#[test]
+fn invisibility_alpha_follows_status_without_a_timer() {
+    assert_eq!(role_alpha(0x0040_0000, false), 0.4);
+    assert_eq!(role_alpha(0x0040_0800, false) * 0.5, 0.2);
+    assert_eq!(role_alpha(0x800, false), 1.);
+    assert_eq!(role_alpha(0x400, true), 0.55);
+}
+
+#[test]
 fn creature_labels_align_after_scene_zoom_and_display_scaling() {
     let anchor = [683.25, 384.5];
     let origin = [-24.3, 244.65];
     for zoom in [1.0, 1.3, 2.5] {
         for scale in [1.0, 1.25, 2.0] {
-            let snapped = creature_label_origin(origin, anchor, zoom, scale);
+            let snapped = snap_label_origin(origin, anchor, zoom, scale);
             for i in 0..2 {
                 let project = |v: f32| (anchor[i] + (v - anchor[i]) * zoom) * scale;
                 assert!((project(snapped[i]) - project(origin[i]).round()).abs() < 0.001);

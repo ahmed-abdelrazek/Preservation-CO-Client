@@ -34,7 +34,7 @@ impl App {
         };
         self.npcs
             .actors
-            .sync_status(self.npcs.local_identity, self.local_flags());
+            .sync_role_status(self.npcs.local_identity, self.local_flags(), false);
         self.begin_preview_attack(target);
         for _ in 0..1024 {
             if !self.player.moving() {

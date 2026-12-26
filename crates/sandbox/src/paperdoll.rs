@@ -268,29 +268,59 @@ fn cool_frame(
 ) -> Result<RgbaImage> {
     let social = Action::Social(sandbox_net::social::Social::Cool);
     let (action, progress) = social.presentation(seconds, character.duration(social).as_secs_f32());
-    let burst = effect.sample(social, Some(seconds));
+    let burst = effect
+        .sample(social, Some(seconds))
+        .map(|time| (effect, time));
+    world_frame(
+        &mut frame_textures(assets),
+        character,
+        seconds,
+        action,
+        0.,
+        progress,
+        burst,
+    )
+}
+
+// Share decoded textures across a sheet, releasing them before the next appearance.
+#[cfg(any(test, feature = "dev-checks"))]
+fn frame_textures(assets: &mut Assets) -> impl FnMut(&str) -> Result<std::rc::Rc<RgbaImage>> + '_ {
+    let mut images = std::collections::HashMap::<String, std::rc::Rc<RgbaImage>>::new();
+    move |path| {
+        if let Some(image) = images.get(path) {
+            return Ok(image.clone());
+        }
+        let image = std::rc::Rc::new(assets.image(path)?);
+        images.insert(path.to_owned(), image.clone());
+        Ok(image)
+    }
+}
+
+#[cfg(any(test, feature = "dev-checks"))]
+fn world_frame(
+    texture_for: &mut impl FnMut(&str) -> Result<std::rc::Rc<RgbaImage>>,
+    character: &Character,
+    seconds: f32,
+    action: Action,
+    facing: f32,
+    progress: Option<f32>,
+    burst: Option<(&crate::character::CoolEffect, f32)>,
+) -> Result<RgbaImage> {
     let mut image = RgbaImage::from_pixel(512, 512, image::Rgba([24, 28, 32, 255]));
     let mut depth = vec![f32::INFINITY; 512 * 512];
     let convert = |p: [f32; 3]| [256. + p[0], 380. + p[1], p[2]];
     for (part, time) in character.parts.iter().map(|p| (p, seconds)).chain(
         burst
             .into_iter()
-            .flat_map(|t| effect.parts.iter().map(move |p| (p, t))),
+            .flat_map(|(effect, t)| effect.parts.iter().map(move |p| (p, t))),
     ) {
         let opacity = part.opacity(time);
         if opacity <= 0. {
             continue;
         }
-        let vertices = character.vertices(part, time, action, 0., progress);
-        let texture = assets.image(&part.texture)?;
-        for ids in part
-            .mesh
-            .opaque_indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .chain(part.mesh.alpha_indices.as_chunks::<3>().0.iter())
-        {
+        let vertices = character.vertices(part, time, action, facing, progress);
+        let texture = texture_for(&part.texture)?;
+        for ids in part.projected_triangles(&vertices) {
             let v = ids
                 .iter()
                 .map(|i| vertices[*i as usize])
@@ -313,11 +343,11 @@ fn cool_frame(
     for (p, time) in character.particles.iter().map(|p| (p, seconds)).chain(
         burst
             .into_iter()
-            .flat_map(|t| effect.particles.iter().map(move |p| (p, t))),
+            .flat_map(|(effect, t)| effect.particles.iter().map(move |p| (p, t))),
     ) {
-        let texture = assets.image(&p.texture)?;
+        let texture = texture_for(&p.texture)?;
         for v in character
-            .particle_vertices(p, time, action, 0., progress)
+            .particle_vertices(p, time, action, facing, progress)
             .as_chunks::<3>()
             .0
             .iter()
@@ -338,6 +368,55 @@ fn cool_frame(
         }
     }
     Ok(image)
+}
+
+/// Fixed camera and foot anchor for comparison with original world captures.
+#[cfg(any(test, feature = "dev-checks"))]
+pub fn export_world_poses(
+    assets: &mut Assets,
+    character: &Character,
+    directory: &std::path::Path,
+) -> Result<()> {
+    let actions = [
+        Action::Idle,
+        Action::WalkLeft,
+        Action::RunLeft,
+        Action::Jump,
+        Action::Attack,
+        Action::Dead,
+        Action::Corpse,
+    ];
+    let mut sheet = RgbaImage::new(8 * 256, (actions.len() as u32 + 1) * 256);
+    let mut textures = frame_textures(assets);
+    let mut samples = Vec::new();
+    for (row, action) in std::iter::once(Action::Idle).chain(actions).enumerate() {
+        for col in 0..8u32 {
+            let direction = if row == 0 { col } else { 7 };
+            let facing = -(direction as f32 + 1.) * std::f32::consts::FRAC_PI_4;
+            let fraction = if row == 0 { 0. } else { col as f32 / 7. };
+            let seconds = character.duration(action).as_secs_f32() * fraction;
+            let frame = world_frame(
+                &mut textures,
+                character,
+                seconds,
+                action,
+                facing,
+                Some(fraction),
+                None,
+            )?;
+            let tile = image::imageops::crop_imm(&frame, 128, 188, 256, 256);
+            image::imageops::replace(&mut sheet, &*tile, i64::from(col) * 256, row as i64 * 256);
+            samples.push(serde_json::json!({"row":row,"column":col,"action":action.catalog_id(),"direction":direction,"progress":fraction,"seconds":seconds}));
+        }
+    }
+    sheet.save(directory.join("world-poses.png"))?;
+    std::fs::write(
+        directory.join("world-poses.json"),
+        serde_json::to_vec_pretty(
+            &serde_json::json!({"softwareFixture":true,"tileSize":256,"anchor":[128,192],"samples":samples}),
+        )?,
+    )?;
+    Ok(())
 }
 
 fn raster(

@@ -380,30 +380,25 @@ impl Renderer {
                 continue;
             };
             let part_opacity = part.opacity(part_time)
-                * if local_ghost && part.effect.is_none() {
-                    0.55
+                * if part.effect.is_none() {
+                    actor_draws::role_alpha(scene.npcs.actors.local_flags, local_ghost)
                 } else {
                     1.0
                 };
-            let triangles = self.push_vertices(
-                part.mesh
-                    .opaque_indices
-                    .iter()
-                    .chain(&part.mesh.alpha_indices)
-                    .map(|i| {
-                        let (p, uv) = vertices[*i as usize];
-                        Vertex {
-                            brightness: 1.0,
-                            position: clip(
-                                [origin[0] + p[0], origin[1] + p[1]],
-                                (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
-                                viewport,
-                            ),
-                            uv,
-                            opacity: part_opacity,
-                        }
-                    }),
-            );
+            let triangles =
+                self.push_vertices(part.projected_triangles(&vertices).flatten().map(|i| {
+                    let (p, uv) = vertices[*i as usize];
+                    Vertex {
+                        brightness: 1.0,
+                        position: clip(
+                            [origin[0] + p[0], origin[1] + p[1]],
+                            (0.5 + p[2] * 0.0005).clamp(0.001, 0.999),
+                            viewport,
+                        ),
+                        uv,
+                        opacity: part_opacity,
+                    }
+                }));
             hero_meshes.push(Draw {
                 texture,
                 vertices: triangles,
@@ -518,23 +513,30 @@ impl Renderer {
                 crate::labels::hero_label(character, self.scale, hero_hover, color)?,
             );
         }
-        if hero_hover {
+        let zoom = self.zoom.factor();
+        let name_y = ground[1]
+            - actor_draws::name_offset(character.display_scale, action)
+            - player.height / zoom;
+        let show_hero = scene.npcs.actors.local_flags & 0x20 == 0;
+        if hero_hover && show_hero {
             self.draw_player_title(
                 assets,
                 scene,
                 scene.npcs.local_identity,
                 &character.name,
-                [origin[0], origin[1] - 139.],
+                [origin[0], name_y],
                 &mut world_overlays,
             )?;
         }
-        if let Some(hero_label_id) = self.textures.id(hero_label) {
+        if show_hero && let Some(hero_label_id) = self.textures.id(hero_label) {
             let vertices = self.push_quad(
-                [
-                    (origin[0] - 128.0).round(),
-                    (origin[1] - 139. - lift).round(),
-                ],
-                [256.0, 27. + lift],
+                actor_draws::snap_label_origin(
+                    [origin[0] - 128. / zoom, name_y - lift / zoom],
+                    ground,
+                    zoom,
+                    self.scale,
+                ),
+                [256.0 / zoom, (27. + lift) / zoom],
                 viewport,
             );
             world_overlays.push(Draw {

@@ -1,5 +1,45 @@
 use super::*;
 #[test]
+fn second_rebirth_uses_spawn_then_updates_without_duplicate_holders() {
+    let mut scene = Scene::default();
+    let hero = 1_000_001;
+    let other = 1_000_002u32;
+    let mut raw = [0u8; 92];
+    raw[..4].copy_from_slice(&[92, 0, 246, 3]);
+    raw[4..8].copy_from_slice(&other.to_le_bytes());
+    raw[60] = 2;
+    let spawn = sandbox_net::actors::Spawn::decode(&raw).unwrap();
+    scene
+        .records
+        .insert(other, Actor::new(spawn, Instant::now()));
+    scene.sync_role_status(hero, 0, true);
+    let clocks = scene.status_clocks.clone();
+    scene.sync_role_status(hero, 0, true);
+    assert_eq!(scene.status_clocks, clocks);
+    let visuals = scene.visuals();
+    assert_eq!(visuals.len(), 2);
+    assert_eq!((visuals[0].actor, visuals[1].actor), (hero, other));
+    assert!(
+        visuals
+            .iter()
+            .all(|v| v.name == crate::weapon_effects::SECOND_REBIRTH && v.looping)
+    );
+    for count in [0, 1, 3, u64::MAX, 2] {
+        scene
+            .records
+            .get_mut(&other)
+            .unwrap()
+            .attributes
+            .insert(23, count);
+        scene.sync_role_status(hero, 0, false);
+        assert_eq!(scene.visuals().len(), usize::from(count == 2));
+    }
+    scene.records.clear();
+    scene.sync_role_status(0, 0, false);
+    assert!(scene.visuals().is_empty());
+}
+
+#[test]
 fn losing_the_last_speed_flag_never_reopens_a_finished_swing() {
     let mut scene = Scene::default();
     scene.sync_status(1, 0x840000);
@@ -778,6 +818,39 @@ fn fly_lifts_both_views_and_resets_on_respawn() {
     actor.spawn.equipment[3] = 500009;
     let model = Character::load_actor(&mut assets, &actor.spawn).unwrap();
     let map = crate::map::Map::load(&mut assets, 1038).unwrap();
+    // Status edges on an already visible archer, independent of the lift tick.
+    let start = Instant::now();
+    let flying = 0x0800_0000;
+    let up = Lift::sync(None, Some(0), flying, start).unwrap();
+    let mid = start + model.duration(Action::Takeoff) / 2;
+    let repeated = Lift::sync(Some(up), Some(flying), flying, mid).unwrap();
+    let (clip, p) = repeated.transition_pose(Action::Idle, &model, mid).unwrap();
+    assert_eq!(clip, Action::Takeoff);
+    assert!((p - 0.5).abs() < 0.001);
+    assert!(up.transition_pose(Action::Attack, &model, mid).is_none());
+    assert!(
+        up.transition_pose(Action::Idle, &model, start + model.duration(clip))
+            .is_none()
+    );
+    let end = start + Duration::from_secs(2);
+    let down = Lift::sync(Some(up), Some(flying), 0, end).unwrap();
+    assert_eq!(
+        down.transition_pose(Action::Idle, &model, end),
+        Some((Action::Land, 0.))
+    );
+    assert!(down.transition_pose(Action::RunLeft, &model, end).is_none());
+    assert!(
+        Lift::sync(None, None, flying, start)
+            .unwrap()
+            .transition_pose(Action::Idle, &model, start)
+            .is_none()
+    );
+    assert!(
+        Lift::sync(Some(up), Some(flying), 0x20, end)
+            .unwrap()
+            .transition_pose(Action::Idle, &model, end)
+            .is_none()
+    );
     let mut scene = Scene::default();
     scene.sync_status(1_000_001, actor.spawn.flags);
     scene.replace(vec![actor.clone()]);

@@ -69,8 +69,15 @@ impl Scene {
         if !actor.is_ghost() {
             let lift = self.remote_lifts.get(&actor.spawn.identity).copied();
             if actor.motion != Motion::Dead {
-                result.action =
-                    fly_action(result.action, actor.spawn.flags, model.body_id, lift, now);
+                if let Some((clip, p)) =
+                    lift.and_then(|l| l.transition_pose(result.action, model, now))
+                {
+                    result.action = clip;
+                    result.progress = Some(p);
+                } else {
+                    result.action =
+                        fly_action(result.action, actor.spawn.flags, model.body_id, lift, now);
+                }
             }
             result.height = lift_height(lift, model, now, result.height);
         }

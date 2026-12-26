@@ -30,6 +30,64 @@ pub struct Timing {
     pub interval_ms: f32,
     pub blend: Blend,
     pub projection_scale: f32,
+    pub cull_clockwise: bool,
+}
+
+pub(crate) const ROLE_EFFECTS: [&str; 5] =
+    ["LevelUp", "Tornado", "SuperSoldier", "SuperXp", "SuperXp-3"];
+pub(crate) const SECOND_REBIRTH: &str = "2NDMetempsychosis";
+pub(crate) const COOL_EFFECTS: [&str; 8] = [
+    "warrior",
+    "warrior-s",
+    "fighter",
+    "fighter-s",
+    "archer",
+    "archer-s",
+    "taoist",
+    "taoist-s",
+];
+
+fn cull_clockwise(name: &str, tag: Option<[u8; 4]>) -> bool {
+    tag != Some(*b"2SID")
+        && ROLE_EFFECTS
+            .into_iter()
+            .chain([
+                "goldendragon",
+                "phoenix",
+                "fastflash",
+                "goldenkylin",
+                "purpleray",
+                "warrior-s",
+                "fighter",
+                "fighter-s",
+                "archer-s",
+                "taoist",
+                "taoist-s",
+            ])
+            .any(|n| n.eq_ignore_ascii_case(name))
+}
+
+#[test]
+fn role_mesh_sidedness() {
+    assert!(cull_clockwise("levelup", None));
+    assert!(!cull_clockwise("Tornado", Some(*b"2SID")));
+    assert!(!cull_clockwise("Pigeon", None));
+    assert!(cull_clockwise("Phoenix", None));
+    assert!(!cull_clockwise("goldendragon", Some(*b"2SID")));
+    for name in [
+        "rainbow",
+        "moon",
+        "recovery",
+        "LuckDiffuse",
+        "LuckAbsorb",
+        SECOND_REBIRTH,
+        "warrior",
+        "archer",
+        "Aegis4",
+        "bless",
+    ] {
+        assert!(!cull_clockwise(name, None));
+    }
 }
 #[derive(Clone)]
 pub struct ParticleEffect {
@@ -128,6 +186,7 @@ impl Catalog {
                 interval_ms,
                 blend,
                 projection_scale,
+                cull_clockwise: false,
             };
             let doc = C3Document::parse(
                 &assets.read(
@@ -176,12 +235,16 @@ impl Catalog {
                     .or_else(|| doc.motions.first())
                     .ok_or("Effect motion missing")?
                     .clone();
+                let cull_clockwise = cull_clockwise(name, mesh.extension_tag);
                 parts.push(Part {
                     mesh,
                     texture: texture.clone(),
                     local: Some(motion),
                     track,
-                    effect: Some(timing.clone()),
+                    effect: Some(Timing {
+                        cull_clockwise,
+                        ..timing.clone()
+                    }),
                 });
             }
         }
@@ -194,6 +257,18 @@ impl Catalog {
             particles.len()
         );
         Ok((parts, particles))
+    }
+    pub fn rebirth_pause(&self) -> Result<f32> {
+        let interval: u32 = self
+            .definitions
+            .section(SECOND_REBIRTH)
+            .and_then(|s| s.first("LoopInterval"))
+            .ok_or("Missing rebirth loop interval")?
+            .parse()?;
+        if interval > 60_000 {
+            return Err("Rebirth loop interval exceeds limit".into());
+        }
+        Ok(interval as f32 / 1000.)
     }
     pub fn delay(&self, name: &str) -> Result<f32> {
         let delay: u32 = self

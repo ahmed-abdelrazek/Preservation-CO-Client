@@ -398,9 +398,13 @@ impl App {
             } else {
                 flags
             };
+            let second_rebirth = self.world_ui.status.as_ref().is_some_and(|status| {
+                status.character.identity == self.npcs.local_identity
+                    && status.attributes.get(&23) == Some(&2)
+            });
             self.npcs
                 .actors
-                .sync_status(self.npcs.local_identity, pose_flags);
+                .sync_role_status(self.npcs.local_identity, pose_flags, second_rebirth);
             if pose_flags & 0x420 != 0 {
                 self.spell_stun_until = None;
             }

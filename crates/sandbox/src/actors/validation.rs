@@ -86,30 +86,18 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
     let input: serde_json::Value = serde_json::from_slice(&std::fs::read(probe)?)?;
     let records = input["actors"]
         .as_array()
-        .filter(|v| v.len() <= 512)
+        .filter(|v| (1..=512).contains(&v.len()))
         .ok_or("Missing bounded native actor records")?;
     std::fs::create_dir(output)?;
     let mut checked = HashSet::new();
+    let mut identities = HashMap::new();
     let mut results = Vec::new();
     let mut failed = false;
     for record in records {
         let hex = record["rawHex"]
             .as_str()
             .ok_or("Missing actor packet bytes")?;
-        if hex.len() > 2048 || !hex.len().is_multiple_of(2) {
-            return Err("Invalid actor hex length".into());
-        }
-        let bytes = hex
-            .as_bytes()
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|c| {
-                let text = std::str::from_utf8(c)?;
-                Ok(u8::from_str_radix(text, 16)?)
-            })
-            .collect::<crate::assets::Result<Vec<_>>>()?;
-        let spawn = sandbox_net::actors::Spawn::decode(&bytes)?;
+        let spawn = decode_actor(hex)?;
         let actor = Actor::new(spawn, Instant::now());
         if !checked.insert(key(&actor)) {
             continue;
@@ -136,9 +124,14 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
                     }
                 }
             }
-            let directory = output.join(format!("actor-{}", actor.spawn.identity));
+            let directory =
+                output.join(appearance_directory(&mut identities, actor.spawn.identity));
             std::fs::create_dir(&directory)?;
             crate::paperdoll::export(assets, &model, &directory)?;
+            #[cfg(feature = "dev-checks")]
+            if checked.len() <= 12 {
+                crate::paperdoll::export_world_poses(assets, &model, &directory)?;
+            }
             Ok(
                 serde_json::json!({"name":actor.spawn.name(),"identity":actor.spawn.identity,"lookface":actor.spawn.lookface,"body":model.body_id,"scale":model.display_scale,"textures":textures,"actions":Action::ALL.len(),"audio":sound,"groundZRange":model.parts.first().map(|part|{
                     let points=model.vertices(part,0.,Action::Idle,0.,Some(0.));
@@ -173,22 +166,32 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
         "moon",
         "recovery",
     ];
-    for name in gem_effects.into_iter().chain([
+    let required_effects: Vec<_> = gem_effects
+        .into_iter()
+        .chain(crate::weapon_effects::ROLE_EFFECTS)
+        .chain(crate::weapon_effects::COOL_EFFECTS)
+        .chain([
+            crate::weapon_effects::SECOND_REBIRTH,
+            "LuckDiffuse",
+            "LuckAbsorb",
+            "Aegis1",
+            "Aegis2",
+            "Aegis3",
+            "Aegis4",
+            "bless",
+            "zf2-e250",
+            "zf2-e001",
+        ])
+        .collect();
+    for name in required_effects.iter().copied().chain([
         "dragonhate",
         "reddragon",
-        "Aegis4",
-        "zf2-e250",
-        "zf2-e001",
-        "SuperXp-3",
-        "Tornado",
-        "SuperSoldier",
         "Thunder",
         "flysword6",
         "ballblast1",
         crate::xp_timer::FIRE_EFFECT,
     ]) {
-        let required =
-            gem_effects.contains(&name) || ["zf2-e250", "zf2-e001", "SuperXp-3"].contains(&name);
+        let required = required_effects.contains(&name);
         let check = (|| -> crate::assets::Result<_> {
             let effect =
                 crate::character::CoolEffect::load(assets, &catalog, &textures, name.into())?;
@@ -315,4 +318,58 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
         );
     }
     Ok(())
+}
+
+fn decode_actor(hex: &str) -> crate::assets::Result<sandbox_net::actors::Spawn> {
+    if hex.len() > 2048
+        || !hex.len().is_multiple_of(2)
+        || !hex.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("Invalid actor hex".into());
+    }
+    let bytes = hex
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| {
+            let text = std::str::from_utf8(c)?;
+            Ok(u8::from_str_radix(text, 16)?)
+        })
+        .collect::<crate::assets::Result<Vec<_>>>()?;
+    Ok(sandbox_net::actors::Spawn::decode(&bytes)?)
+}
+
+fn appearance_directory(counts: &mut HashMap<u32, usize>, identity: u32) -> String {
+    let n = counts.entry(identity).or_default();
+    *n += 1;
+    if *n == 1 {
+        format!("actor-{identity}")
+    } else {
+        format!("actor-{identity}-{n}")
+    }
+}
+
+#[test]
+fn successive_forms_get_separate_replay_directories() {
+    let mut counts = HashMap::new();
+    assert_eq!(appearance_directory(&mut counts, 42), "actor-42");
+    assert_eq!(appearance_directory(&mut counts, 43), "actor-43");
+    assert_eq!(appearance_directory(&mut counts, 42), "actor-42-2");
+    assert_eq!(appearance_directory(&mut counts, 42), "actor-42-3");
+}
+
+#[test]
+fn actor_replay_rejects_invalid_packet_text() {
+    let packet = format!("5c00f60301000000{}", "00".repeat(84));
+    assert_eq!(decode_actor(&packet).unwrap().identity, 1);
+    for invalid in [
+        &packet[1..],
+        &packet.replace("01", "+1"),
+        &packet.replace("01", "é"),
+        &"00".repeat(1025),
+        "5c00",
+    ] {
+        assert!(decode_actor(invalid).is_err());
+    }
 }

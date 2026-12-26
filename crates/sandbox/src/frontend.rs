@@ -72,35 +72,31 @@ impl Input {
             self.selected = false;
         }
     }
-    pub fn backspace(&mut self) {
+    pub fn backspace(&mut self) -> bool {
+        let before = self.value.len();
         if self.selected {
             self.clear_selection();
-            return;
-        }
-        if crate::unicode_text::enabled() {
+        } else if crate::unicode_text::enabled() {
             let start = crate::unicode_text::previous(&self.value, self.caret);
             self.value.drain(start..self.caret);
             self.caret = start;
-            return;
-        }
-        if let Some((index, _)) = self.value[..self.caret].char_indices().next_back() {
+        } else if let Some((index, _)) = self.value[..self.caret].char_indices().next_back() {
             self.value.drain(index..self.caret);
             self.caret = index;
         }
+        self.value.len() != before
     }
-    pub fn delete(&mut self) {
+    pub fn delete(&mut self) -> bool {
+        let before = self.value.len();
         if self.selected {
             self.clear_selection();
-            return;
-        }
-        if crate::unicode_text::enabled() {
+        } else if crate::unicode_text::enabled() {
             let end = crate::unicode_text::next(&self.value, self.caret);
             self.value.drain(self.caret..end);
-            return;
-        }
-        if let Some(c) = self.value[self.caret..].chars().next() {
+        } else if let Some(c) = self.value[self.caret..].chars().next() {
             self.value.drain(self.caret..self.caret + c.len_utf8());
         }
+        self.value.len() != before
     }
     pub fn left(&mut self) {
         self.selected = false;
@@ -276,6 +272,13 @@ Confirmation::Remember(_)=>Cow::Borrowed("Remember this account? We do not recom
             },
             profession: [100, 10, 40, 20][self.profession],
         }
+    }
+    pub fn creation_rejected(&mut self, reason: String) {
+        self.page = Page::Details;
+        self.online_phase = None;
+        self.online_progress = None;
+        self.edited();
+        self.error = Some(reason);
     }
     pub fn return_login(&mut self) {
         self.online_progress = None;

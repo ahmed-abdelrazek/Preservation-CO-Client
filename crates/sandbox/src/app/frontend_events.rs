@@ -459,8 +459,18 @@ impl App {
                 let visual = self.front.focus != frontend::Field::Password;
                 if let Some(input) = self.front.input() {
                     match event.physical_key {
-                        PhysicalKey::Code(KeyCode::Backspace) => input.backspace(),
-                        PhysicalKey::Code(KeyCode::Delete) => input.delete(),
+                        PhysicalKey::Code(key @ (KeyCode::Backspace | KeyCode::Delete)) => {
+                            let changed = if key == KeyCode::Backspace {
+                                input.backspace()
+                            } else {
+                                input.delete()
+                            };
+                            // start.dat sprite 373 plays the typing cue on text changes.
+                            if changed && page == frontend::Page::Login {
+                                self.frontend_audio
+                                    .typing(self.audio.as_ref().and_then(|a| a.mixer()), page);
+                            }
+                        }
                         PhysicalKey::Code(KeyCode::ArrowLeft) => {
                             if let Some(caret) = visual
                                 .then(|| {

@@ -1,4 +1,20 @@
 use super::*;
+
+// A stalled UI can outlast the worker's bounded retry for its final error.
+// Only an empty, still-connected channel means "try again next frame".
+fn next_event(
+    events: &std::sync::mpsc::Receiver<sandbox_net::session::Event>,
+) -> Option<sandbox_net::session::Event> {
+    use std::sync::mpsc::TryRecvError;
+    match events.try_recv() {
+        Ok(event) => Some(event),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => Some(sandbox_net::session::Event::Failed(
+            "Connection lost. Please login again.".into(),
+        )),
+    }
+}
+
 impl App {
     pub(super) fn local_flags(&self) -> u64 {
         self.world_ui
@@ -50,11 +66,10 @@ impl App {
                 .is_some_and(|r| !r.minimap_captured() && !r.minimap_button_at(self.cursor))
     }
     pub(super) fn poll_network(&mut self) {
-        let events = self
-            .session
-            .as_ref()
-            .map_or_else(Vec::new, |s| s.events.try_iter().take(16).collect());
-        for event in events {
+        for _ in 0..16 {
+            let Some(event) = self.session.as_ref().and_then(|s| next_event(&s.events)) else {
+                break;
+            };
             match event {
                 sandbox_net::session::Event::Phase(phase) => {
                     self.front.online_phase = Some(phase);
@@ -65,7 +80,7 @@ impl App {
                         self.online_load_failed(
                             "Warm-up check expected the private Test[PM] fixture".into(),
                         );
-                        continue;
+                        return;
                     }
                     eprintln!(
                         "Received character {} (level {})",
@@ -80,9 +95,7 @@ impl App {
                     self.front.edited();
                 }
                 sandbox_net::session::Event::CreationRejected(error) => {
-                    self.front.page = frontend::Page::Details;
-                    self.front.error = Some(error);
-                    self.front.edited();
+                    self.front.creation_rejected(error);
                 }
                 sandbox_net::session::Event::CreationAccepted => {
                     self.front.page = frontend::Page::Loading(
@@ -160,7 +173,7 @@ impl App {
                             }
                             Err(error) => {
                                 self.online_load_failed(error);
-                                continue;
+                                return;
                             }
                         }
                     }
@@ -234,6 +247,7 @@ impl App {
                     self.reset_online_session();
                     self.front.return_login();
                     self.front.error = Some(format!("Connection failed: {error}"));
+                    return;
                 }
             }
         }
@@ -453,5 +467,35 @@ impl App {
             gate.fence = Some(renderer.gpu_fence());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_event;
+    use sandbox_net::session::{Event, Phase};
+    use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn worker_exit_after_a_full_queue_is_not_an_idle_connection() {
+        let (tx, rx) = sync_channel(1);
+        assert!(next_event(&rx).is_none());
+        tx.try_send(Event::Phase(Phase::WorldReceived)).unwrap();
+        assert!(tx.try_send(Event::Failed("timeout".into())).is_err());
+        drop(tx);
+        assert!(matches!(
+            next_event(&rx),
+            Some(Event::Phase(Phase::WorldReceived))
+        ));
+        assert!(matches!(next_event(&rx), Some(Event::Failed(_))));
+    }
+
+    #[test]
+    fn queued_failure_preserves_the_servers_reason() {
+        let (tx, rx) = sync_channel(1);
+        tx.try_send(Event::Failed("account rejected".into()))
+            .unwrap();
+        drop(tx);
+        assert!(matches!(next_event(&rx), Some(Event::Failed(s)) if s == "account rejected"));
     }
 }

@@ -206,6 +206,16 @@ world. Returning with Ctrl+F2 restarts frontend music. No audio device leaves th
 preview usable with a diagnostic. Headless checks decode clips without opening
 an output device; audible timing still needs listening on the host.
 
+In the [frozen login movie](login-ui-reference.md), sprite 373 frame 1
+binds both userNameTxt.onChanged and passwordTxt.onChanged to
+txtChangedSound. Static JPEXS 26.6.0 inspection found three choices in
+flashLogin.ini [accountPanel], keyboardDown_0 through keyboardDown_2
+(key_1.mp3 through key_3.mp3). The movie avoids consecutive repeats
+by picking randomly. Rust uses its existing rotating typing cues.
+Backspace and Delete now use that path once per successful removal,
+including a selection. Empty fields and attempts past the caret boundary
+stay silent. This edit is local to login and has no server packet.
+
 ## Prepare artwork and run
 
 The client uses Rust input/layout and wgpu rendering, with original bitmap

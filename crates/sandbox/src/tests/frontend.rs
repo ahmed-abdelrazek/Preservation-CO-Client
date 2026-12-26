@@ -73,6 +73,26 @@ fn intro_blocks_both_modes_and_does_not_replay_after_return_to_login() {
     }
 }
 #[test]
+fn creation_rejection_stays_visible_until_dismissed_and_allows_a_new_name() {
+    let mut f = front();
+    f.online = true;
+    f.page = Page::Loading(Destination::World, Duration::ZERO);
+    f.name.insert("Visitor");
+    f.creation_rejected("Name already taken".into());
+    assert!(matches!(f.page, Page::Details));
+    assert_eq!(f.error.as_deref(), Some("Name already taken"));
+    assert_eq!(f.name.value, "Visitor");
+    assert!(matches!(f.enter(Duration::ZERO), Event::None));
+    assert!(f.error.is_none());
+    assert!(matches!(f.page, Page::Details));
+    f.name.value = "VisitorTwo".into();
+    f.edited();
+    f.enter(Duration::ZERO);
+    assert!(matches!(f.page, Page::Confirm));
+    assert!(matches!(f.enter(Duration::ZERO), Event::CreateOnline(_)));
+}
+
+#[test]
 fn online_login_never_uses_preview_timers_and_can_be_cancelled() {
     let mut f = front();
     f.online = true;
@@ -190,6 +210,33 @@ fn preview_flow_waits_for_both_deadlines_and_asset_readiness() {
     f.update(Duration::from_secs(7), true);
     assert_eq!(f.page, Page::World);
 }
+#[test]
+fn login_deletions_signal_typing_only_when_the_field_changes() {
+    let mut f = front();
+    f.page = Page::Login;
+    f.intro = None;
+    for field in [Field::Account, Field::Password] {
+        f.focus = field;
+        let input = f.input().unwrap();
+        assert!(!input.backspace());
+        assert!(!input.delete());
+        input.insert("abc");
+        assert!(!input.delete());
+        assert!(input.backspace());
+        input.caret = 0;
+        assert!(!input.backspace());
+        assert!(input.delete());
+        assert_eq!(input.value, "b");
+        input.selected = true;
+        assert!(input.delete());
+        assert!(!input.delete());
+        input.insert("abc");
+        input.selected = true;
+        assert!(input.backspace());
+        assert!(!input.backspace());
+    }
+}
+
 #[test]
 fn text_editing_keeps_unicode_boundaries_and_masks_selection() {
     let mut input = Input::default();

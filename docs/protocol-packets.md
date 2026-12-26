@@ -256,9 +256,13 @@ from 16/18, clears local movement and replies through **0x4c060c** with subtype
 138: packed corrected coordinates at 12/14, zero 16/18, current local facing at
 20. The runtime follows this exchange, cancels the old route/jump, invalidates
 queued input by correction epoch and snaps presentation. Known/duplicate own
-jump echoes confirm a destination without playing the movement twice. Same-map
-74/86 relocations update position; another map remains an explicit unsupported
-transition, not a fabricated continuation on the old map.
+jump echoes confirm a destination without playing the movement twice.
+After world entry reaches 130, the session worker handles 74 and hero 86
+before the movement fallback. It takes the map from data, checks for a
+nonzero map and facing 0–7, pauses movement, resets local map state and
+publishes the destination to the renderer. A different map triggers a new
+load. A same-map relocation can reuse the existing scene. See
+[the interrupted transfer check](remaining-phases.md#phase-9-recovery-checks).
 
 Windows and Linux native probes each verified walk out, run back, jump out and
 jump back through **fresh admission after every action**. Test[PM] was restored

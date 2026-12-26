@@ -111,7 +111,13 @@ At 1366×768 and 100% zoom, the Windows offline scene viewed from
 (420,382) showed ZhangChenjun's model and name together at (413,381).
 The private server snapshot from (444,453) included GhostMaster,
 TCCaptain and Conductress only. Its successful replay leaves the online
-appearance of NPC 4450 unverified.
+appearance of NPC 4450 unverified in that earlier run.
+
+On December 26, the [Phase 7 online run](remaining-phases.md#phase-7-online-checks)
+reached Twin City (416,383) and captured NPC 4450 with a model and
+name in the Windows GPU client. The server returned separate empty
+equipment and reward pages. This uses the approved installation
+fallback and leaves the original 5065 profile assignment unresolved.
 
 The [guard types](monster-names.md) come from cq_monstertype 900, 910 and
 911. The 27 single-cell cq_generator rows use their exact tiles. The other
@@ -259,6 +265,20 @@ In the Rust client, `Event::Failed` resets the world and session, then
 `return_login` clears the password and selects the login page. The
 [one-time admission retry](inspection-trade.md) applies before the initial
 character arrives. It cannot rejoin a disconnected world session.
+
+If the 64-event channel stays full for the worker's entire final retry
+window, the worker may exit without delivering its reason. The app now
+distinguishes a disconnected event receiver from a temporarily empty one.
+It handles a queued failure first, otherwise a closed channel returns the
+player to login. Polling stops immediately on session reset or load failure.
+This protects the Rust worker boundary and requires no new server packet.
+
+The [registration reply](protocol-packets.md#registration-replies-and-continuing-attributes)
+on channel 2100 can reject a pending name while leaving the session usable.
+The client now clears loading state and invalidates the form before setting
+the reason. Calling `edited()` afterwards used to erase it in the same frame.
+The [Phase 9 checks](remaining-phases.md#phase-9-recovery-checks) cover
+rejection, dismissal and a successful retry against the supplied server.
 
 ## Run the client
 
@@ -821,6 +841,31 @@ Automated tests verify `resolve_head_key`, `npc::Model` loading with `FixDir`/`E
 - **Same-Map Relocation & Faster Cross-Map Transfers (`app/network.rs`, `online_world.rs`)**: `Event::World` relocates in-place without reloading when `self.map.id == world.location.map` (instant same-map Revive). Cross-map transfers use `sync_channel(64)`, a `64`-texture / `24 ms` per-frame drain budget (`16` / `8 ms` on initial login), a `1024.0` non-ground sprite preload margin (leaving far offscreen sprites to background streaming), and skip remote NPC model blocking and the `33 ms` draw throttle in `update_world_handoff` when `!gate.requires_loading_frame && gate.animations_warmed`.
 - **Guild & Twin City `cq_action` Cleanup (`preservation-co-online`)**: Backed up live MySQL to `cq-before-guild-text-fix.sql`, updated 184 `cq_action` rows replacing `Twin Dragon`/`Twin Dragons`/`Twin Long City` with `Twin City` and standalone `gang`/`gangs` with `guild`/`guilds` (preserving `GangStation*`, `Gangnam~Region`, and `gangwoods`), and added `"帮派": "guild"` to `tools/localization/english-overrides.json`.
 - **Desert City Conductress & Monster-Kill CP Rewards (`preservation-co-online`)**: Backed up live MySQL to `cq-before-desert-npc-and-cp-rewards.sql` (leaving `server/baseline/cq.sql` untouched). Renamed `cq_action 11413` (`Bird~Island. 10363`, which teleports to Mystic Castle entrance `1000 85 323`) to `Mystic~Castle. 10363` and replaced `"London"` in `11434`/`1212777` with `Mystic Castle`. Verified in `MsgServer.exe 0x4466ab`/`0x448729` (`type = 1001`, `e_money += N`) that `cq_monstertype.action` awards CPs (`attrib 30`) directly to the killer on death and chains via `id_next`; added `cq_action` rows `1950000000 + id` awarding `25..=100` CPs scaled by monster level (`1..=130`) across all 432 `attack_user = 3` monsters while preserving their prior `id_next` actions.
+
+## December 26 Job Center GreatMerchant
+
+The supplied server baseline has six static NPCs on 1004 and no 4999.
+The playtest shop below uses lookface 1390, which the original client
+labels GreatMerchant via Npc.ini NpcType139. Its type 1 opened the shop
+interface directly. The custom [dialogue migration](../tools/server-lab/great-merchant.sql)
+keeps the same appearance, tile (52,50), eight items and live CP prices.
+It sets type 2, sort 0 and task 9599001. The original catalog remains
+available for older type 1 servers.
+
+The two pages use native 2031 contact and 2032 choices. See the
+[client option mapping](protocol-packets.md#alternate-npc-choices-december-18)
+and [server dispatch](dec16-combat-crafting-quests.md#npc-exchanges).
+Like the supplied 9600023 / 9600190 merchant path, each confirmed order
+checks one free slot (508), checks and debits CPs (1001) and grants one
+item (501). A failed grant branches to a refund. These are sequential
+server actions, not an atomic transaction.
+
+Apply once after provisioning the playtest shop, with players logged out.
+Back up NPC 4999 and confirm the reserved action and task range is free.
+Restart MsgServer and NpcServer to load the scripts. Do not rerun the
+old shop setup over the dialogue. The isolated server test used the same
+scripts beside a fresh character on 1010 and verified page navigation,
+DragonBall confirmation, Back and rejection of a Meteor with zero CPs.
 
 ## December 14 Bridge Depth Sorting, Mall Garments & Job Center PromoMerchant
 

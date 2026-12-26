@@ -1,6 +1,6 @@
 # Conquer 5065 remaining development plan
 
-Working baseline, 22 December 2026 · **4.3 and Phase 5 checks complete · Next 4.1 and 4.2 synchronized original captures**
+Working baseline, 26 December 2026 · **Phase 9 session recovery tested on the isolated server**
 
 The [joint run45 report](dec16-online-transactions.md#combined-actor-and-item-checks-on-december-22)
 records the observer and ledger checks. Include the outstanding 3.1 bow
@@ -66,19 +66,31 @@ sizes. Keep these as regression baselines. Neither needs a complete rebuild.
 
 - [x] **1.1 sample** Run the [558-step warehouse route](movement.md#twin-city-warehouse-route)
   from the Bird Island return, open NPC 8 and verify the saved position.
-- [ ] **1.1** Repeat walk, run, Ctrl-jump and floor clicks through the minimap
-  with scaled input. Check blocked terrain, elevation, corrections, focus loss
-  and a frame stall against [movement timing](movement-timing.md).
-- [ ] **1.2** During phase 6 verify that Follow stops before the portal and
+- [x] **1.1 sample** [Scaled minimap input](dec16-online-transactions.md#scaled-movement-and-display-checks)
+  covered walk, run, Ctrl-jump, focus gating and a render stall.
+- [x] **1.1 sample** The [online terrain run](movement-timing.md#raised-terrain-and-jump-direction-december-22)
+  covered stopping mid-route, bridge jumps, elevated stairs in both
+  directions and refusal at a cliff. SQL confirmed the final positions.
+- [x] **1.1** Captured [two live route corrections](movement.md#live-route-corrections)
+  on the supplied server. The probe supplied stale routes. The original
+  server generated both 1010/108 replies and the client answered with 138.
+  New movement and persistence after correction both passed.
+- [x] **1.2** During phase 6 verify that Follow stops before the portal and
   its eight neighbors, including intermediate route cells. Only the leader
   transfers. Manual crossing still works. Record this as the chosen policy.
 - [ ] **1.3** Maintain the [content exceptions](content-coverage.md). Keep
   missing Kunlun 1712–1720 explicit until matching files exist. Preserve the
   approved private NPC 873 fallback and report unresolved profiles separately.
-- [ ] **2.1** Compare original and rewrite tooltip placement, overlapping
-  panels, chat focus, shortcuts and live notices at 800×600, 1024×768,
-  1366×768 and 1920×1080. Use Cuckoo as a control. Check screenshot notices,
-  settings label clearance and mouse blocking after moving or closing a panel.
+- [x] **2.1 sample** [Four live viewport captures](#paired-follow-up-december-26)
+  show the bag tooltip with Status and Inventory open.
+- [x] **2.1 online matrix** [Four viewport checks](world-ui.md#online-interface-matrix-december-26)
+  covered inventory hover, multiple panels, focus and draft retention,
+  shortcuts, notices and Settings clearance. Closing or repositioning
+  panels released world input. Cuckoo hover agreed with the recorded
+  client rule at the tested power.
+- [ ] **2.1 original comparison** Compare against original captures at all
+  four sizes when available. The existing original hover references
+  cover individual examples, including Cuckoo at 1024×768.
 
 ## Phase 3 · Combat, skills, XP and revival
 
@@ -89,22 +101,26 @@ covered all five areas. Unchecked items below are the remaining acceptance cases
 
 - [ ] **3.1** Complete the [bow comparison](actors-combat.md#phase-31-bow-comparison).
   [Paired GPU captures](actors-combat.md#normal-and-scatter-arrow-correction)
-  now show normal and multi-target Scatter arrows. Compare swing, release,
-  impact, digits and audible onset with the original.
+  now show normal and multi-target Scatter arrows. The [original recording](actors-combat.md#original-archertest-recording-december-26)
+  identifies both bows and their trails. The paired lab checked release,
+  hitstar, digits and mixer output. Repeat after the [endpoint correction](actors-combat.md#flight-distance-and-damage-timing-december-26)
+  with matching target positions and physical audio output.
 - [x] **3.1** Repeated the crossing on GPU. The returning ID no longer
   receives digits from impacts while absent.
 - [x] **3.2** Paired moving-target chase, repeat, range loss and stop.
 - [x] **3.2** Captured Phoenix under Cyclone through a render stall.
   Checked attack starts, paired results, saved gains and cancellation
   through the socket-free UI replay.
-- [ ] **3.2** Repeat a live aimed cast with verified selection before
-  dragging it off the footer. The first attempt cleared before the drag.
+- [x] **3.2** [Live Thunder cast and footer drag](actors-combat.md#paired-thunder-and-bless-december-26).
+  Selection persisted through 1105. Dragging cleared it without another cast.
 - [x] **3.3** Reviewed the owner's six-kill sequence, tested transfer and
   early clear in regression, and observed two zero-kill cycles per skill.
 - [x] **3.3** Checked normal-zoom KO placement, one live ranked
   Superman kill through server clear and transfer, and a separate
   interruption by logout with one active kill.
 - [ ] **3.3** Correlate an actual rank announcement with a score change.
+  On December 26, 31 Superman kills transferred on server clear.
+  The lowest leaderboard score remained 71.
 - [x] **3.4** Lethal RapidFire, ghost targeting, blocked revival, Revive
   Here, town and saved HP. See also [paired corpse fade](actors-combat.md#two-client-corpse-fade-and-respawn).
 - [x] **3.4** Compared both views of a buffed death through revival.
@@ -263,15 +279,26 @@ leave balances and equipment intact. No synthetic inventory grants are needed.
 
 ## Phase 6 · Multiplayer, economy and social systems
 
-- [ ] **6.1** Run two visible clients through team invitations, rejection,
-  leadership changes, Follow, portal separation, shared rewards and logout.
-  Include the phase 1.2 regression and stale portrait cleanup.
-- [ ] **6.2** Check [inspection and trade](inspection-trade.md) with items,
-  currencies, changed offers, cancellation, full recipient bags and disconnect.
-  Confirm both inventories and balances after fresh login.
-- [ ] **6.3** Verify [chat and PK](pk-chat.md), whispers, friends, blocked
-  messages, broadcast cost, channel switching and draft preservation.
-  Separate the original wire profile from [experimental Unicode](unicode-text.md).
+- [x] **6.1 sample** [Paired Windows clients](dec16-online-transactions.md#graphical-journey-and-trade-recovery-december-26)
+  checked invitations, rejection, shared EXP, Follow, portal separation,
+  captain logout, re-forming under the second captain and dismissal.
+- [x] **6.1 dismissal** [Both portraits cleared](#paired-social-checks-december-26).
+  The [team dispatcher](item-lock-team.md) has no observed in-place
+  leadership transfer. Keep the captain logout and re-formation check above.
+- [x] **6.2 sample** Verified changed offers, cancellation, item and silver
+  settlement, full bag refusal and disconnect with one player agreed.
+- [x] **6.2 sample** [Inspected equipped gear and filled the final slot
+  after the offer](#paired-social-checks-december-26). Both balances and
+  ownership survived relog.
+- [x] **6.2 currency** [CP for silver](#paired-follow-up-december-26)
+  settled with a full bag. The safe-area follow-up confirmed the item
+  ID, both inventories and both currencies after fresh login and in SQL.
+- [x] **6.3–6.4 sample** [Paired social checks](#paired-social-checks-december-26)
+  covered whispers, blocking, friendship, guild ranks, mentor and nobility.
+- [x] **6.3 sample** [Seven channel shortcuts](#paired-follow-up-december-26)
+  retained an unsent draft. Four PK modes applied and invalid input failed.
+- [ ] **6.3** Exercise [PK targeting](pk-chat.md) with changing team and
+  criminal status. Keep [experimental Unicode](unicode-text.md) separate.
 - [ ] **6.4** Test [guild permissions](inventory-settings-guild.md),
   [mentor relationships](mentor.md), [nobility and social panels](nobility-social.md)
   with authorized and denied actions. Include an offline counterpart.
@@ -279,21 +306,175 @@ leave balances and equipment intact. No synthetic inventory grants are needed.
 **Exit** — Participants agree on membership, messages and settlement.
 Complete the private milestone with combat, loot, trade and fresh sign-in.
 
+### Paired follow-up, December 26
+
+An instrumented Windows build with the mentor refresh and slot anchor
+joined the isolated journey1226pair server. Separate private profiles
+and the local bridge kept this run independent of the regular client.
+The probe invoked input and session handlers and muted the output device.
+Logs and GPU frames are in private-validation/social26/round5.
+
+* The [mentor retest](mentor.md#presence-changes-on-december-26) worked
+  in both directions without opening the list. Channel 2111 rejected the
+  ordinary guild member and the leader's notice reached that member.
+* The channel shortcut handler kept Ready5 through 2000, 2001, 2003,
+  2004, 2009, 2014, 2500 and back to 2000. The draft was never sent.
+  PK modes 0, 1, 2 and 3 each appeared in session state. Mode 4 was
+  refused and left 3 selected. No player was attacked in this test.
+* I and C toggled Inventory and Status. After restoring focus and
+  hovering the same Stancher slot, captures 3010103414, 3010106428,
+  3010109804 and 3010113268 show the tooltip over the grid at
+  1024×768, 800×600, 1366×768 and 1920×1080 respectively. Earlier
+  captures with no tooltip do not establish a cause. The character
+  remained at (464,329) through the panel checks.
+* With 40 and 5 bag entries, the two characters traded 3 CP for
+  15 silver. The first went from 10 CP and 899800 silver to 7 and
+  899815. The second went from 0 and 75 to 3 and 60. Both clients
+  and SQL agreed. Both CP balances persisted at login. The first
+  character then died during the [terrain test](movement-timing.md#raised-terrain-and-jump-direction-december-22)
+  before its new bag and silver could be sampled safely.
+* In the separate round5/safe run both characters stayed in Twin City.
+  LabDawn offered potion 771041 and 3 CP for LabBirch's 15 silver.
+  After both logged out, SQL showed one copy with LabBirch. Both fresh
+  sessions agreed on ownership, 22 and 4 bag entries, 759664 and 75
+  silver, and 10 and 0 CP respectively. The server had already processed
+  the test death before this run began.
+
+### Actor and effect replay, December 26
+
+The Windows actor export on the phase4-1226 mixed fixture produced
+194 PNGs identical to the accept26 export. Across nine eight-by-eight
+pose sheets a five-pixel sampling grid found foreground in every cell.
+The sheets include forms 207 and 267, four base bodies, Pheasant,
+Guard1 and an armed player. The seven gem effects from goldendragon
+through moon each have at least one nonempty exported sample. These
+checks catch blank or changed renders. They do not measure server
+activation, crowd occlusion or frame parity with the original client.
+See [the recorded arch crossing](actors-combat.md#scenery-and-crowded-tiles-december-22)
+and [the bow speed comparison](actors-combat.md#original-archertest-recording-december-26).
+
+### Paired social checks, December 26
+
+Two instrumented Windows GPU clients used the isolated journey1226pair
+original server through a local bridge. Commands drove client actions.
+The logs and screenshots are under `private-validation/social26/extra/pair`.
+These checks cover server results and selected rendered frames. Physical
+input and synchronized original-client comparisons remain separate.
+
+* A cross-map whisper arrived. A blocked whisper stayed out of the thread.
+  After unblocking, the next message raised unread from one to two. Nearby
+  reciprocal friend requests populated both lists. Logout changed the
+  friend's status and both lists survived a server restart.
+* The inspection screenshot shows the sword and armor. Team chat arrived
+  on 2003. Both views show a peer portrait after acceptance and empty
+  portrait space after dismissal. See the 30062051xx and 30062075xx frames.
+* The Guild Director refused creation at level 40. At level 90 creation
+  took 1,000,000 silver and established a 500,000 fund. A 20 donation
+  produced 500,020 on both clients. Guild chat arrived on 2004. The member
+  went from rank 50 to deputy 90 and sent a 2111 notice. After demotion
+  the client refused another notice. Leadership transfer left ranks 50
+  and 100, retained after login.
+* Accepting mentor invitation action 8 produced reciprocal entries.
+  On logout the friend status changed before the mentor status. A list
+  request returned the offline mentor. After staggered logins an apprentice
+  also appeared offline initially and online after refresh. Compare original
+  refresh timing before changing presence handling.
+* A 3,000,000 nobility donation left 900,000 silver. The reply showed
+  ranking 0 and bonus 12. Donation persisted in both the client and SQL.
+* At shop 3 the recipient had 39 items when the sender offered potion
+  771041. A scripted five-silver purchase filled slot 40 during trade.
+  Both clients still displayed the same offered ID. After both accepted,
+  the trade closed. Fresh sessions and SQL agreed on 40 and 5 bag items,
+  899,800 and 75 silver, and one copy of 771041 with the sender. This
+  exercises settlement with a concurrent purchase via the session API.
+* The [paid broadcast follow-up](pk-chat.md#broadcast) confirmed two
+  deliveries, 5 CP each, and refusal at zero. Level 120 entered both
+  with zero CP and after earning 10 CP through the server. SQL confirmed
+  level 120 and 10 CP. Earlier balance-only SQL edits match the documented
+  [fixture failure](inspection-trade.md). Use server rewards for CP.
+  This result rules out a general level-120 admission failure. It does
+  not diagnose unrelated timeouts.
+* The [presence follow-up](mentor.md#presence-changes-on-december-26)
+  adds a targeted Guide query on friend presence transitions.
+
 ## Phase 7 · World services and quests
 
-- [ ] **7.1** Inventory the [server catalog](server-catalog.md) by map, NPC,
-  service and availability. Compare dialog links, cancellation, travel,
-  purchases and [English text](server-english.md) against actual responses.
-- [ ] **7.2** Follow [quest and crafting](dec16-combat-crafting-quests.md)
-  and [trial chains](dec17-gates-trials.md) through refusal, progress,
-  relog, turn-in and reward. Check missing prerequisites and repeat attempts.
-- [ ] **7.3** Verify [guild trials](dec17-guild-trials.md), siege gates,
-  [training services](dec17-training-siege-services.md), Market redemption
-  and [prison](server-prison.md) on disposable state. Separate unavailable
-  server events from client defects and record prerequisites for rechecking.
+- [x] **7.1 Inventory** [Cataloged](server-catalog.md#npc-service-inventory)
+  1,543 configured records on 86 maps. Live checks covered link selection,
+  cancellation, travel, buying, selling and server and translated dialogue.
+- [x] **7.2 Sample** [Flower crafting and HillSpirit](#phase-7-online-checks)
+  covered missing materials, relog, cancellation, consumption, turn-in,
+  a persistent reward and a refused repeat.
+- [x] **7.3 Sample** [Service checks](#phase-7-online-checks) covered owner
+  gate crossing, training entry and return, Market socket refusal, both
+  empty redemption branches in Twin City and the zero-PK prison exit.
+- [ ] **7.1–7.3 Remaining checks** Resolve the unclassified dynamic NPC,
+  test the remaining script branches and rebirth stages, and collect
+  positive redemption, paid bail and scheduled Guild War results under
+  the conditions below.
 
 **Exit** — Each confirmed service has a tested route or explicit limitation.
 No local quest completion, teleport, reward or timer substitutes for a reply.
+
+### Phase 7 online checks
+
+December 26, private lab phase7dec26. An instrumented Windows GPU client
+used a new disposable character, the database-backed lab login service
+and the supplied 5065 game server. The worker sent ordinary game requests.
+Private logs, screenshots and the unmodified baseline inventory are under
+`private-validation/server-lab/phase7dec26`. Position, level, rebirth,
+funds and ownership were staged between sessions. Item prerequisites
+came from temporary NPC 15140 action 501 chains. No player item rows
+were inserted. Staging does not prove ordinary travel or acquisition.
+
+**Quest and crafting.** The [flower script](dec16-combat-crafting-quests.md#flower-quest)
+was unchanged. NPC 3610 moved from map 1020 to Twin City for safety.
+Cancel 255 left the bag empty. Link 0 refused the empty bag. Using
+722735 consumed the red set and created 722732. A second attempt then
+requested the white flower. The nine remaining items survived login.
+Using 722739 left only 722732 and 722736. Two successive link 0 replies
+exchanged them for a single 722740, ID 770978. The next attempt again
+requested the red flower. SQL and later sessions retained that same ID.
+Shop 3 charged five silver for 1000000 and returned one on resale.
+
+**Trial.** The [seal checks](dec17-guild-trials.md#second-rebirth-and-ghost-form)
+ran at level 120 with one rebirth and ambient generators paused on 1700.
+NPC 3605 offered no confirmation before materials were supplied.
+Items 722723–725 produced the HillSpirit confirmation. Cancel and
+relogin preserved all three. Confirming consumed one each and the live
+actor list reported HillSpirit 500009 at (447,875). The server retained
+only token 770978 after logout. Subsequent stages still require kills,
+refinements and the corresponding server counters.
+
+**Guild War.** The Guild Director created guild 2 and charged 1,000,000
+silver. The right gate in map 1038 was database row 516075, runtime
+105151. A non-owner click offered no controls. With ownership staged
+to guild 2, clicking at (466,278) on the 1024×768 client offered entry,
+opening and cancel. Link 1 opened it. The leader cancelled the close
+prompt, walked from (224,178) to (221,179) and back, then closed it via
+link 0. The jump across the closed gate stayed at (224,178). SQL showed
+look 277 and 10,000,000 HP. The separate entry link moved the player
+to (192,173), confirmed after logout. See the [gate profiles](dec17-gates-trials.md#siege-terrain).
+Pole capture, scoring and rewards need an active event and opposing guilds.
+
+**Travel and services.** The Market hall 968 cancel left the player in
+Twin City. Conductress 10080 link 5 reached Market (291,236) without a
+silver change despite the generic fare text. Artisan 1550 offered first
+and second sockets. Choosing first socket then boots without worn boots
+produced a refusal. See [successful socket operations](dec17-guild-trials.md#socket-creation-and-composition).
+Market logout returned the character to Twin City. Redemption NPC 4450
+is there at (413,381). Links 0 then 0 reported no detained equipment,
+and 1 then 0 reported no ransom. Positive branches require a matching
+detention record for the claimant.
+
+Training NPC 805 at (350,335) appeared as runtime 104797. Links 0 then 0
+charged exactly 1,000 silver and reached 1039 (544,475). Cancelling
+600075 kept that position. Accepting returned the character to 1002
+(430,380). On map 6000, prison director 10082 link 1 displayed fees.
+At zero PK the director offered a free exit again after relog.
+Accepting moved the player to 1002 (518,356) with unchanged silver.
+Paid branches require PK thresholds 30, 100 or 300. The separate
+[verification prison](server-prison.md) on 6002 was outside this test.
 
 ## Phase 8 · Audio, weather and environment
 
@@ -309,21 +490,141 @@ No local quest completion, teleport, reward or timer substitutes for a reply.
 **Exit** — Sound and weather follow current state without stale loops.
 Record listening results separately from sample decoding and image checks.
 
+### Phase 8 checks on December 26
+
+The hidden Windows probe used an isolated copy of the supplied 5065 server
+and no physical audio output. Evidence is under the ignored
+`private-validation/server-lab/phase8dec26/` directory. The client and
+NDSound hashes matched the REA 7.2.0 evidence in
+[weather drawing](actors-combat.md#weather-drawing-december-24) and
+[effects volume](world-ui.md#effects-volume-focus-and-output-device-december-24).
+
+**8.1** Software mixer tests cover login cues, movement and effect selection,
+distance gain, simultaneous hits, potion cues and weather loop replacement.
+The new regional music test delays a decoder reply across a map change,
+re-enters the same region, checks that only the current reply plays, then
+mutes and leaves the world. Physical playback, relative loudness and
+transition listening remain open.
+
+**8.2** Options captures 3016995643, 3016999478, 3017003296 and 3017007818
+show the music slider, switch and sound slider at 800×600, 1024×768,
+1366×768 and 1920×1080 respectively. The labels and switch stay distinct.
+Welcome chat originally covered Help and Close at the bottom of the panel.
+The sliders moved independently to near minimum, then both reached maximum
+with music disabled. The private settings file retained both gains at 1.0
+and the disabled switch. A separate test loaded that file through
+`View::load`, verified muted music and full sound, then restored full music
+by enabling the switch (`reload.log`). Focus and stream-loss tests use simulated state.
+An OS device unplug and audible focus recovery remain unverified.
+
+**8.3** The new character entered map 1010 at (60,108). At 1920×1080
+the sky ended in a black strip on the right (3017007818). After staging
+the signed-out character in Twin City (438,443), the same window filled
+normally there and after Conductress 10080 link 5 transferred the player
+to Market (291,236). Compare 3017201575 and 3017209866. Logout returned
+to Login.
+
+### Phase 8 display corrections
+
+The original map draw in Conquer.exe (same SHA-256 as above, REA 7.2.0
+at 0x481933) clamps the map camera. On map 1010 the supplied puzzle is
+3840×2304. Its separate sky starts at `data/map/puzzle/newbie/bg000.dds`
+and has only 6×6 tiles of 256 pixels with scroll rates of 18% and 35%.
+At (60,108) the 1920×1080 camera starts at (0,1204), exposing 384 pixels
+beyond the sky on the right. Widescreen coverage is a compatibility choice.
+Use the larger of the two ratios of viewport plus maximum scroll to
+background extent, with a minimum scale of one. This keeps the same scale
+throughout a pan, preserves the scroll rates and leaves the 800×600 and
+1024×768 starter sky unchanged. The foreground and input projection stay
+in map coordinates.
+
+The original chat limiter (Conquer.exe 0x455121, 0x46e259 and 0x455c0c)
+controls the visible lines. Our extra display rows extend Dialog10 into
+those lines. The client now preserves the settings rectangle while drawing
+chat and excludes it from Alt-click targeting. This is a local layout
+choice. Neither correction changes server coordinates, messages or packets.
+
+The rebuilt Windows probe created a fresh character on the isolated original
+server. On map 1010 at (60,108), captures 3018190304, 3018194455,
+3018198611 and 3018203295 show clear Help and Close labels with welcome
+chat visible at all four sizes. Capture 3018204753 shows the full sky at
+1920×1080 after closing Settings. The images are in the ignored
+`private-validation/server-lab/phase8fix/b/ScreenShot/` directory.
+
+The lab had no nonzero `cq_map.weather` presets. The 19 focused weather
+tests passed and exported three frames each for rain, snow, sand, leaves,
+fliers, fireflies and dandelions. These are software renders. Live packet
+1016, lighting changes, animated scenery and original-client comparisons
+remain open. For the live death check, preserve active weather through
+death and revival. The original clears it on map exit.
+
 ## Phase 9 · Session reliability and integrated acceptance
 
-- [ ] **9.1** Exercise native [login and creation](login-ui-reference.md),
+- [x] **9.1** Exercise native [login and creation](login-ui-reference.md),
   server selection, invalid credentials, duplicate names, failed connection,
   loading cancellation and successful world entry. Keep online as default.
-- [ ] **9.2** Test interrupted reads, late replies, corrections and disconnect
+- [x] **9.2** Test interrupted reads, late replies, corrections and disconnect
   during admission, transfer, trade and combat using bounded fixtures and
   isolated sessions. Clear stale state and return to login on connection loss.
   Require manual sign-in. Never reconnect automatically or enter offline mode.
-- [ ] **9.3** Run creation → movement → combat → loot → shop → team → trade
-  → portal → logout → manual sign-in. Repeat with a second player and compare
-  persisted state. Review [packet coverage](protocol-packets.md) for gaps.
+- [x] **9.3 online sample** [Two pairs on the original game server](dec16-online-transactions.md#two-player-online-journey-december-26)
+  completed creation through trade and fresh login. All four saved
+  characters and 29 items matched SQL. The second pair completed the
+  sequence continuously.
+- [x] **9.3 graphical sample** [Two fresh graphical logins](dec16-online-transactions.md#graphical-journey-and-trade-recovery-december-26)
+  covered creation, movement, team, combat, loot, shopping, trade, portal,
+  logout and explicit sign-in. SQL matched all 14 items. The harness used
+  scripted inputs and session calls, forming the team early for shared EXP.
+- [x] **9.3 packet review** Checked registration, movement corrections and
+  transfer handling against [packet coverage](protocol-packets.md). Corrected
+  the obsolete description of 74/86 cross-map handling.
+- [ ] **9.3** Repeat the journey through visible controls with manual sign-in.
 
 **Exit** — Both clean and interrupted sessions recover consistently. Resolve
 state loss, duplication, crashes and incorrect map transfers before advancing.
+
+### Phase 9 recovery checks
+
+Two hidden Windows clients used a disposable copy of the supplied original
+server. The probe selected the lab endpoint and drove the graphical frontend
+and session requests with scripts. Server selection labels also have a
+frontend test. The proxy only forwarded local game traffic and could close
+one client's socket. No player account or live server was used. Logs and
+the six-case loopback report are under the ignored
+`private-validation/server-lab/phase9dec26/` directory.
+
+- An incorrect password closed the account connection. A refused loopback
+  endpoint and a cut during admission also returned to online login.
+  Escape cancelled a pending account reply. A separate Escape after
+  WorldReceived discarded the pending world load. The latter client still
+  had no session, world job, textures, handoff or HUD snapshot 46 seconds
+  later. Entry required another explicit sign-in.
+- A duplicate LabDawn request originally returned silently to Details.
+  After the fix the same request displayed “That character already exists!”
+  on Details. Dismissing it and choosing LabCedar reached map 1010. SQL
+  showed exactly one LabDawn and one LabCedar.
+- Signed-out fixtures were positioned for each scenario. Cutting the game
+  connection after Conductress 10080 link 5 started the Market transfer
+  cleared the transfer and pending assets. The server recorded Twin City
+  (430,380). A separate cut after a Pheasant attack saved 8 EXP and 68 HP.
+  The next login showed those values, including the server's later damage.
+- Both players bought one potion from shop 3. After both offered their
+  potions and only LabBirch accepted, cutting LabBirch's connection closed
+  LabDawn's trade and cleared both offers. Fresh sign-ins and SQL agreed
+  on the first row below. A second trade with both approvals exchanged
+  the items. The two then joined a team. Cutting the leader's connection
+  cleared the other player's team. A further sign-in and SQL check matched
+  the second row, with no active trade, team or prompt.
+
+| Result | LabBirch potion | LabDawn potion | Silver per player |
+| --- | --- | --- | --- |
+| Interrupted | 770961 | 770960 | 95 |
+| Completed | 770960 | 770961 | 95 |
+
+The six loopback cases covered success, creation, rejection, partial account
+input, a bad footer and cancellation. Regression tests cover the bounded
+event queue, late dialog replies and the subtype 108 correction with its
+138 acknowledgement. The separate live runs in 1.1 confirm both directions.
 
 ## Phase 10 · Production security
 

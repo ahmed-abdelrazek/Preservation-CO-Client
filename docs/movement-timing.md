@@ -38,6 +38,16 @@ Other appearances use their own selected clips and intervals.
 
 Space now clears held input and queued jumps before finishing the current
 segment. Holding the walk/run toggle no longer flips the mode on key repeat.
+
+On December 26 the movement regression run repeated the recorded Twin
+City bridge and shoe-height comparisons below, the relative 200-unit
+Mystical Castle stair climb and blocked wall crossings in both directions.
+The session tests for Space and stun both leave the sent segment intact
+and drop the queued route. For the separate attack case, see the
+[native turn and paired stop check](actors-combat.md#stopping-an-adjacent-melee-attack-december-21).
+These checks combine recorded movement, static evidence and simulated
+input. The Archer recording has no synchronized key trace for Space.
+
 The [Options slider](world-ui.md#display-options) selects 30, 60, 70, 90, 120,
 144, 165 or 240 FPS. Unlimited removes the software cap and preserves V-Sync.
 The title displays the current window's cap, measured FPS and frame time.
@@ -194,6 +204,25 @@ sample disabled depth projection for the entire jump. The new calculation
 uses the current layer for local, preview and remote movement. The
 projection factor and exact tile boundary timing still need a matched
 original recording over a raised scene.
+
+**December 26 live follow-up.** In the isolated journey1226pair lab,
+LabDawn stopped a route to (439,431) during a step at (465,335).
+It ended idle at (465,336). The online client also landed both recorded
+Twin City legs and the (443,443) to (440,431) bridge leg. SQL and fresh
+login agreed on the final tile. No live 1010/108 correction was observed.
+
+The first attempt to position the disposable LabBirch on map 1001
+ended in death before movement. The bag count fell from 40 to 21 and
+silver from 899815 to 759679. These changes followed the earlier trade
+and its database check. For the retry only, the signed-out test character
+was staged with 1600 HP and the lab's map 1001 spawns were paused.
+Jumps between (296,201) and (286,198), then (277,196) and (273,184)
+landed in both directions. The attempt from (276,185) to (278,183)
+displayed a refusal. Both client and SQL retained (276,185).
+All 81 generator limits matched their backup after restoration.
+The test character reentered Twin City at (464,329). Screenshots
+and logs are in private-validation/social26/round5. This exercises
+the terrain rules without measuring original projection error.
 
 Conquer.exe 0x4b4aa9 tests the action at +0xd4 for 130–132, 140 or 510.
 At 0x4a42e3 the angle for this group comes from the projected endpoint

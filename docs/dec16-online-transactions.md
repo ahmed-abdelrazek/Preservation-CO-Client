@@ -1,5 +1,133 @@
 # Combat, guilds, progression and transactions
 
+## Graphical journey and trade recovery, December 26
+
+Two hidden Windows GPU clients ran against the isolated journey1226pair
+original 5065 lab described below. The private harness entered values in
+the graphical frontend, submitted Login, selected the Warrior card,
+confirmed both new names and waited for the world. It drove app movement
+and session requests directly in the world. Sign-out reset the session
+and returned to Login. Each fresh login required a separate command.
+This covers graphical transitions and server state. It does not establish
+physical input, every button path or the production transport.
+Private captures and logs are under `private-validation/accept26`.
+
+TryAster and TryBirch started at (60,108) in Birth Village. They used
+425 and 10010, equipped the starter weapons and armor, formed a team,
+jumped and ran to the Pheasants. TryBirch gained 1 EXP while TryAster
+attacked. Both died and revived at (430,380). A premature pickup failed
+the tile check. After another fight and revival, TryAster reached
+(438,465), picked up floor ID 22 and gained six silver. Both bought
+type 1000000 from shop 3 for five silver each.
+
+After TryAster agreed to an offer, TryBirch added another item. Both
+clients still showed the first agreement. TryBirch cancelled and no
+items moved. In a new trade the two purchased potions switched owners.
+Only TryAster passed through (401,388) to 1004. TryBirch stopped at
+(403,388) with Follow cleared, crossed manually, then followed to
+(51,67). TryAster signed out first. TryBirch lost both the team and
+Follow state. Both signed back in with closed trades and no team.
+
+| Fresh login | Map and tile | Level | EXP | HP | Silver | Received potion |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| TryAster | 1004 (51,66) | 2 | 134 | 108 | 101 | 771002 |
+| TryBirch | 1004 (51,67) | 1 | 1 | 93 | 95 | 771001 |
+
+Read-only cq_user and cq_item queries matched both snapshots, including
+all 14 identities, types, owners and slots. Additional checks followed.
+
+- TryBirch formed a new team as captain, invited TryAster and dismissed
+  the team. A separate declined invitation left only the captain.
+  No live transfer of captaincy within an existing team was exercised.
+- TryBirch disconnected with items offered and only TryAster agreed.
+  TryAster's trade closed. The potion owners remained unchanged through
+  subsequent logins and the final database check.
+- Both sides confirmed a transfer of 80 silver from TryBirch. Balances
+  became 181 and 15. A request for 35 potions yielded one. Thirty-four
+  further single purchases filled TryAster's bag to 40.
+- TryBirch offered 771001 to the full recipient. Neither client showed
+  it as an accepted item in the offer. Both agreed to the empty exchange.
+  Re-login and SQL confirmed 40 and 5 bag items, 6 and 15 silver, and
+  unchanged owners of 771001 and 771002. This checks rejection at offer
+  time. A bag filling between offer and settlement remains untested.
+
+### Scaled movement and display checks
+
+The second run used the application's left-button handler with scripted
+focus, Ctrl and cursor coordinates. At 800×600, with the expanded
+minimap covering all three points, a walk from (464,329) to (467,332)
+survived a 480 ms render stall, a run reached (470,334), and a Ctrl
+jump reached (473,337). An unfocused press towards (476,340) did
+nothing. At 1024×768 a Ctrl jump reached (469,333), and at 1366×768
+a run reached (465,329). At 1920×1080 a click on the shop opened its
+panels. After closing them and moving to an open area, a Ctrl jump
+through the minimap reached (435,375) and a run reached (438,365).
+SQL confirmed the final tile. These tests do not cover a physical mouse.
+
+The separate offline HUD replay checked 30 controls per viewport,
+including suppression and restoration under NPC coverage. The gems-mall
+fixture lacked the items for the optional item input subtest. The mixed
+actor replay exported 64 samples per appearance for nine appearances
+including transforms 2070011003 and 2670011003. These are model checks,
+not original-client frame comparisons. Exact tooltip positioning, crowd
+occlusion and animation phase need matching original captures.
+
+## Two-player online journey, December 26
+
+A private Windows harness drove two independent Rust sandbox-net sessions
+from the working tree based on 40d664c. The isolated journey1226pair lab
+used the original MsgServer.exe (SHA-256 prefix 38c676e1db7e) and
+NpcServer.exe (6d2761ac6a5b), the repository SQL baseline and the
+database-backed compatibility account service. The lab's punishment-off
+setting was active. Only test login accounts were provisioned. The game
+server created and advanced the characters. Redux was not involved.
+
+The first pair tested recovery. Alpha's Pheasant kill (409759) gave
+64 EXP. Picking up floor ID 21 raised silver from 100 to 191. Alpha
+then died and returned at (430,380) with 1 HP on a fresh login. After
+buying type 1000000 from Twin City shop 3, Alpha had 186 silver and
+Bravo had 95. Both clients showed both team members. Their purchased
+items 770972 and 770973 switched owners through direct trade. SQL and
+fresh logins confirmed the exchange. This pair had extra logins while
+the harness was extended to load Birth Village and refresh pathing after
+map transfer.
+
+The second pair started fresh. Cedar and Delta both received NEW_ROLE,
+registered warriors and entered map 1010 at (60,108). They walked to
+General Yang (425), completed his training dialogue, used NPC 10010
+to enter map 1002 at (440,390), and equipped 410301 and 132004.
+Cedar ran 79 steps to (435,469). Two 1022/14 results for Pheasants
+410251 and 400005 took Cedar to level 2 with 9 EXP. Floor item 40 at
+(435,470) became inventory ID 770986, type 721274. Cedar then ran
+141 steps to (464,329) near shop 3.
+
+Delta arrived at (465,329). Each bought one potion for 5 silver. Both
+players saw team members 4983958 and 4983959 after create, invite and
+accept. Each saw the other player's offered potion before both agreed.
+Cedar offered 770987 and received 770988. Delta received 770987.
+The trade closed, both sessions logged out and new client sessions
+authenticated independently. No additional logout was needed between
+the second pair's post-registration world entry and trade completion.
+
+| Character | Level | EXP | HP | Silver | Saved Twin City tile | Items including gear |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| JrnAlpha | 1 | 64 | 1 | 186 | 464,329 | 7 |
+| JrnBravo | 1 | 0 | 93 | 95 | 465,329 | 7 |
+| JrnCedar | 2 | 9 | 117 | 95 | 464,329 | 8 |
+| JrnDelta | 1 | 0 | 93 | 95 | 465,329 | 7 |
+
+The final pre-logout snapshot, fresh login and read-only queries of
+cq_user and cq_item matched for every row above and all 29 item IDs,
+types, owners and slots. Both fresh pairs had empty teams and closed
+trade windows. Private evidence is in private-validation/journey1226,
+private-validation/journeyfull and private-validation/server-lab/journey1226.
+The 1023 and 1056 sequences agree with the [team](item-lock-team.md)
+and [trade](inspection-trade.md) evidence. These were headless online
+sessions. There was no side-by-side original client run, graphical input
+test, post-trade portal crossing or server restart.
+
+## December 16 investigation
+
 See [the December 17 lab results](dec17-multiplayer.md) for subsequent
 combat, siege, promotion, rebirth, housing and relationship checks.
 

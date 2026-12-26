@@ -19,6 +19,40 @@ There is no silent fallback to offline movement after an error. Native position
 round trips are verified; native speed calibration and interactive comparisons
 remain separate.
 
+### Live route corrections
+
+The December 26 check used the supplied 5065 MsgServer.exe
+(`38c676e1db7e9918ca354cd1372d87e77ce0edd28373a2524e04689a709e8351`).
+Docker REA 7.2.0 identifies the walk handler at 0x41c359. After calculating
+the next tile it checks the map via 0x42dad6, which requires a zero result
+from the map's cell query. On refusal, 0x41c486 calls 0x425390. When
+0x4269e3 permits a correction, 0x425390 builds action 108 via 0x45d589
+with the player's current coordinates. The action dispatcher at 0x45d64a
+handles 138 (0x8a) and compares the returned pair with those coordinates.
+The [client receive path](protocol-packets.md) in Conquer.exe
+(`97ccc3276d46d46bb91ad62e758d1fb622c036f6224eed5ea7c121a80e550a89`)
+uses 0x4c06dd and 0x4c060c. The correction uses x/y at wire 16/18.
+The reply packs x/y at 12/14, zeroes 16/18 and retains local facing at 20.
+
+The private Windows probe supplied an intentionally stale walking plan on
+Birth Village map 1010. Each plan contained a blocked cell and one further
+step. The ordinary planner would avoid the blocked cell. The worker sent
+normal steps to an isolated server with unchanged collision data. The probe
+logged the actual received correction and outbound acknowledgement fields
+in `private-validation/server-lab/route26/b/log.txt`.
+
+| Start | Rejected step | Corrected tile | Discarded next step | 138 packed data | Facing |
+| --- | --- | --- | --- | ---: | ---: |
+| (60,108) | (56,104) | (57,105) | (55,103) | 6881337 | 3 |
+| (61,109) | (66,114) | (65,113) | (67,115) | 7405633 | 7 |
+
+In both sessions the worker and displayed player agreed, both movement
+epochs advanced from zero to one, and current step, previous step and goal
+were empty. After the first correction a fresh ordinary route reached
+(61,109). SQL and the next sign-in confirmed that position. After the
+second correction the character signed out without further movement.
+SQL and a third sign-in both showed (65,113) with no pending movement.
+
 ### Twin City warehouse route
 
 The [Bird Island return](server-english.md) on map 1002 is (232,190).

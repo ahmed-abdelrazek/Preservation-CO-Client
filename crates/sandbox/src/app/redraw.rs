@@ -171,6 +171,7 @@ impl App {
                 .as_ref()
                 .map_or(1, |s| s.character.level);
             renderer.revive_started = self.world_ui.status.as_ref().and_then(|s| s.revive_started);
+            renderer.form_countdown = self.world_ui.form_countdown();
             renderer.sync_speech(&self.world_ui, &self.npcs.actors.records);
             renderer.fireworks.clear();
             renderer.fireworks.extend(self.fireworks.sprites());

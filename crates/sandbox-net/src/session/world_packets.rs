@@ -96,6 +96,7 @@ impl Worker {
                 .combat_on_map(map, crate::combat::Event::Interaction(interaction));
         } else if packet::word(packet, 2)? == 1105 {
             let mut spell = crate::combat::SpellEffect::decode(packet)?;
+            super::lock(&self.state, "Character state")?.observe_spell(&spell);
             {
                 let mut movement = super::lock(&self.movement, "Movement")?;
                 if movement.snapshot.is_some_and(|m| m.identity == spell.actor) {

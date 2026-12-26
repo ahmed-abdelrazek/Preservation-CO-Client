@@ -241,6 +241,7 @@ impl Renderer {
             speech_last: 0,
             hud_pigeon: None,
             revive_started: None,
+            form_countdown: None,
             weather: Vec::new(),
             weather_art: None,
             fireworks: Vec::new(),

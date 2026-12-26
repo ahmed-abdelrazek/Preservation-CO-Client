@@ -1,5 +1,25 @@
 use super::*;
 
+fn form_digits(
+    duration: std::time::Duration,
+    elapsed: std::time::Duration,
+) -> Option<(Vec<char>, bool)> {
+    let seconds = duration.checked_sub(elapsed)?.as_secs();
+    let width = if duration.as_secs() <= 100 { 2 } else { 3 };
+    Some((format!("{seconds:0width$}").chars().collect(), seconds < 10))
+}
+
+#[test]
+fn transformation_timer_pads_and_changes_color_in_the_last_ten_seconds() {
+    use std::time::Duration;
+    let sample =
+        |total, elapsed| form_digits(Duration::from_secs(total), Duration::from_millis(elapsed));
+    assert_eq!(sample(35, 25000), Some((vec!['1', '0'], false)));
+    assert_eq!(sample(35, 25001), Some((vec!['0', '9'], true)));
+    assert_eq!(sample(180, 179500), Some((vec!['0', '0', '0'], true)));
+    assert_eq!(sample(35, 35001), None);
+}
+
 const MAX_WEATHER_TEXTURES: usize = 128;
 
 impl Renderer {
@@ -212,14 +232,56 @@ impl Renderer {
             }
         }
     }
+    /// Conquer.exe 0x4aa3e1 uses truncated seconds, not the revive pulse.
+    pub(super) fn draw_form_countdown(&mut self, assets: &mut Assets, draws: &mut Vec<Draw>) {
+        let Some((start, duration)) = self.form_countdown else {
+            return;
+        };
+        let Some((digits, urgent)) = form_digits(duration, start.elapsed()) else {
+            return;
+        };
+        let tint = if urgent {
+            (1, [255, 0, 0])
+        } else {
+            (2, [255, 255, 0])
+        };
+        let Some(run) = self.draw_counter_run(
+            assets,
+            &digits,
+            CounterRunStyle {
+                red: false,
+                tint: Some(tint),
+                digit_h: 44.,
+                z_h: 44.,
+                spacing: -2.,
+            },
+        ) else {
+            return;
+        };
+        let viewport = self.logical();
+        let mut x = viewport[0] - 200.;
+        for (texture, size, _) in run.items {
+            let vertices = self.push_quad([x, viewport[1] - 220.], size, viewport);
+            draws.push(Draw {
+                texture,
+                vertices,
+                depth_test: false,
+                depth_write: false,
+                depth_group: 0,
+                scissor: None,
+                blend: Blend::Alpha,
+            });
+            x += size[0] - 2.;
+        }
+    }
     /// Native `Conquer.exe 0x4a9066` / `0x4de50f`: 20-second `CountB` countdown at
     /// `(viewport_w - 80, viewport_h - 200)` with 1,000 ms steps and fade/zoom phases.
     pub(super) fn draw_revive_countdown(&mut self, assets: &mut Assets, draws: &mut Vec<Draw>) {
+        let delay = sandbox_net::state::Snapshot::REVIVE_DELAY;
         let Some(started) = self.revive_started else {
             return;
         };
         let elapsed = started.elapsed();
-        let delay = sandbox_net::state::Snapshot::REVIVE_DELAY;
         if elapsed >= delay {
             return;
         }

@@ -278,6 +278,7 @@ impl View {
                 Action::CloseInspect => "Close",
                 Action::PathFinding | Action::PathCategory(_) | Action::PathSub(_) => "",
                 Action::InspectedItem(_) => "Inspected equipment",
+                Action::RestoreAppearance(_) => "Restore Appearance",
                 Action::Revive => "Revive",
                 Action::ReviveHere => "Revive Here",
                 Action::ChatChannel => "Chat channel",

@@ -81,6 +81,7 @@ impl View {
             .get(&(u32::from(id), u32::from(skill.level)))?;
         Some(sandbox_net::movement::CastRequirements {
             xp: d.category() == 1,
+            transformation: d.sort() == 19,
             mana: d.number(44),
             stamina: d.number(120),
         })
@@ -122,7 +123,12 @@ impl View {
     }
 
     pub fn skill_selectable_for(&self, status: &sandbox_net::state::Snapshot, id: u16) -> bool {
-        !status.is_ghost()
+        // Conquer 0x4c4444 exempts sort 19 from the form lock.
+        (status.active_form().is_none()
+            || self
+                .cast_requirements(status, id)
+                .is_some_and(|r| r.transformation))
+            && !status.is_ghost()
             && !status
                 .attributes
                 .get(&26)
@@ -195,6 +201,9 @@ impl View {
         for (action, rect, _) in self.tray_buttons() {
             let rect = placed_rect(self.panel, self.inventory, self.width, action, rect);
             match action {
+                Action::RestoreAppearance(_) => {
+                    self.art(image, "@skill/restore", 0, rect[0] as i64, rect[1] as i64)
+                }
                 Action::BoothClose => {
                     self.art(image, "XpSkillType2", 0, rect[0] as i64, rect[1] as i64)
                 }
@@ -265,12 +274,21 @@ impl View {
         ]
     }
     pub(super) fn tray_buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
+        let form = self.status.as_ref().and_then(|s| s.active_form());
         if self.vending() {
-            return vec![(
+            let mut controls = vec![(
                 Action::BoothClose,
                 [self.width as f32 - 50., self.height as f32 - 173., 50., 50.],
                 "",
             )];
+            if let Some(id) = form {
+                controls.push((
+                    Action::RestoreAppearance(id),
+                    [924., self.height as f32 - 173., 50., 50.],
+                    "",
+                ));
+            }
+            return controls;
         }
         if self
             .status
@@ -280,6 +298,13 @@ impl View {
             return Vec::new();
         }
         let mut buttons = Vec::new();
+        if let Some(id) = form {
+            buttons.push((
+                Action::RestoreAppearance(id),
+                [974., self.height as f32 - 173., 50., 50.],
+                "",
+            ));
+        }
         for (row, category) in [2_u8, 1, 0].into_iter().enumerate() {
             if category == 1 && self.xp_dismissed {
                 continue;
@@ -294,7 +319,12 @@ impl View {
             let pages = skills.len().div_ceil(10).max(1);
             let page = self.tray_pages[usize::from(category)] % pages;
             let slice: Vec<_> = skills.into_iter().skip(page * 10).take(10).collect();
-            let x = 1024. - slice.len() as f32 * 50.;
+            let right = if category == 1 && form.is_some() {
+                974.
+            } else {
+                1024.
+            };
+            let x = right - slice.len() as f32 * 50.;
             let y = 545. + row as f32 * 50. + (self.height - 768) as f32;
             for (i, skill) in slice.into_iter().enumerate() {
                 buttons.push((
@@ -308,6 +338,19 @@ impl View {
             }
         }
         buttons
+    }
+
+    pub(crate) fn form_countdown(&self) -> Option<(std::time::Instant, std::time::Duration)> {
+        let status = self.status.as_ref()?;
+        status.active_form()?;
+        let (skill, level, received) = status.form_cast?;
+        let definition = self
+            .magic
+            .records
+            .get(&(u32::from(skill), u32::from(level)))?;
+        let seconds = definition.number(60);
+        (definition.sort() == 19 && (1..=65535).contains(&seconds))
+            .then(|| (received, std::time::Duration::from_secs(u64::from(seconds))))
     }
 
     pub fn portrait_target(&self) -> Option<u32> {

@@ -1,5 +1,22 @@
 use super::*;
 impl State {
+    pub(crate) fn observe_spell(&mut self, spell: &crate::combat::SpellEffect) {
+        if self
+            .character
+            .as_ref()
+            .is_some_and(|c| c.identity == spell.actor)
+        {
+            let cast = (spell.skill, spell.level, std::time::Instant::now());
+            // A confirmed recast can keep the same lookface. An unrelated
+            // passive effect must not replace the running clock.
+            if self.form_cast.is_some_and(|(id, _, _)| id == spell.skill) {
+                self.form_cast = Some(cast);
+                self.revision = self.revision.wrapping_add(1);
+            }
+            self.pending_form_cast = Some(cast);
+        }
+    }
+
     pub(super) fn team_vitals(&mut self, identity: u32, updates: &[(u32, u64)]) {
         if let Some(m) = self
             .team
@@ -189,7 +206,17 @@ impl State {
             match kind {
                 0 => c.health = value.min(u16::MAX as u64) as u16,
                 7 => c.profession = value as u8,
-                12 => c.lookface = value as u32,
+                12 => {
+                    let form = crate::actors::transform_id(value as u32);
+                    if form != crate::actors::transform_id(c.lookface) {
+                        // The native sort-19 handler broadcasts 1105 immediately
+                        // before changing appearance. Never reuse an old cast.
+                        self.form_cast = self.pending_form_cast.take().filter(|(_, _, at)| {
+                            !matches!(form, 0 | 98 | 99) && at.elapsed().as_secs() < 5
+                        });
+                    }
+                    c.lookface = value as u32;
+                }
                 13 => c.level = value as u8,
                 27 => c.hair = value as u16,
                 _ => {}

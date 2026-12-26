@@ -3,6 +3,7 @@ use super::{Duration, Instant};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CastRequirements {
     pub xp: bool,
+    pub transformation: bool,
     pub mana: u32,
     pub stamina: u32,
 }
@@ -39,6 +40,7 @@ impl Casting {
         self.pending.is_some_and(|(_, c)| {
             Some(c.epoch) == epoch
                 && c.form == crate::actors::transform_id(status.character.lookface)
+                && (c.form == 0 || c.requirements.transformation && status.active_form().is_some())
                 && (!c.requirements.xp || c.xp == status.xp_started && status.xp_ready())
                 && c.requirements.affordable(status)
                 && status
@@ -104,6 +106,7 @@ fn queued_cast_rechecks_form_resources_epoch_and_xp_window() {
             xp: Some(start),
             requirements: crate::movement::CastRequirements {
                 xp: true,
+                transformation: false,
                 mana: 5,
                 stamina: 8,
             },
@@ -120,7 +123,20 @@ fn queued_cast_rechecks_form_resources_epoch_and_xp_window() {
     assert!(casting.valid(Some(1), &snapshot));
     snapshot.character.lookface += 2_130_000_000;
     assert!(!casting.valid(Some(1), &snapshot));
+    let (_, context) = casting.pending.as_mut().unwrap();
+    context.form = 213;
+    assert!(!casting.valid(Some(1), &snapshot));
+    casting
+        .pending
+        .as_mut()
+        .unwrap()
+        .1
+        .requirements
+        .transformation = true;
+    assert!(casting.valid(Some(1), &snapshot));
     snapshot.character.lookface = 1003;
+    assert!(!casting.valid(Some(1), &snapshot));
+    casting.pending.as_mut().unwrap().1.form = 0;
     snapshot.xp_started = None;
     assert!(!casting.valid(Some(1), &snapshot));
 }

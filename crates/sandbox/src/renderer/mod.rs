@@ -250,6 +250,7 @@ pub struct Renderer {
     speech_last: u64,
     hud_pigeon: Option<(std::time::Instant, [f32; 2])>,
     pub revive_started: Option<std::time::Instant>,
+    pub form_countdown: Option<(std::time::Instant, std::time::Duration)>,
     /// The latest weather frame, and the art it draws from.
     pub weather: Vec<crate::weather::Shape>,
     weather_art: Option<crate::weather::Art>,

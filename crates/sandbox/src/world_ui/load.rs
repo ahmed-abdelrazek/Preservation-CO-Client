@@ -136,6 +136,7 @@ impl View {
             }
         }
         for (key, section_name) in [
+            ("@skill/restore", "XpSkillType3"),
             ("@skill/revive", "XpSkillType0"),
             ("@skill/revive_here", "XpSkillType5"),
         ] {

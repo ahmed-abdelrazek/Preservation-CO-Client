@@ -88,6 +88,7 @@ impl Session {
         queue.extend(packets.into_iter().map(|bytes| QueuedCommand {
             bytes,
             dialog_revision,
+            restore_form: None,
         }));
         Ok(())
     }

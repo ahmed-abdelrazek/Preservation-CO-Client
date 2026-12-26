@@ -806,6 +806,47 @@ nonempty finite geometry. This exercises the renderer's pose inputs.
 It does not establish which actions the server permits while transformed
 or whether their timing matches an original recording.
 
+## Transformation controls and timer (December 26)
+
+Docker REA 7.2.0, frozen Conquer.exe SHA-256 prefix `97ccc3276d46`
+and MsgServer.exe `38c676e1db7e`. Raw results stay in private-validation/rea.
+
+- Client 0x4c4444 checks the hero form at +0x4c (0x4aa0ae) and
+  clears ordinary skill availability. The exception at 0x4c442d is
+  magic object +0x10 equal to 19 (MagicType.dat sort at +4).
+  Equipment and other eligibility checks still apply. The cast paths
+  0x4c48e8 and 0x4c4c9e mark +0x1df8 for sort 19.
+  Rust applies the form gate at selection, queue and write, retaining
+  the selected skill. Basic attacks and ghost controls remain separate.
+  This is client behavior. Server validation at 0x471634 and dispatch
+  through 0x470f91 do not establish an identical blanket server ban.
+- Local 1105 (caster +4, skill +12, level +14) at 0x4e6e34 calls
+  0x4aa0b7. Sort 19 records set hero +0x1e04 to receipt time and
+  +0x1e08 to MagicType +60 seconds times 1000. For example Golem
+  1270 levels 0–7 use 35–70 seconds, WaterElf 1280 level 0 uses 30,
+  DivineHare 1350 levels 0 and 4 use 40 and 80, and NightDevil 1360
+  starts at 60. All installed sort-19 records follow this lookup.
+  0x4aa3e1 uses whole remaining seconds at (width − 200, height − 220),
+  at least two digits for durations through 100 seconds, three above,
+  yellow until fewer than ten seconds remain, then red. Rust uses
+  tinted CountB glyphs as an approximation of native 0x4e08f6.
+- 0x45fbfa uses Magic.Ani XpSkillType3 in a 68×50 window at
+  (width − 68, height − 173), widened to 118 with the vending button.
+  Rust uses the visible 50×50 slot. 0x46eab4 references StrRes 10379
+  (Restore Appearance). Calls at 0x45f552 and 0x45f5e0 lead to
+  0x4c558e sending 1010 subtype 118 (+22), hero ID +8 and zero
+  data, coordinates and facing. MsgServer 0x45d64a case 0x76 checks
+  the active object at +0x604 through 0x45fd28. 0x4249e3 releases
+  it and 0x424a8f broadcasts 1017 appearance 12, maximum HP 1 and HP 0.
+  0x42483b stores the form, duration and start at +0x604/608/60c.
+- Rust pairs the most recent local 1105 with a changed 1017 form
+  within five seconds as a reconciliation safeguard. Recasting the
+  same skill can refresh the clock without a look change. A form
+  without a known cast still has the button and restrictions, with
+  no guessed time. The timer never changes the actor. On write the
+  restore request rechecks hero, movement epoch and current form.
+  No live early exit or original frame comparison was performed.
+
 ## Target selection and projectile impact, December 16
 
 Binary hashes are recorded in [the December evidence](inventory-settings-guild.md).

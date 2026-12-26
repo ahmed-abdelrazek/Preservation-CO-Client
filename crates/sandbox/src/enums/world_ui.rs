@@ -148,6 +148,7 @@ pub enum Action {
     InspectedItem(u8),
     Revive,
     ReviveHere,
+    RestoreAppearance(u32),
     Friends,
     Guild,
     Team,
@@ -336,6 +337,7 @@ pub enum Command {
     ToggleInspect(bool),
     ToggleScreenMove(bool),
     CloseInspect,
+    RestoreAppearance(u32),
     Revive {
         here: bool,
     },

@@ -58,10 +58,28 @@ impl Worker {
             let Some(QueuedCommand {
                 mut bytes,
                 dialog_revision,
+                restore_form,
             }) = bytes
             else {
                 break;
             };
+            if let Some((epoch, form)) = restore_form {
+                let id = packet::dword(&bytes, 8)?;
+                if inactive
+                    || self.paused.load(Ordering::Relaxed)
+                    || !super::lock(&self.movement, "Movement")?
+                        .snapshot
+                        .is_some_and(|m| m.identity == id && m.epoch == epoch)
+                    || !super::lock(&self.state, "Character state")?
+                        .snapshot()
+                        .is_some_and(|s| {
+                            s.character.identity == id && s.active_form() == Some(form)
+                        })
+                {
+                    continue;
+                }
+                bytes[4..8].copy_from_slice(&self.timestamp().to_le_bytes());
+            }
             if let Some(revision) = dialog_revision {
                 let movement = if inactive || self.paused.load(Ordering::Relaxed) {
                     None

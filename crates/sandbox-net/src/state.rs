@@ -103,6 +103,8 @@ pub struct Snapshot {
     pub xp_ko_count: u32,
     pub xp_ko_bonus: Option<(u32, u32, std::time::Instant)>,
     pub normal_ko_count: u32,
+    /// Local 1105 skill, level and receipt paired with a changed 1017 form.
+    pub form_cast: Option<(u16, u16, std::time::Instant)>,
     pub revive_started: Option<std::time::Instant>,
     pub proficiencies: Vec<crate::combat::Proficiency>,
     pub skills: Vec<crate::combat::Skill>,
@@ -168,6 +170,17 @@ impl Snapshot {
         )
     }
 
+    pub fn active_form(&self) -> Option<u32> {
+        let form = crate::actors::transform_id(self.character.lookface);
+        (form != 0
+            && !self.is_ghost()
+            && self
+                .attributes
+                .get(&26)
+                .is_none_or(|flags| flags & 0x20 == 0))
+        .then_some(form)
+    }
+
     pub fn xp_ready(&self) -> bool {
         self.attributes
             .get(&26)
@@ -226,6 +239,8 @@ pub struct State {
     normal_ko_count: u32,
     dead_since: Option<std::time::Instant>,
     ghost_sent: bool,
+    pending_form_cast: Option<(u16, u16, std::time::Instant)>,
+    form_cast: Option<(u16, u16, std::time::Instant)>,
     revive_started: Option<std::time::Instant>,
     open_dialog: Option<OpenDialog>,
     proficiencies: BTreeMap<u32, crate::combat::Proficiency>,

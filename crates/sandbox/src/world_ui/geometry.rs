@@ -224,7 +224,11 @@ pub(super) fn placed_rect(
     }
     if matches!(
         action,
-        Action::TraySkill(_) | Action::TrayPage(_) | Action::Revive | Action::ReviveHere
+        Action::TraySkill(_)
+            | Action::TrayPage(_)
+            | Action::Revive
+            | Action::ReviveHere
+            | Action::RestoreAppearance(_)
     ) {
         r[0] += width.saturating_sub(1024) as f32;
         return r;

@@ -267,6 +267,77 @@ fn rapid_clicks_distinguish_stale_or_busy_from_invalid_requests() {
 }
 
 #[test]
+fn transformation_uses_local_spell_and_server_appearance_until_restored() {
+    let session = fixture_session([300, 400]);
+    let mut spell = crate::combat::SpellEffect {
+        actor: 42,
+        skill: 1350,
+        level: 4,
+        position: [300, 400],
+        source_position: None,
+        targets: vec![],
+        raw: vec![],
+    };
+    let look = |value: u64| {
+        let mut packet = [0; 36];
+        packet[..4].copy_from_slice(&[36, 0, 0xf9, 3]);
+        packet[4] = 42;
+        packet[8] = 1;
+        packet[12] = 12;
+        packet[16..24].copy_from_slice(&value.to_le_bytes());
+        session.state.lock().unwrap().receive(&packet).unwrap();
+    };
+    session.state.lock().unwrap().observe_spell(&spell);
+    spell.actor = 43;
+    spell.skill = 1270;
+    session.state.lock().unwrap().observe_spell(&spell);
+    assert!(session.status(None).unwrap().form_cast.is_none());
+    look(2_670_001_003);
+    let status = session.status(None).unwrap();
+    assert_eq!(status.active_form(), Some(267));
+    assert!(matches!(status.form_cast, Some((1350, 4, _))));
+    look(2_670_001_003);
+    assert_eq!(session.status(None).unwrap().form_cast, status.form_cast);
+    spell.actor = 42;
+    session.state.lock().unwrap().observe_spell(&spell);
+    assert_eq!(session.status(None).unwrap().form_cast, status.form_cast);
+    spell.skill = 1350;
+    spell.level = 3;
+    session.state.lock().unwrap().observe_spell(&spell);
+    assert!(matches!(
+        session.status(None).unwrap().form_cast,
+        Some((1350, 3, _))
+    ));
+    session.restore_appearance(207).unwrap();
+    assert!(session.commands.lock().unwrap().is_empty());
+    session.restore_appearance(267).unwrap();
+    session.restore_appearance(267).unwrap();
+    let mut queue = session.commands.lock().unwrap();
+    assert_eq!(queue.len(), 1);
+    let command = queue.pop_front().unwrap();
+    drop(queue);
+    assert_eq!(command.restore_form, Some((3, 267)));
+    let action = packet::Action::decode(&command.bytes).unwrap();
+    assert_eq!(
+        (
+            action.identity,
+            action.subtype,
+            action.data,
+            action.x,
+            action.y,
+            action.facing
+        ),
+        (42, 118, 0, 0, 0, 0)
+    );
+    assert_eq!(session.status(None).unwrap().active_form(), Some(267));
+    for value in [1003, 980_001_003, 990_001_003] {
+        look(value);
+        let status = session.status(None).unwrap();
+        assert!(status.form_cast.is_none() && status.active_form().is_none());
+    }
+}
+
+#[test]
 fn dead_and_ghost_reject_item_actions_before_dispatch() {
     let session = fixture_session([300, 400]);
     let mut packet = [0; 36];

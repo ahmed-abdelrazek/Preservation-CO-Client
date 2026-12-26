@@ -103,6 +103,36 @@ impl Session {
             .encode(),
         )
     }
+    pub fn restore_appearance(&self, form: u32) -> Result<()> {
+        let movement = self.movement().ok_or("World is not ready")?;
+        if self.paused.load(Ordering::Relaxed)
+            || self.cancelled.load(Ordering::Relaxed)
+            || !self.status(None).is_some_and(|s| {
+                s.character.identity == movement.identity && s.active_form() == Some(form)
+            })
+        {
+            return Ok(());
+        }
+        self.cancel_attack();
+        let mut commands = super::lock(&self.commands, "Command queue")?;
+        if commands.len() < 16 && !commands.iter().any(|c| c.restore_form.is_some()) {
+            commands.push_back(QueuedCommand {
+                bytes: packet::Action {
+                    identity: movement.identity,
+                    timestamp: 0,
+                    data: 0,
+                    x: 0,
+                    y: 0,
+                    facing: 0,
+                    subtype: 118,
+                }
+                .encode(),
+                dialog_revision: None,
+                restore_form: Some((movement.epoch, form)),
+            });
+        }
+        Ok(())
+    }
     pub fn push_system_notice(&self, text: String) -> Result<()> {
         super::lock(&self.state, "Character state")?.push_system_notice(text)
     }
@@ -268,6 +298,9 @@ impl Session {
         self.require_mobile()?;
         let movement = self.movement().ok_or("World is not ready")?;
         let status = self.status(None).ok_or("Character is not ready")?;
+        if status.active_form().is_some() && !requirements.transformation {
+            return Err("Cannot cast while transformed.".into());
+        }
         let learned = status
             .skills
             .iter()

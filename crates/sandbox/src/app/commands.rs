@@ -113,6 +113,11 @@ impl App {
                     session.clear_inspected_equipment();
                 }
             }
+            world_ui::Command::RestoreAppearance(form) => {
+                if let Some(session) = &self.session {
+                    let _ = session.restore_appearance(form);
+                }
+            }
             world_ui::Command::Revive { here } => {
                 sandbox_net::trace::line(format_args!("revive click here={here}"));
                 if let Some(session) = &self.session {

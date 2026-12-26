@@ -217,12 +217,14 @@ impl Login {
 struct QueuedCommand {
     bytes: Vec<u8>,
     dialog_revision: Option<u64>,
+    restore_form: Option<(u64, u32)>,
 }
 impl From<Vec<u8>> for QueuedCommand {
     fn from(bytes: Vec<u8>) -> Self {
         Self {
             bytes,
             dialog_revision: None,
+            restore_form: None,
         }
     }
 }

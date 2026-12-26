@@ -380,6 +380,7 @@ fn keeps_normal_cursor(action: Action) -> bool {
             | Action::TradeEmoneyFocus
             | Action::Revive
             | Action::ReviveHere
+            | Action::RestoreAppearance(_)
     )
 }
 

@@ -129,6 +129,80 @@ fn mall_cancel_discards_quantity_and_confirmation_without_buying() {
 }
 
 #[test]
+fn transformed_skills_wait_for_the_server_and_restore_uses_native_art() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(
+        &mut assets,
+        std::env::temp_dir().join("test-restore-form.json"),
+    )
+    .unwrap();
+    let mut hero = service_snapshot(100);
+    hero.attributes.insert(0, 100);
+    hero.skills.push(sandbox_net::combat::Skill {
+        identity: 1000,
+        level: 0,
+        experience: 0,
+        raw: [0; 12],
+    });
+    assert!(view.skill_selectable_for(&hero, 1000));
+    let viewport = [1366., 768.];
+    view.set_viewport(viewport);
+    hero.character.lookface = 2_070_001_003;
+    let now = std::time::Instant::now();
+    view.update(hero.clone());
+    assert!(!view.skill_selectable_for(&hero, 1000));
+    hero.skills.push(sandbox_net::combat::Skill {
+        identity: 1350,
+        level: 0,
+        experience: 0,
+        raw: [0; 12],
+    });
+    assert!(view.skill_selectable_for(&hero, 1350));
+    assert!(view.form_countdown().is_none());
+    let forms: Vec<_> = view
+        .magic
+        .records
+        .values()
+        .filter(|d| d.sort() == 19)
+        .map(|d| (d.identity as u16, d.level as u16, d.number(60)))
+        .collect();
+    for expected in [
+        (1270, 0, 35),
+        (1270, 7, 70),
+        (1280, 0, 30),
+        (1350, 4, 80),
+        (1360, 0, 60),
+    ] {
+        assert!(forms.contains(&expected));
+    }
+    for (id, level, seconds) in forms {
+        hero.form_cast = Some((id, level, now));
+        view.update(hero.clone());
+        assert_eq!(
+            view.form_countdown().map(|(_, d)| d.as_secs()),
+            (1..=65535).contains(&seconds).then_some(u64::from(seconds))
+        );
+    }
+    hero.form_cast = Some((1270, 0, now - std::time::Duration::from_secs(36)));
+    view.update(hero.clone());
+    assert!(!view.skill_enabled(1000));
+    assert!(view.art["@skill/restore"][0].pixels().any(|p| p[3] > 0));
+    view.press([1341., 620.], viewport);
+    assert!(matches!(
+        view.release_at(false),
+        Command::RestoreAppearance(207)
+    ));
+    hero.character.lookface = 1003;
+    view.update(hero.clone());
+    assert!(view.form_countdown().is_none());
+    assert!(view.skill_selectable_for(&hero, 1000));
+    assert!(view.tray_buttons().is_empty());
+}
+
+#[test]
 fn revive_here_press_survives_status_refresh_but_not_pointer_cancellation() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     let Ok(mut assets) = Assets::open(&root) else {

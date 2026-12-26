@@ -420,6 +420,7 @@ impl View {
             Some(Action::ClosePowerDetails) => self.power_page = None,
             Some(Action::PowerDetailsHelp) => return self.show_help(49),
             Some(Action::BattleHelp) => return self.show_help(48),
+            Some(Action::RestoreAppearance(form)) => return Command::RestoreAppearance(form),
             Some(Action::Revive) => return Command::Revive { here: false },
             Some(Action::ReviveHere) => return Command::Revive { here: true },
             Some(other) => {

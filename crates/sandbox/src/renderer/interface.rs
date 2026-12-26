@@ -293,6 +293,7 @@ impl Renderer {
                 self.draw_overlay_effect(assets, &name, started, false, anchor, &mut ui);
             }
             self.draw_revive_countdown(assets, &mut ui);
+            self.draw_form_countdown(assets, &mut ui);
             if self.hud_communication
                 && let Some(texture) = self.textures.id("@hud-communication")
             {

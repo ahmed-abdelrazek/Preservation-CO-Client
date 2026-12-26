@@ -1,5 +1,93 @@
 # Moving actors and combat
 
+## Actor labels and transparency (December 26)
+
+Rechecked SHA-256 against the [frozen pair](protocol-packets.md) before
+Docker REA 7.2.0 analysis. Conquer.exe 0x4b5962 tests status 0x400000
+and writes alpha 0x66 before 0x4a42e3 multiplies the role alpha by the
+corpse fade and divides by 255. The latter uses elapsed milliseconds
+from +0x3d4, set by 0x4b7305 for 0x800. MsgServer 0x4790f1 separately
+broadcasts removal 1010/132. The [paired Invisibility observation](#team-casts-and-buffed-death)
+is recorded below under skill 1075 and target 4983959. The Rust body now
+uses 40% opacity while the server supplies the bit. Ghost rendering
+retains its existing separate treatment. No local expiry or change to
+target eligibility follows from visual transparency.
+
+Xrefs to 0x4b5d53 give three calls. The ordinary path at 0x4b5a32
+excludes IDs 400001–499999 with either 0x20 or 0x800. The alternate
+branch at 0x4b6511 excludes dead IDs below a million. The local call
+at 0x4a8b11 checks 0x20. Rust uses hover for the alternate branch.
+The separate detailed player layout in 0x4b64f3 has additional rules.
+
+For an ordinary name, 0x4b5d53 subtracts the integer role percentage
+at +0xa8 times 90 divided by 100, or 130 for action 130, then the font
+height (0x45fe4d, `ini/info.ini` FontSize 12). It projects that point
+with 0x482427 before subtracting motion height via 0x4a4d89. The
+ordinary creature bar at 0x4b5a69 always uses 90 and starts one pixel
+below that point. The four-row bar scales with the scene. The name
+has its own quad so neither the bar nor the weapon mesh sets its Y.
+The Rust motion height remains an approximation during Fly descent.
+
+### Guard behind GhostMaster on the Windows GPU
+
+The Windows GNU debug build replayed two offline variants of the
+December 26 server snapshot with the player at (443,443). The staged
+1014 records set guard 403950 to (437,446) facing 0 and (436,444)
+facing 6. See `private-validation/phase4-1226/gpu-437.png` and
+`gpu-436.png`. These are static poses. The town preview also adds
+background guards. Compare [original samples 1 and 12](#guard1-crossing-behind-ghostmaster-december-22)
+after shifting by (+170,−80). In the second view the robe covers the
+guard and the green name overlaps the helmet. The blade angle differs.
+
+The Rust bar covers x=370–419, y=247–250 and x=402–451, y=199–202
+respectively, both 50×4. On the original 4×3 crop sheet, average R−G
+over the middle 41 pixels of each bar. The first sample peaks at
+offsets −90 and −89 with weaker edges at −92…−91 and −88…−87.
+The last has four strong rows at −90…−87. Rust gives −89…−86 in
+both. The original feet positions are estimates. Retain the verified
++1 anchor pending synchronized moving frames.
+
+## Twin City pose replay (December 26)
+
+The isolated Phase 4 creation lab imported a fresh SQL baseline and admitted
+only disposable account 65126. RustAuditArcher (4983956) entered map 1010
+at (60,108). A 15-second session there returned no actors. After disconnect
+and an occupancy check, the fixture was staged at (443,443) on map 1002
+for a 25-second session. The original server returned four Pheasants
+(look 104), two Guard1 actors (900), and exactly the three [NPC looks and
+positions](#twin-city-npc-names-at-the-original-camera-center-december-22)
+from the original camera comparison. Both guards ended at (436,436).
+The original saved tile was restored and read back after disconnect.
+
+The private `phase4-1226/town.json` contains the live observations.
+`mixed.json` appends seven **synthetic** 1014 records using a single
+identity, looks 11001–11004, 2070011003, 2670011003 and 31003, hair 810,
+armor 131009 (color 2), main 420239 and off 480239. These exercise
+human equipment, two [DivineHare forms](#online-transformation-sample-december-22)
+and a return to a human model. They do not represent the archer's gear
+or an observed cast. The replay deduplicates by appearance. Previously
+the second distinct look of a single identity failed directory creation.
+
+The Docker replay in `phase4-1226/verified` checked 51 actions per
+appearance and exported 576 samples across nine sheets. All seven player
+and form PNGs matched the uncached run byte for byte. All 20 standalone
+effects had visible samples, including all eight Super gems. This test
+does not activate a gem on the server or check its depth in a crowd.
+After adding 540 and 530 the Windows replay in `windows53` checked
+53 action slots on each of the nine appearances and all 20 effects.
+An optional slot can use a fallback and does not prove a unique motion.
+
+The original recording crops were rechecked at the offsets documented
+for [the gate](#twin-city-gate-and-weapon-light-december-22) and
+[the guard](#guard1-crossing-behind-ghostmaster-december-22). In gate
+samples 3–5 the light and blade are partly visible while stone hides the
+torso. In guard samples 10–12 the green name overlays the helmet and the
+blade extends beyond the robe. See private `gate.png` and `guard.png`.
+The server session supplied no rendered frames. Software pose samples
+omit scenery, labels, shadows, jump displacement and attack trails.
+Matched original and Rust footage is still needed for moving actors,
+transform and death timing, and effect visibility in crowds.
+
 ## Airborne archers (December 22)
 
 Docker REA 7.2.0 on the [verified binaries](protocol-packets.md) shows
@@ -69,10 +157,21 @@ Dispatcher 0x4a4082 also routes commands 12 and 13 to 0x4d670c and
 0x4d6760. They set action 540 and target height 100, or action 530 and
 target height zero, respectively. For bodies 1–4, 3dmotion.ini maps
 the bow keys to `c3/000N/500/540.c3` and `c3/000N/500/530.c3`.
-The handlers alone do not establish when either command is posted.
-0x4b6f22 already sets the height target directly from the status.
-Pending evidence of a command source, Rust does not inject these
-clips on a spawn, cast or expiry.
+
+**December 26 update.** Docker REA 7.2.0 on the same hash found the
+command source. Conquer.exe 0x4b7305 compares old and incoming Fly
+status before 0x4b4c25 stores it. It posts 12 on entry and 13 on
+exit through virtual slot +0x5c. Dispatcher 0x4a4082 selects standby
+for state 6. Both handlers enter that state and 0x4d6760 requires
+state zero. 0x4a39f2 preserves both clip IDs, starts at frame zero and
+uses the action interval from 0x4a3891.
+
+Rust samples one authored clip on the status edge for an already
+visible human in standby. It keeps the lift clock independent, never
+starts a clip from a cast request and gives combat, motion and death
+precedence. Standby approximates the original command queue. Exact
+interruption and landing timing still require paired frames. The
+following run96 observations predate this change.
 
 Run96 on the isolated original server used PlayAlpha (bow 500009)
 and PlayBeta on map 1038. PlayAlpha cast level 0 Fly at second 18
@@ -3606,7 +3705,9 @@ ribbon trajectory, noticeboard depth around `GhostMaster`, 19-cell culling,
 ### Player name colors and incoming hits (December 21)
 
 Docker REA 7.2.0 on the frozen binaries above confirmed both the local
-0x4a8a52 and remote 0x4b64f3 paths call Conquer.exe 0x4b5d53. For IDs
+0x4a8a52 and ordinary remote 0x4b5962 paths call Conquer.exe 0x4b5d53.
+See the [December 26 caller details](#actor-labels-and-transparency-december-26).
+For IDs
 at least 1,000,000, 0x4b4c34 tests flag 0x8000 before 0x4000 to select
 black, red or default white. It then tests 0x1 independently. Odd
 200 ms intervals override even red and black with blue. The original
@@ -4397,6 +4498,156 @@ Weapon swing flashes, which also play during these skills, are described in
 **Checked:** unit test for size, facing and offsets in all eight directions; a
 headless render of both skills at levels 0 and 4. **Not checked:** the running
 window, and comparison with the original client or a live server.
+
+### LevelUp, Cyclone and Superman opacity and size (December 26)
+
+Rechecked the frozen Conquer.exe, MsgServer.exe, Role3D.dll and
+C3_CORE_DLL.dll hashes above. The original client requests LevelUp
+at 0x4a8902 via 0x4b71b2 on a level increase. For the two XP skills,
+MsgServer 0x490294 sends 1105 and applies timed status via 0x424141.
+The level-zero MagicType target field at +1120 selects SuperXp-3 for
+1110 and SuperXp for 1025. The persistent layers come separately from
+statuseffect.ini masks 0x800000 and 0x40000. No server opacity or
+size override was identified.
+
+All five 3DEffect.ini sections use ASB 5 and ADB 6, zero offsets and
+default scale. Role3D 0x10007420 multiplies the part percentage by
+0.01 and the holder scale. Rust uses the equivalent 1.0 projection
+and role scale. C3_CORE_DLL 0x1000a770 processes animation alpha keys.
+The two status textures for Tornado peak at 170 and 221 out of 255.
+SuperSoldier uses 51 out of 255 on all four meshes, one of which also
+fades from 0 to 1 to 0 over frames 0, 16 and 32. Texture maxima alone
+do not determine the final opacity where layers overlap.
+
+**Face culling discrepancy.** Docker REA 7.2.0 shows Phy_Clear
+0x100090a0 zeroing mesh +8 and Phy_Load 0x10009140 setting it to 1
+for the 2SID extension. Phy_DrawNormal_CPU 0x1000b450 sets render
+state 22 to 1 for that flag, otherwise 2 or 3 according to winding.
+None of the 53 sampled mesh instances has 2SID. The Rust sampler now
+rejects clockwise triangles after motion and projection for these five
+effects, before GPU or software drawing. This uses the Phy_Prepare
+default (state 22 = 2) with screen Y increasing downward. In graphic.dll
+(2d138a9c), the non-reflected branch around 0x1000e132 passes false
+for the winding switch on both normal draw paths. The reflected branch
+is outside this comparison. Particles, ribbons and
+2SID meshes retain their previous treatment.
+
+The private `effect-review-1226` diagnostic used the installed assets
+and Rust's standalone sampler on transparent black. For each effect,
+select the sampled frame with greatest total alpha, then bound pixels
+with alpha at least 8/255. Average alpha only over visible pixels.
+The last column repeats the rasterization keeping one triangle winding
+at a time. Both alternatives are software estimates, not original
+screenshots. The cast rows use quarter-scale sampling to avoid clipping
+and report the resulting dimensions multiplied by four.
+
+| Effect | Sample | Rust bounds at 1× | Both sides | One side |
+| --- | ---: | ---: | ---: | ---: |
+| LevelUp | 396 ms | 477 × 470 | 43.3% | 32.3–32.4% |
+| Cyclone, Tornado | 800 ms | 64 × 88 | 73.8% | 62.1% |
+| Superman, SuperSoldier | 140 ms | 81 × 137 | 37.4% | 26.8–27.4% |
+| 1110, SuperXp-3 | 1360 ms | about 1944 × 1260 | 53.5% | 38.8–38.9% |
+| 1025, SuperXp | 1360 ms | about 1944 × 1260 | 53.5% | 38.8–38.9% |
+
+The cast bounds include distant rays. At 1280 ms the outer mesh
+vertices extend about 771 pixels horizontally from the origin while
+the particle batch stays within 168 pixels horizontally. The measured
+extent is not the diameter of the aura. See `report.txt`, `quarter.txt`
+and `faces.txt`. The caster, terrain, filtering and live depth tests
+are absent. The final in-game appearance remains unverified. No global
+scale or alpha adjustment was applied.
+
+The installed-asset regression `role_effect_coverage` repeats those
+times through the updated sampler, preserving particle quads. Measured
+visible bounds and mean alpha were 477 × 470 at 32.36% for LevelUp,
+64 × 88 at 62.08% for Tornado and 73 × 128 at 26.84% for SuperSoldier.
+Both casts measured 486 × 315 at quarter scale and 38.92% mean alpha.
+See `after.txt`. The reduced SuperSoldier footprint comes from removing
+back faces at the perimeter.
+
+**Edge filtering.** C3_CORE_DLL Phy_Prepare 0x1000a630 enables alpha
+testing with reference 8 and comparison 7 (greater or equal). Stage 0
+uses linear minification and magnification, switching to anisotropic
+filtering with maximum anisotropy 2 when DAT_100ad354 is at least 2.
+Mip filtering is linear in both branches. The Rust GPU path uses linear
+filtering on a single mip level and textured.wgsl discards texture alpha
+below 0.01 before multiplying by opacity. The native cutoff can remove
+faint edges while filtering can smooth angled or reduced textures if
+mip levels are available. Neither the static states nor the nearest
+sampling software diagnostic proves softer edges in live play.
+
+### Cool, second rebirth and Lucky Time comparison (December 26)
+
+Docker REA 7.2.0 on the same frozen pair found the following distinctions.
+
+- Conquer.exe 0x4b7d14 stores the count at actor+0xbbc. Exactly 2 checks
+  for `2NDMetempsychosis` on the role holder and adds it if absent.
+  The asset has five additive meshes, a 33 ms frame interval and a
+  3000 ms loop interval. The local login path at 0x4e9e9e reads byte
+  69 of 1006. Remote 0x4ea441 reads byte 60 of 1014 (MsgServer
+  0x46e39c writes parameter 2 there). Attribute 23 in 1017 calls the
+  same setter at 0x4e8383. Equipment refresh 0x4b15f8 rechecks the
+  cached value. Role3D 0x10007850 computes a cycle as the longest
+  part frame count times FrameInterval plus LoopInterval, suppressing
+  drawing in the pause. GraphicData.dll (53c22f9c) references the
+  LoopInterval key at 0x1000b7bb and 0x1000c148. The installed track
+  lasts 6.633 seconds, giving a 9.633 second cycle including the pause.
+  Rust now uses the matching hero snapshot and remote spawn with
+  attribute updates taking precedence. The holder clock survives
+  repeated updates. A corrected count or departed actor drops the
+  clock as a reconciliation choice. The native setter only shows the
+  add path. Rust treats the 999999 repeats as continuous while active.
+- Conquer.exe 0x4b7305 adds and removes `LuckDiffuse` and `LuckAbsorb`
+  on transitions of 0x40000000 and 0x80000000 respectively, consistent
+  with statuseffect.ini and the Rust status clocks. The first has six
+  meshes and twelve particle systems using three additive blend modes.
+  The second has six particle systems and no meshes. Both use 50 ms frames.
+  MsgServer.exe 0x4239d6 constructs a separate type 10 string effect
+  `LuckyGuy` at 0x423ad1. Neither that name nor `Lucky` substitutes for
+  the two status effects.
+- For the eight Cool variants see [the 1010/81 grant and recordings](weapon-effects.md).
+  MsgServer.exe 0x45d64a handles action 230. The high bytes select the
+  class and full set. Local Cool uses character drawing and observer
+  Cool uses the standalone sampler.
+
+The private `effect-review-1226/extra.txt` probe sampled 32 times per
+asset. All loaded at scale 1.0. No sampled mesh declared 2SID. Only
+Tornado advertised a mip chain (seven levels) among the effects checked.
+The other DDS headers reported zero mip count. The original loader's
+runtime mip selection remains unverified. Reflect, ReflectMagic and
+Dodge appeared in statuseffect.ini without matching 3DEffect.ini sections.
+
+The standalone software probe in `measure.txt` picked the greatest
+total alpha among 12 evenly spaced samples, then compared that same
+frame with clockwise mesh faces removed. Mean alpha is over visible
+pixels. For additive effects the preview converts light to coverage,
+so this metric cannot predict brightness on terrain. The larger follow-up
+canvases in widegems.txt and revival.txt replace clipped samples for
+Taoist, LuckDiffuse and bless. The Current column records the baseline
+before this change. Local character draws, software Cool previews and
+observer draws now cull clockwise mesh faces for all four armor-only
+variants plus full Warrior (fighter) and Taoist. Full Trojan (warrior),
+full Archer, Lucky effects, shields and revival retain their prior drawing.
+The armor-only Taoist row uses the final three-mesh comparison in
+tao.txt, keeping all ten SHAP ribbons and six particle systems intact.
+
+| Effect | Time (ms) | Bounds (px) | Current | Cull CW |
+| --- | ---: | ---: | ---: | ---: |
+| Trojan Cool | 1897 | 557 × 541 | 32.2% | 32.2% |
+| Trojan armor | 1552 | 213 × 358 | 44.9% | 32.4% |
+| Warrior Cool | 707 | 327 × 455 | 36.1% | 23.7% |
+| Warrior armor | 1354 | 414 × 538 | 43.6% | 36.3% |
+| Taoist Cool (quarter scale) | 1563 | 405 × 287 | 77.2% | 62.1% |
+| Taoist armor | 1354 | 198 × 229 | 55.6% | 48.8% |
+| Archer Cool | 1443 | 248 × 264 | 62.7% | 62.7% |
+| Archer armor | 937 | 174 × 315 | 55.2% | 53.5% |
+| Second rebirth | 1381 | 132 × 161 | 29.1% | 29.1% |
+| LuckDiffuse | 210 | 553 × 843 | 5.8% | 5.8% |
+| LuckAbsorb | 2018 | 150 × 114 | 12.3% | 12.3% |
+| LuckyGuy | 1938 | 123 × 134 | 14.1% | 14.1% |
+| Lucky | 694 | 25 × 23 | 99.7% | 99.7% |
+| BodyShield and GodBelieve | 225 | 122 × 87 | 60.9% | 42.0% |
+| bless | 631 | 197 × 533 | 25.9% | 23.3% |
 
 ### Effect sizes (December 25)
 

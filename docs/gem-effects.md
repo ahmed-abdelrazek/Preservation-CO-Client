@@ -1,5 +1,55 @@
 # Native Super gem combat effects
 
+## Super gems, damage reduction and revival (December 26)
+
+Docker REA 7.2.0 reconfirmed MsgServer 0x417672 and 0x4178cb on the
+frozen hash below. Aegis selection uses the sum across slots 1–9 and
+replaces recovery when applicable. It arrives as 1015 command 10.
+The four Aegis definitions mix additive and alpha layers, with 8, 12,
+12 and 14 meshes. Aegis3 changes textures 9004/9001 to 9008/9009
+relative to Aegis2. Aegis4 adds object and texture 9012. All four
+play once at 33 ms per frame with zero delay and a sampled track
+duration of 3.333 seconds.
+
+Revival uses a separate path. MsgServer 0x45d64a handles 1010 action
+94 via 0x41e34c. Conquer.exe (97ccc327) 0x4b7305 observes removal of
+0x20, posts pose 180 and adds `bless` for the local hero with a role
+holder. Rust waits until both dead and ghost bits clear for the same
+identity, avoiding a premature burst on transition to ghost. Object
+and texture 7310 supply three additive meshes, zero delay, a single
+play and 33 ms frames over 1.683 seconds. Gear reduction is irrelevant.
+
+The installed-asset diagnostic sampled 12 evenly spaced times and
+compared the frame with highest total alpha against the same frame
+with clockwise mesh faces removed. Ribbons and particles were preserved.
+The table uses mean alpha over visible pixels on transparent black.
+Quarter-scale rows fit long rays on the canvas. The gameplay scale is
+1.0 throughout. All sampled DDS mip counts were zero. Additive preview
+alpha represents light coverage and cannot establish live brightness.
+
+| Effect | Time (ms) | Sample bounds (px) | Current | Cull CW |
+| --- | ---: | ---: | ---: | ---: |
+| Dragon (¼) | 915 | 237 × 142 | 30.3% | 25.6% |
+| Phoenix | 841 | 448 × 396 | 59.1% | 46.5% |
+| Fury (¼) | 385 | 476 × 336 | 80.2% | 69.0% |
+| Rainbow | 505 | 526 × 429 | 38.4% | 38.4% |
+| Kylin | 900 | 389 × 431 | 37.4% | 27.0% |
+| Violet | 216 | 309 × 753 | 23.2% | 15.3% |
+| Moon (¼) | 711 | 348 × 246 | 55.8% | 55.8% |
+| Tortoise | 416 | 268 × 417 | 46.3% | 46.3% |
+| Aegis1 (¼) | 138 | 220 × 399 | 13.0% | 13.0% |
+| Aegis2 (¼) | 138 | 376 × 399 | 16.2% | 16.2% |
+| Aegis3 and Aegis4 (¼) | 138 | 564 × 588 | 13.7% | 13.7% |
+| Revival bless | 631 | 197 × 533 | 25.9% | 23.3% |
+
+Only revival changed the sampled bounds, to 196 × 531. These are
+software comparisons from `effect-review-1226` (gems.txt, widegems.txt,
+revival.txt). The Current column is the pre-change baseline. Dragon,
+Phoenix, Fury, Kylin and Violet now reject clockwise mesh faces after
+projection. Dragon retains all eight ribbon parts and Phoenix keeps
+both particle systems. Rainbow, Moon, Tortoise, Aegis and revival retain
+their existing rendering. The server still selects every proc.
+
 ## Actor replay coverage (December 22)
 
 The Docker `--check-actor-assets` replay of `native-actors-town-01.json`

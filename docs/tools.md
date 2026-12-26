@@ -35,6 +35,16 @@ It decodes the captured native actor records and checks original meshes,
 textures and poses without sockets/audio. See [actors and combat](actors-combat.md)
 for the explicit disposable fixture and current verification limits.
 
+Supply 1–512 records in `actors` with a complete hexadecimal 1014 packet
+in each `rawHex`. Distinct appearances of the same identity get suffixes
+`-2`, `-3` and so on. With `dev-checks`, the first twelve distinct
+appearances also get `world-poses.png` and `world-poses.json`. The first
+row shows idle in directions 0–7. Subsequent rows sample idle, walk left,
+run left, jump, attack, death and corpse in direction 7 at eight evenly
+spaced fractions including both endpoints. Each 256-pixel square uses
+anchor (128,192) and may crop extended geometry. Times are requested
+clip samples, not measured server events. See the [Twin City replay](actors-combat.md#twin-city-pose-replay-december-26).
+
 `run.ps1 -CheckLoginIntro <new-directory>` / `run.sh --check-login-intro
 <new-directory>` export the original opening and check its input gate, with no
 server login. Platform ui-assets scripts now decode the loginFlash movie and

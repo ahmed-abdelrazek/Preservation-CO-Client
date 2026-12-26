@@ -640,8 +640,8 @@ existing native item-use request with a currently owned item identity.
 
 Native MsgServer 0x417672 selects offensive/defensive gem and blessed-gear visual
 names, then uses 0x47620d to construct type 1015 with command 10 and actor identity.
-The rewrite does not yet consume these role-effect notifications. Native string
-allocation/layout verification is pending; do not reuse an emulator size. See
+The rewrite consumes these notifications via RoleEffect::decode_with in
+session/world_packets.rs. See
 [gem effects](gem-effects.md) for IDs, caller gates, socket selection, Fury's native
 fastflash name and the separate Aegis override.
 

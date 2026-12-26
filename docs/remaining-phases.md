@@ -174,6 +174,10 @@ differences with timestamps and retain a reproducible case for each open gap.
   weapon halo and class effect placement on both male bodies.
 - [x] **4.1 idle** Compare [two player standby loops](actors-combat.md#player-idle-entry-and-recurrence-december-22)
   with flight54 and verify frame zero after combat on both Windows clients.
+- [x] **4.1 replay** Capture Guard1 and Pheasant at the [Twin City camera tile](actors-combat.md#twin-city-pose-replay-december-26).
+  Sample their world poses and replay multiple synthetic looks on one identity.
+- [x] **4.1 Fly commands** Trace [takeoff and landing](actors-combat.md#standby-during-descent-december-22)
+  to status changes and check clip selection, repeats and death interruption.
 - [ ] **4.1** Match original idle, turn, movement, attack, transform and
   death frames for the expanded sample.
 - [x] **4.2** Inspect the sword effect, shadows, labels and transparency
@@ -197,6 +201,12 @@ differences with timestamps and retain a reproducible case for each open gap.
   on both male bodies. Exact brightness and live observer playback remain open.
 - [x] **4.2 steps** Inspect [two original players beside the steps](actors-combat.md#two-players-beside-the-twin-city-steps-december-22)
   through the first weapon light, name overlap and separated shadow.
+- [x] **4.2 camera** Recheck the original arch and guard footage and confirm
+  all three [NPC positions and looks](actors-combat.md#twin-city-pose-replay-december-26)
+  in a new server session. The guards occupied a different tile.
+- [x] **4.2 labels** Trace status alpha, death filtering and label anchors.
+  Compare [two staged Windows GPU views](actors-combat.md#guard-behind-ghostmaster-on-the-windows-gpu)
+  with the original guard crossing. Exact motion and blade angles remain open.
 - [ ] **4.2** Verify [attachments](weapon-effects.md), [gems](gem-effects.md),
   shadows, transparency, name colors and occlusion in crowds and behind
   scenery. Compare matched camera positions and animation frames.

@@ -117,8 +117,11 @@ impl super::Entities {
             None
         }
     }
-    // A mode change can arrive while approaching a gate or repeating on the pole.
-    pub(crate) fn siege_permitted(&self, map: u32, id: u32, mode: u8) -> bool {
+    // PK mode and pet status can change during a chase or repeated attack.
+    pub(crate) fn target_mode_permitted(&self, map: u32, id: u32, mode: u8) -> bool {
+        if let Some(actor) = self.actor(id) {
+            return actor.creature_attack_permitted(mode);
+        }
         map != 1038
             || self
                 .npcs
@@ -148,6 +151,9 @@ impl super::Entities {
     }
     pub(crate) fn combat_target(&self, map: u32, id: u32) -> Option<Target> {
         if let Some(actor) = self.actor(id) {
+            if actor.local_pet {
+                return None;
+            }
             return Some(Target {
                 position: actor.position,
                 aim: actor.position,
@@ -299,11 +305,11 @@ fn repair_replaces_the_gate_without_retargeting_old_attacks() {
     assert!(entities.attack_target(1038, 41));
     for mode in 0..=3 {
         assert_eq!(
-            entities.siege_permitted(1038, 41, mode),
+            entities.target_mode_permitted(1038, 41, mode),
             matches!(mode, 0 | 2)
         );
-        assert!(entities.siege_permitted(1038, 0, mode));
-        assert!(entities.siege_permitted(1039, 41, mode));
+        assert!(entities.target_mode_permitted(1038, 0, mode));
+        assert!(entities.target_mode_permitted(1039, 41, mode));
     }
 }
 #[test]

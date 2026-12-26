@@ -31,6 +31,42 @@ pub struct Spawn {
     pub raw: Vec<u8>,
 }
 impl Spawn {
+    pub fn is_pet(&self) -> bool {
+        (700_001..=799_999).contains(&self.identity)
+    }
+    // Conquer 0x4a734e, English StrRes 100028. Summons use owner rules.
+    pub fn guard_click_blocked(&self, mode: u8, ctrl: bool) -> bool {
+        !self.human() && !self.is_pet() && self.name().contains("Guard") && (mode != 0 || !ctrl)
+    }
+
+    // MsgServer 0x477dad sends 2035 to the summoner. Other viewers get 1014.
+    pub(crate) fn local_pet(bytes: &[u8], encoding: crate::profile::TextEncoding) -> Result<Self> {
+        packet::sized(bytes, 2035, 36)?;
+        let identity = packet::dword(bytes, 4)?;
+        if bytes.len() != 36 || !(700_001..=799_999).contains(&identity) {
+            return Err("Invalid summoned pet packet".into());
+        }
+        let field = &bytes[20..36];
+        let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+        let name = packet::decode_text(&field[..end], encoding)?;
+        Ok(Self {
+            identity,
+            lookface: packet::dword(bytes, 8)?,
+            position: [packet::word(bytes, 16)?, packet::word(bytes, 18)?],
+            names: vec![name],
+            raw: bytes.to_vec(),
+            flags: 0,
+            guild: 0,
+            rank: 0,
+            equipment: [0; 5],
+            colors: [0; 3],
+            hair: 0,
+            facing: 0,
+            action: 100,
+            health: 0,
+            level: 0,
+        })
+    }
     pub(crate) fn equipment_changed_from(&self, previous: &Self) -> bool {
         self.human()
             && self.identity == previous.identity
@@ -116,6 +152,7 @@ impl Spawn {
 pub use crate::enums::actors::Motion;
 #[derive(Clone, Debug)]
 pub struct Actor {
+    pub local_pet: bool,
     pub team_leader: u32,
     pub team_size: u32,
     pub hawk: String,
@@ -142,6 +179,18 @@ pub struct Actor {
     pub attribute_trailer: Vec<u8>,
 }
 impl Actor {
+    // The owner of another player's pet isn't sent in 1014. MsgServer
+    // 0x425a8e checks that owner's team membership when settling the attack.
+    pub fn creature_attack_permitted(&self, mode: u8) -> bool {
+        !self.local_pet
+            && !self.spawn.guard_click_blocked(mode, true)
+            && (!self.spawn.is_pet()
+                || match mode {
+                    0 | 2 => true,
+                    3 => self.spawn.flags & 0xc001 != 0,
+                    _ => false,
+                })
+    }
     /// MsgPlayer byte 60 initializes the count. MsgUserAttrib 23 supersedes it.
     pub fn second_rebirth(&self) -> bool {
         self.spawn.human()
@@ -157,6 +206,7 @@ impl Actor {
     }
     pub fn new(spawn: Spawn, now: Instant) -> Self {
         Self {
+            local_pet: false,
             team_leader: 0,
             team_size: 0,
             hawk: String::new(),

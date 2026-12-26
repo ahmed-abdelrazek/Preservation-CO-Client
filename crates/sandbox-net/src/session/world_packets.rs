@@ -210,6 +210,8 @@ impl Worker {
         } else if packet::word(packet, 2)? == 2032 {
             super::lock(&self.dialog, "Dialog state")?
                 .receive(crate::dialog::Message::decode_with(packet, self.encoding)?)?;
+        } else if packet::word(packet, 2)? == 2035 {
+            super::lock(&self.entities, "Entity state")?.spawn_local_pet(packet, self.encoding)?;
         } else if packet::word(packet, 2)? == 1014 {
             let spawn = crate::actors::Spawn::decode_with(packet, self.encoding)?;
             if character_info

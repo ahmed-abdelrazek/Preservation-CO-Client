@@ -55,7 +55,7 @@ impl View {
             return false;
         }
         if !spawn.human() {
-            return true;
+            return actor.creature_attack_permitted(self.pk_mode());
         }
         match self.pk_mode() {
             0 => true,

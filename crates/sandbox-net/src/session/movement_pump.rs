@@ -132,7 +132,7 @@ impl Worker {
                 let valid = {
                     let entities = super::lock(&self.entities, "Entity state")?;
                     snapshot.is_some_and(|s| {
-                        if !entities.siege_permitted(s.location.map, target, pk_mode) {
+                        if !entities.target_mode_permitted(s.location.map, target, pk_mode) {
                             return false;
                         }
                         if spell {

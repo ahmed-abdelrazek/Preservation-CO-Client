@@ -176,7 +176,13 @@ impl App {
             && (object
                 || world_actor_hover
                     .and_then(|id| self.npcs.actors.records.get(&id))
-                    .is_some_and(|actor| self.world_ui.attack_target(actor)));
+                    .is_some_and(|actor| {
+                        self.world_ui.attack_target(actor)
+                            && !actor.spawn.guard_click_blocked(
+                                self.world_ui.pk_mode(),
+                                self.modifiers.control_key(),
+                            )
+                    }));
         let over_dialog =
             self.npc_dialog.contains(self.cursor, self.viewport()) && !self.world_ui.modal();
         if let (Some(cursors), Some(window)) = (&mut self.cursors, &self.window) {

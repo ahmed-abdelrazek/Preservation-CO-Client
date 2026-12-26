@@ -510,13 +510,21 @@ impl App {
             self.online_goal = None;
             self.pending_pickup = None;
             self.queued_jump = None;
-            if !self
-                .npcs
-                .actors
-                .records
-                .get(&target)
-                .is_some_and(|actor| self.world_ui.attack_target(actor))
+            let Some(actor) = self.npcs.actors.records.get(&target) else {
+                return;
+            };
+            if actor
+                .spawn
+                .guard_click_blocked(self.world_ui.pk_mode(), self.modifiers.control_key())
             {
+                if let Some(session) = &self.session {
+                    let _ = session.push_system_notice(
+                        "Hold the Ctrl key and left click to attack the guard.".into(),
+                    );
+                }
+                return;
+            }
+            if !self.world_ui.attack_target(actor) {
                 return;
             }
             if self.snapshot_preview() {

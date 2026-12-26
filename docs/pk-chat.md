@@ -18,7 +18,50 @@ Peace excludes everyone and Capture checks flashing, red or black status
 the attack cursor for eligible targets. Capture and Peace keep the normal
 cursor even over live monsters. This local hover rule leaves clicks and
 server validation unchanged.
-The guard footage does not prove every player flag or special NPC exception.
+
+### Summoned and city guards, December 26
+
+Docker REA 7.2.0, both hashes above, with local instruction checks in
+`private-validation/check1226`. Conquer 0x4b528e classifies 700001–799999
+as pets. MsgServer 0x477dad calls 0x48281c and sends the summoner 2035.
+The 36-byte packet carries ID at +4, look at +8, a configuration value
+at +12, tile words at +16/+18 and a 16-byte name at +20. Conquer
+0x4e4d7c registers the pet through 0x4aa7fa. The local lookup at
+0x4a5086 uses 0x4aa891. The rewrite accepts a visibility update (1014)
+on either side of 2035, keeps ownership through a refresh and discards
+it when the actor leaves. A later 1014 alone cannot establish ownership.
+
+MsgServer 0x425a8e checks the owner via 0x47c1d9 before the PK mode
+branches and tests team membership via 0x42b46c and 0x45cff0 in Team.
+The rewrite suppresses attacks and pursuit of a known local pet in every
+mode. Other players' pets follow player eligibility in Peace and Capture
+as requested. Capture checks the pet's own 0xc001 mask (Conquer 0x4b7885).
+1014 (MsgServer 0x46e39c, Conquer 0x4ea441) supplies no verified owner
+ID for the Team check, so the server can still reject a teammate's pet
+after an approach. The client never infers ownership from a name or look.
+
+City guards such as Guard1 (403950) require Ctrl-click in free PK mode.
+Conquer 0x46b1ff tests mouse mask 8 (Ctrl), passing 1 at 0x46b207
+or 0 at 0x46b283 into 0x4a734e. Although 0x4a7147 admits ordinary
+creatures in Peace and Capture, 0x4a7512 then checks the name for
+StrRes 100028 (0x186bc, `Guard`) below ID 1000000. Without Ctrl or
+outside mode 0 it displays 100029 and returns before the attack.
+The rewrite uses the same English substring and exempts pets and human
+players from this name rule to honor the requested owner distinction.
+Native Peace admits pets at the first check and a failed Capture check
+can initiate movement. Suppressing those approaches for pets follows
+the requested interaction.
+
+MsgServer 0x4173ed stops on a true result from 0x425a8e. For a
+400001–499999 creature, Peace needs virtual +0xc4. Capture accepts
+either +0xc4 or +0xd0. In the monster table 0x4da1e4 these resolve to
+0x47cabe (neither bit 8 nor 16 via 0x423caa and 0x423e14) and 0x47c127
+(mask 0x2004 clear for ordinary creatures). The monster field at index
+21 is attack_user. The local baseline gives 15 for Guard1 type 900,
+55 for Guard2 type 910 and 8242 for type 911. All three fail both
+tests, so these modes also fail the server check.
+For a pet the latter virtual consults the owner. These are static and
+regression findings pending a live summoner and observer comparison.
 
 Client 0x4a9a72 sends 1010 action 96 with the choice at wire 12 and waits for
 0x4c06dd to apply the reply. MsgServer 0x45d64a case 0x60 branches on 0–3,

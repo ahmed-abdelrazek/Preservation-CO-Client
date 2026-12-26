@@ -1,6 +1,83 @@
 use super::*;
 
 #[test]
+fn summoned_pet_ownership_survives_refresh_but_not_identity_reuse() {
+    use crate::profile::TextEncoding::Gbk;
+    let id = 700_001_u32;
+    let mut wire = [0; 36];
+    wire[..4].copy_from_slice(&[36, 0, 0xf3, 7]);
+    wire[4..8].copy_from_slice(&id.to_le_bytes());
+    wire[8..12].copy_from_slice(&900_u32.to_le_bytes());
+    wire[16..20].copy_from_slice(&[10, 0, 20, 0]);
+    wire[20..25].copy_from_slice(b"Guard");
+    let mut scene = Entities::default();
+    let mut other = wire;
+    other[4..8].copy_from_slice(&400_001_u32.to_le_bytes());
+    assert!(scene.spawn_local_pet(&other, Gbk).is_err());
+    assert!(scene.spawn_local_pet(&wire[..35], Gbk).is_err());
+    scene.spawn_local_pet(&wire, Gbk).unwrap();
+    let pet = scene.actor(id).unwrap();
+    assert_eq!(pet.position, [10, 20]);
+    assert_eq!(pet.spawn.name(), "Guard");
+    let spawn = crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
+    scene.spawn(spawn.clone()).unwrap();
+    assert!(scene.actor(id).unwrap().local_pet);
+    assert!(scene.combat_target(1002, id).is_none());
+    for mode in 0..=3 {
+        assert!(!scene.target_mode_permitted(1002, id, mode));
+    }
+    scene.remove(id);
+    scene.spawn(spawn.clone()).unwrap();
+    assert!(!scene.actor(id).unwrap().local_pet);
+    assert!(scene.combat_target(1002, id).is_some());
+    assert!(scene.target_mode_permitted(1002, id, 0));
+    assert!(!scene.target_mode_permitted(1002, id, 1));
+    assert!(scene.target_mode_permitted(1002, id, 2));
+    assert!(!scene.target_mode_permitted(1002, id, 3));
+    scene.spawn_local_pet(&wire, Gbk).unwrap();
+    assert!(scene.actor(id).unwrap().local_pet);
+    assert_eq!(scene.actor(id).unwrap().spawn, spawn);
+}
+
+#[test]
+fn capture_checks_pet_flags_and_leaves_ordinary_monsters_alone() {
+    let mut scene = Entities::default();
+    for id in [400_001, 700_001, 799_999] {
+        let mut spawn =
+            crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
+        for flags in [0, 1, 0x4000, 0x8000] {
+            spawn.flags = flags;
+            scene.spawn(spawn.clone()).unwrap();
+            assert_eq!(scene.target_mode_permitted(1002, id, 1), id == 400_001);
+            assert_eq!(
+                scene.target_mode_permitted(1002, id, 3),
+                id == 400_001 || flags != 0
+            );
+        }
+    }
+}
+
+#[test]
+fn guard_name_requires_ctrl_and_free_pk_only_for_non_pet_creatures() {
+    for id in [400_001, 700_001, 1_000_001] {
+        let mut spawn =
+            crate::actors::Spawn::decode(&crate::actors::tests::spawn_packet(id)).unwrap();
+        spawn.names[0] = "Guard1".into();
+        for mode in 0..=3 {
+            assert_eq!(spawn.guard_click_blocked(mode, false), id == 400_001);
+            assert_eq!(
+                spawn.guard_click_blocked(mode, true),
+                id == 400_001 && mode != 0
+            );
+        }
+        let mut scene = Entities::default();
+        scene.spawn(spawn).unwrap();
+        assert!(scene.target_mode_permitted(1002, id, 0));
+        assert_eq!(scene.target_mode_permitted(1002, id, 2), id != 400_001);
+    }
+}
+
+#[test]
 fn rapid_fire_freezes_target_tile_instead_of_using_unrelated_wire_coordinates() {
     use crate::combat::{Event, SpellEffect};
     let mut scene = Entities::default();

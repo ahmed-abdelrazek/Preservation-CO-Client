@@ -504,6 +504,25 @@ impl Entities {
         self.events.push_back((self.event_sequence, now, event));
         self.revision = self.revision.wrapping_add(1);
     }
+    pub(crate) fn spawn_local_pet(
+        &mut self,
+        bytes: &[u8],
+        encoding: crate::profile::TextEncoding,
+    ) -> Result<()> {
+        let spawn = crate::actors::Spawn::local_pet(bytes, encoding)?;
+        let id = spawn.identity;
+        // Keep the richer state if a visibility update reached us first.
+        if !self.actors.contains_key(&id) {
+            self.spawn(spawn)?;
+        }
+        if let Some(actor) = self.actors.get_mut(&id)
+            && !actor.local_pet
+        {
+            actor.local_pet = true;
+            self.revision = self.revision.wrapping_add(1);
+        }
+        Ok(())
+    }
     pub fn spawn(&mut self, spawn: crate::actors::Spawn) -> Result<()> {
         if self.actors.len() >= 512 && !self.actors.contains_key(&spawn.identity) {
             // Over the visibility bound: show nothing new rather than end the session.
@@ -517,6 +536,9 @@ impl Entities {
             return Ok(());
         }
         let mut actor = crate::actors::Actor::new(spawn, std::time::Instant::now());
+        if let Some(previous) = self.actors.get(&actor.spawn.identity) {
+            actor.local_pet = previous.local_pet;
+        }
         if let Some(previous) = self.actors.get(&actor.spawn.identity)
             && previous.spawn.name() == actor.spawn.name()
         {

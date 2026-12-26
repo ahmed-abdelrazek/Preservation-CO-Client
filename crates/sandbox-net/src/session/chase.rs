@@ -21,7 +21,11 @@ impl Worker {
             let target = entities
                 .combat_target(movement.location.map, chase.target)
                 .filter(|_| {
-                    entities.siege_permitted(movement.location.map, chase.target, status.pk_mode)
+                    entities.target_mode_permitted(
+                        movement.location.map,
+                        chase.target,
+                        status.pk_mode,
+                    )
                 });
             (
                 target,
@@ -147,7 +151,7 @@ impl Worker {
                 !self.paused.load(Ordering::Relaxed)
                     && m.epoch == attack.epoch
                     && m.location.map == attack.map
-                    && entities.siege_permitted(attack.map, attack.target, s.pk_mode)
+                    && entities.target_mode_permitted(attack.map, attack.target, s.pk_mode)
                     && s.attributes
                         .get(&0)
                         .copied()

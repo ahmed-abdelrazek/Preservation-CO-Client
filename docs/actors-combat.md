@@ -2125,6 +2125,48 @@ at 314245 ms, frame 77 showed the same count and the flame farther right.
 The normal total was one after expiry. The driver used renderer zoom
 commands, so this check did not exercise physical wheel input.
 
+### Monster soul transparency and edges (December 26)
+
+Docker REA 7.2.0 on Conquer.exe (97ccc327) reconfirmed the 1022
+kind 14 path at 0x4be685. It passes the victim at +12, killer at +8
+and mode 99 to 0x491d78. Playback 0x491eeb releases the flight object
+on arrival. Only a local destination requests GreenGlow, increments
+the local counter at hero+0x884 through 0x4a8d65 (capped at 100) and
+posts 0x40f. The original server supplies the kill identities. The
+graphics measurements below do not change server state.
+
+All three layers use source alpha and inverse source alpha (5/6).
+The installed 64 × 64 DDS files advertise no mip chain. The private
+`effect-review-1226` probes (soul.txt, edges.txt, rows.txt) used the
+software sampler at 1× on transparent black. Edge pixels are visible
+pixels adjacent to transparency along X or Y. These measurements use
+nearest sampling and an 8/255 cutoff. They cannot establish the exact
+filtered result on the original GPU.
+
+- **Orb.** Object and texture 53 use one particle system with 16 frames
+  at 140 ms each. C3_CORE_DLL (16ea2e10) Ptcl_Prepare 0x1000ef30
+  disables culling and selects linear filtering with no mip filtering.
+  Ptcl_Draw 0x1000f070 uses white vertices and alpha at least 8/255.
+  The isolated particle at 863 ms covered 33 × 33 pixels with 32.2%
+  mean opacity, 100% peak and 6.60% mean edge opacity. Mesh culling
+  has no effect. The Rust GPU discards texture alpha below 0.01.
+- **Tail.** Object 52 supplies two crossed, 12-segment SHAP strips.
+  Shape_Prepare 0x10014110 disables culling and uses linear filtering.
+  Shape_Draw 0x10013ae0 stores pairs of endpoints with white vertex
+  color and a 0.95 U span. Rust uses one camera-facing strip with
+  additional taper and feathering. The original texture already fades
+  across the width. At x=60 the alpha bytes at rows 0, 31 and 63 are
+  119, 238 and 0 respectively. The renderer's zero-alpha sides and
+  0.72 spine multiplier are compatibility choices.
+- **Arrival.** Object 56 has one Box01 mesh without 2SID. Its texture
+  peaks at 102/255. At 10 ms per frame the alpha keys rise from zero
+  to full at 100 ms, hold through 200 ms and reach zero at 300 ms.
+  The 800 ms retention limit covers the visible portion of the 1.21 s
+  track. At 113 ms the current two-sided sample and clockwise-culling
+  comparison both measured 88 × 136. Mean alpha fell from 34.0% to
+  19.8%, peak from 163/255 to 102/255 and mean edge alpha from 12.31%
+  to 6.55%. The comparison does not change the runtime renderer.
+
 ### Monster soul flight and arrival (December 21)
 
 The original Windows reference shows a green tail near the killer
@@ -3679,7 +3721,10 @@ REA 7.1.0 on frozen `Conquer.exe` (`97ccc3276d46d46bb91ad62e758d1fb622c036f6224e
 - **`CountB`/`CountR` kerning, floating damage numbers, and full XP KO lifecycle (`Conquer.exe 0x4d47b6`, `0x4a8a52`, `0x4db83d`, `0x4dc5a4`, `0x4dc1c7`, `0x4dc281`, `0x4b79b0`)**:
   `prepare_counter_glyph` / `crop_opaque` crops X and Y transparent padding (1 px margin) from `CountB*`/`CountR*` DDS sprites (`CountB0.dds` is ~40 px tall in a `64x64` sheet, matching `CountB` and `CountR` glyph scales cleanly without squishing). `draw_combat` renders floating hit damage using `CountB` digits (28 px target height, yellow `[255, 255, 0]` on hero damage, untinted purple/blue on enemies, brief pop + end fade). `draw_kill_counter` renders normal `CountB` at 48/56 px height (`y = viewport_h - 138`), switches bottom-right display during active Cyclone/Superman to large red `CountR` `{xp}Z` at 82/96 px height (`y = viewport_h - 178`) with 140 ms increment pop, renders above-hero `ko.dds` + `%02d` `CountB` with a 34 px base digit height (see the December 21 zoom comparison), and on XP end records `State::xp_ko_bonus` so `CountB` steps up while red `CountR` bonus (56 px) floats/fades above the counter for `3 s`.
 - **Monster-kill soul tail (`Conquer.exe 0x491eeb`, `c3/effect/soul/1.c3` & `2.c3`, `c3/effect/soul/1.dds`)**:
-  `3DEffect.ini [soul]` pairs `soul/2.c3` (`PTCL` glowing orb) with `soul/1.c3` (two `SHAP` 12-segment crossed ribbon strips, stationary `SMOT`, additive/alpha blend `(5, 6)` `Blend::Alpha`). Because `c3/effect/soul/1.dds` (`64x64` `DXT3`) still has `alpha = 136/255` at its top/bottom edges (`y = 0, 63`), `renderer.rs` (`trail_ribbon_vertices` in `draw_combat`) uses a `5.2 px` head half-width (tapering to `~0.6 px`) with a 3-vertex cross-section (`opacity = 0.0` at left/right edges, `0.72 * (1 - frac)^1.35` along the center spine) so the tail feathers smoothly to transparent without hard pixelated edges (`trail_ribbon_feathers_outer_edges_to_transparent_and_tapers_center`).
+  Rust uses a 5.2 px head half-width and a three-vertex cross-section
+  with transparent sides and a fading center. See the [December 26
+  measurements](#monster-soul-transparency-and-edges-december-26) for
+  the original ribbon geometry and corrected texture edge values.
 - **Multi-tile DMap depth sorting (`Conquer.exe 0x48b224` `CInteractiveLayer::InsertObj`, `0x4818f4` `GetBase`, `0x48bb64`)**:
   The Twin City noticeboard resolves to `capital54.dds` at (435,446).
   Its 2×5 footprint spans X 434–435 and Y 442–446. GhostMaster stands

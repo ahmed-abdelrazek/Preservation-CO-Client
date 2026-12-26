@@ -154,7 +154,7 @@ are not GPU-only timings. Skipped surface frames are not counted.
 | Enter / Ctrl+1–Ctrl+7 / Up, Down | Focus/send chat, switch chat channels, cycle chat history |
 | I, C, E, O, R (rebindable) | Toggle Inventory, Status, Equipment, Settings, or Walk/Run |
 | Action panel / inventory drag to F1–F10 | Bind an action or usable item |
-| F1–F10 (or Ctrl+F1–F10 if occupied) | Perform the bound action or use the item |
+| F1–F10 | Perform the bound action or use the item |
 | [Options](docs/world-ui.md#display-options) | Set the FPS limit, Unlimited and V-Sync |
 | F12 in world | Save the game window and HUD as a JPEG in `ScreenShot/` under the launch directory |
 | Escape | Login: confirm exit; creation: Back; world: close NPC dialog, modal, UI panel or equipment inspection, then open exit dialog |

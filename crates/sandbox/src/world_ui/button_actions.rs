@@ -357,11 +357,11 @@ impl View {
             }
             Some(Action::Allocate(index)) => {
                 if self.available_points() == 0 {
-                    return Command::Notice("No unreserved attribute points.".into());
+                    return Command::None;
                 }
                 if let Some(s) = &self.status {
                     if s.attributes.get(&11).copied().unwrap_or(0) == 0 {
-                        return Command::Notice("No free attribute points.".into());
+                        return Command::None;
                     }
                     let mut points = [0; 4];
                     points[usize::from(index)] = 1;

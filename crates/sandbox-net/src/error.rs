@@ -6,7 +6,12 @@ pub enum NetError {
     Io(std::io::Error),
     Cancelled,
     LockPoisoned(&'static str),
-    Rejected { code: u32 },
+    Rejected {
+        code: u32,
+    },
+    /// A stale click or a full command queue. Only rapid input handlers
+    /// opt into discarding these refusals silently.
+    InputBusy(&'static str),
     Protocol(String),
 }
 
@@ -38,6 +43,7 @@ impl fmt::Display for NetError {
             Self::Rejected { code } => {
                 write!(f, "Login rejected by the account server (code {code})")
             }
+            Self::InputBusy(message) => f.write_str(message),
             Self::Protocol(message) => f.write_str(message),
         }
     }

@@ -267,8 +267,11 @@ local values before sending 1024 (constructor 0x4de339). Status now projects
 queued deltas immediately and consumes their local free-point budget. Confirmed
 network state stays separate, and received values/fresh admission reconcile it.
 Plus buttons stay usable until all available points are allocated. Allocation
-uses the bounded worker command queue;
-there is no wait/relogin notice, asterisk or automatic retry. The existing
+uses the bounded worker command queue. As a local UI choice, stale
+snapshot revisions and a full queue silently discard rapid allocation
+and item use/equip/unequip clicks. A click after the last reserved point
+is silent too. Only queued requests project points or play item sounds.
+There is no automatic retry. Server messages remain visible. The existing
 disposable native-server item-attributes-03 receipt confirms persistence:
 Strength 74->75 and free points 10->9 after a fresh admission. That receipt is
 server evidence; the immediate display behavior is established by client REA.

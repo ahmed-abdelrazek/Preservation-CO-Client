@@ -128,7 +128,7 @@ impl Session {
         }
         let snapshot = self.status(None).ok_or("Character is not ready")?;
         if snapshot.revision != revision {
-            return Err("Character changed; try again".into());
+            return Err(crate::NetError::InputBusy("Character changed; try again"));
         }
         let fixed_cap = if snapshot.character.profession == 135 {
             110

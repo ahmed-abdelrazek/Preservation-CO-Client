@@ -238,6 +238,35 @@ fn quest_reply_requires_the_original_movement_epoch_even_at_the_same_tile() {
 }
 
 #[test]
+fn rapid_clicks_distinguish_stale_or_busy_from_invalid_requests() {
+    let session = fixture_session([300, 400]);
+    let revision = session.status(None).unwrap().revision;
+    let stale = revision.wrapping_add(1);
+    let points = [1, 0, 0, 0];
+    for result in [
+        session.allocate(stale, points),
+        session.item_request(stale, 1, 4, 0),
+    ] {
+        assert!(matches!(result, Err(crate::NetError::InputBusy(_))));
+    }
+    assert!(matches!(
+        session.item_request(revision, 1, 4, 0),
+        Err(crate::NetError::Protocol(_))
+    ));
+    assert!(session.commands.lock().unwrap().is_empty());
+    for _ in 0..16 {
+        session
+            .queue(crate::items::allocate(points, 1).unwrap())
+            .unwrap();
+    }
+    assert!(matches!(
+        session.queue(crate::items::allocate(points, 1).unwrap()),
+        Err(crate::NetError::InputBusy(_))
+    ));
+    assert_eq!(session.commands.lock().unwrap().len(), 16);
+}
+
+#[test]
 fn dead_and_ghost_reject_item_actions_before_dispatch() {
     let session = fixture_session([300, 400]);
     let mut packet = [0; 36];

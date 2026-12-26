@@ -422,7 +422,9 @@ impl Session {
         self.require_alive()?;
         let snapshot = self.status(None).ok_or("Character is not ready")?;
         if snapshot.revision != revision {
-            return Err("Inventory changed; select the item again".into());
+            return Err(crate::NetError::InputBusy(
+                "Inventory changed; select the item again",
+            ));
         }
         let item = snapshot
             .items

@@ -83,7 +83,7 @@ impl Session {
         }
         let mut queue = super::lock(&self.commands, "Command queue")?;
         if queue.len() + packets.len() > 16 {
-            return Err("Too many pending interactions".into());
+            return Err(crate::NetError::InputBusy("Too many pending interactions"));
         }
         queue.extend(packets.into_iter().map(|bytes| QueuedCommand {
             bytes,

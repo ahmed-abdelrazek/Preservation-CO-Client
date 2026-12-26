@@ -216,6 +216,9 @@ impl App {
             .ok_or_else(|| "Attribute allocation requires an online character".into())
             .and_then(|s| s.allocate(revision, points));
         if let Err(e) = result {
+            if matches!(e, sandbox_net::NetError::InputBusy(_)) {
+                return;
+            }
             self.front.notice = Some(e.to_string());
             self.front.edited();
         } else {
@@ -238,6 +241,9 @@ impl App {
             .ok_or_else(|| "Item actions require an online character".into())
             .and_then(|s| s.item_request(revision, identity, kind, parameter));
         if let Err(e) = result {
+            if matches!(kind, 4 | 6) && matches!(e, sandbox_net::NetError::InputBusy(_)) {
+                return;
+            }
             self.front.notice = Some(e.to_string());
             self.front.edited();
             return;

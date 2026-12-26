@@ -86,6 +86,15 @@ and its primary topic docs **before** changing any subsystem:
   `character.ini` is compiled in and requires rebuilding.
 - Request permitted Docker escalation when blocked; never bypass with a host
   build or prune unrelated containers, images or caches.
+- **Automated test cleanup**: Track the IDs of Docker containers and images
+  you create for automated testing, including those created by test scripts.
+  Use `--rm` for disposable containers where possible. When testing ends,
+  including after failure or cancellation, stop and remove all containers
+  you created for the run, then remove all images you created for it.
+  Use a cleanup handler or `finally` block and verify removal. Preserve
+  pre-existing resources, including images and containers reused by the test.
+  Never use broad prune commands or force removal of shared resources.
+  Report any leftovers by ID and explain what prevented cleanup.
 
 ```powershell
 ./scripts/windows/verify.ps1 -BuildImage -Action Tests

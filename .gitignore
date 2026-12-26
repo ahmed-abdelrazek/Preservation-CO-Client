@@ -429,3 +429,4 @@ import.sql
 *.zip
 *.sql
 !tools/server-lab/admin-equipment.sql
+!tools/server-lab/great-merchant.sql

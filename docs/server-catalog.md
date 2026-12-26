@@ -4,6 +4,37 @@ See [the command reference](server-admin.md) for all GM/PM commands and argument
 
 Generated from the prepared native database and the original 5065 client. These are data limits, not a claim that every command or skill has been exercised live. No items or skills are granted by generating this file.
 
+## NPC service inventory
+
+The [read-only inventory command](tools.md#npc-service-inventory) inspected
+the prepared 5065 dump with SHA-256
+`6fe819625ce1649b89674bfc9aea304c6673f469e739fa30f3befe4ab9ac18c5`.
+The report covers 86 maps. A row describes configuration. Live availability
+depends on deployment, event state and player prerequisites.
+
+| Route | Static | Dynamic |
+| --- | ---: | ---: |
+| Script | 494 | 44 |
+| Shop | 33 | 0 |
+| Warehouse | 7 | 0 |
+| Travel | 8 | 0 |
+| Artisan, beautician and dice | 3 | 0 |
+| Booth | 104 | 0 |
+| Stake | 6 | 416 |
+| Magic target | 4 | 416 |
+| Guild station, pole and gates | 0 | 7 |
+| Unclassified | 0 | 1 |
+| Total | 659 | 884 |
+
+The 33 shops have 1,332 goods rows. Static and dynamic IDs overlap.
+Dynamic row 47 is a stake and does not inherit static NPC 47's service.
+Use received identities for contact. Of 560 records with task references,
+NPC 35 alone references an absent task, 80000. There is a separate
+action with that number. Its native type 7 socket UI and deployment
+position are covered in [Market review](market-npcs.md). Dynamic
+10002 on map 5000 has no configured task and needs a runtime check.
+See [Phase 7](remaining-phases.md#phase-7-online-checks) for the live sample.
+
 ## Weapon proficiencies
 
 The command is `/awardwskill <weapon type> <level>` (two l characters in `wskill`), not `/awardwskil`. Both supplied proficiency experience tables end at level 20. Legacy aliases are included because they occur in the client table; this does not prove an equipable weapon exists for each alias.

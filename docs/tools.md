@@ -1,5 +1,23 @@
 # Tools and platform scripts
 
+## NPC service inventory
+
+Run `client-tools npc-services <cq.sql> <new-private-report.json>` on a
+prepared 5065 database export. For example, after BuildTools on Windows,
+from the repository root use an existing private lab directory.
+
+```powershell
+./dist/tools/windows-x64/client-tools.exe npc-services private-validation/server-lab/journey1226/server/baseline/cq.sql private-validation/npc-services.json
+```
+
+The read-only command accepts a dump up to 64 MiB, uses the Market
+review SQL parser, and requires a new output file. It reports configured
+NPCs sorted by map, identity and table. Each record has a service category,
+goods count, ordered nonzero task IDs and references missing from
+`cq_task`. It never executes the SQL. Keep the dump and JSON private.
+See [the service audit](remaining-phases.md#phase-7--world-services-and-quests)
+for live checks and cases where a database record alone is inconclusive.
+
 `content.ps1 -Action CombatAssets -OutputPath <new-private-report.json>` and
 `bash scripts/linux/content.sh combat-assets <new-private-report.json>` run the
 Rust `client-tools audit-combat-assets` audit. They inspect every original item

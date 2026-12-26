@@ -558,6 +558,7 @@ pub fn offline_town(args: &[OsString]) -> Result<()> {
     Ok(())
 }
 mod migration;
+pub(crate) mod services;
 pub(crate) use relocations::*;
 mod relocations;
 #[cfg(test)]

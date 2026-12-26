@@ -21,6 +21,7 @@ tools/rea/sync-docs.mjs
 tools/server-lab/Dockerfile
 tools/server-lab/Dockerfile.windows-x86
 tools/server-lab/admin-equipment.sql
+tools/server-lab/great-merchant.sql
 tools/server-lab/market-npcs.json
 tools/legacy-account/
 tools/legacy-account/Cargo.lock

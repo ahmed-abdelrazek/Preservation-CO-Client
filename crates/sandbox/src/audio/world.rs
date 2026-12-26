@@ -21,8 +21,6 @@ fn native_gain(volume: u32) -> f32 {
 #[derive(Default)]
 pub(super) struct World {
     pub clips: HashMap<&'static str, SamplesBuffer>,
-    /// One-shots, each with its level before the effects volume.
-    voices: Vec<(rodio::Player, f32)>,
     last_drop: Option<(Instant, u64)>,
     ko_count: u32,
     last_cue: Option<(Instant, u64)>,
@@ -74,7 +72,6 @@ impl World {
     }
     /// Stops every player, keeping what has already been heard.
     pub fn silence(&mut self) {
-        self.voices.clear();
         self.weather = None;
     }
     /// Server replies not yet heard. Returns whether an enchant should flash
@@ -136,16 +133,9 @@ impl World {
     }
     #[cfg(test)]
     pub fn volumes(&self) -> impl Iterator<Item = f32> {
-        self.voices
-            .iter()
-            .map(|(voice, _)| voice)
-            .chain(self.weather.iter().map(|(_, voice, _)| voice))
-            .map(rodio::Player::volume)
+        self.weather.iter().map(|(_, voice, _)| voice.volume())
     }
     pub fn set_volume(&self, volume: f32) {
-        for (voice, level) in &self.voices {
-            voice.set_volume(level * volume);
-        }
         if let Some((_, voice, level)) = &self.weather {
             voice.set_volume(level * volume);
         }
@@ -198,7 +188,7 @@ impl MovementAudio {
     /// Per-frame: one report for each firework burst that just began, and the
     /// loop for the current weather.
     pub fn world_tick(&mut self, weather: Option<Weather>, bursts: usize) {
-        for _ in 0..bursts {
+        if bursts > 0 {
             self.play_world(FIREWORK, 0.8);
         }
         self.world
@@ -214,14 +204,7 @@ impl MovementAudio {
         let Some(clip) = self.world.clips.get(path) else {
             return;
         };
-        self.world.voices.retain(|(voice, _)| !voice.empty());
-        if self.world.voices.len() >= 16 {
-            self.world.voices.remove(0).0.stop();
-        }
-        let voice = rodio::Player::connect_new(output);
-        voice.set_volume((level * self.volume).clamp(0.0, 1.0));
-        voice.append(clip.clone());
-        self.world.voices.push((voice, level));
+        self.voices.play(output, 0, path, clip, level, self.volume);
     }
 }
 

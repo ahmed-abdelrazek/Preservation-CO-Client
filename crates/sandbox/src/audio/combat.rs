@@ -2,6 +2,7 @@ use sandbox_net::combat::Event;
 use std::time::Instant;
 
 pub(super) struct Cue {
+    pub owner: u32,
     pub due: Instant,
     pub path: String,
     pub target: Option<u32>,
@@ -111,6 +112,7 @@ fn queue(
                 queue.pop_front();
             }
             queue.push_back(Cue {
+                owner: spell.actor,
                 target,
                 path: path.clone(),
                 due: key.1 + Duration::from_secs_f32(delay),
@@ -129,11 +131,19 @@ fn queue(
     }
 }
 impl super::MovementAudio {
-    pub(super) fn queue_impact(&mut self, received: Instant, delay: f32, target: u32, path: &str) {
+    pub(super) fn queue_impact(
+        &mut self,
+        received: Instant,
+        delay: f32,
+        owner: u32,
+        target: u32,
+        path: &str,
+    ) {
         if self.pending_sounds.len() >= CAPACITY {
             self.pending_sounds.pop_front();
         }
         self.pending_sounds.push_back(Cue {
+            owner,
             due: received + Duration::from_secs_f32(delay),
             target: Some(target),
             path: path.to_owned(),
@@ -144,7 +154,6 @@ impl super::MovementAudio {
         queue(&mut self.pending_sounds, key, spell, actors);
     }
     pub(super) fn play_spell_cues(&mut self, actors: &Scene, hero: u32, listener: [f32; 2]) {
-        self.spell_voices.retain(|(voice, _)| !voice.empty());
         let mut waiting = std::collections::VecDeque::new();
         while let Some(cue) = self.pending_sounds.pop_front() {
             let due = if let Some((key, offset)) = cue.missile {
@@ -176,16 +185,13 @@ impl super::MovementAudio {
             let path = cue.path;
             if let Some(clip) = actors.effect_sounds.get(&path) {
                 if let Some(output) = &self.output {
-                    let voice = rodio::Player::connect_new(output);
-                    voice.set_volume(gain * self.volume);
-                    voice.append(clip.clone());
-                    if self.spell_voices.len() >= 32 {
-                        self.spell_voices.pop_front();
-                    }
-                    self.spell_voices.push_back((voice, gain));
+                    let owner = if cue.owner == hero { 0 } else { cue.owner };
+                    self.voices
+                        .play(output, owner, &path, clip, gain, self.volume);
                 }
             } else {
                 waiting.push_back(Cue {
+                    owner: cue.owner,
                     due,
                     path,
                     target: cue.target,
@@ -227,6 +233,7 @@ fn one_cast_and_independent_positional_impacts() {
     let mut q = Default::default();
     queue(&mut q, (5, Instant::now()), &p, &actors);
     assert_eq!(q.len(), 3);
+    assert!(q.iter().all(|cue| cue.owner == p.actor));
     assert_eq!(q[0].target, Some(1));
     assert!(q[0].gain(&actors, 1, [10., 10.]).is_some());
     assert!(q[0].gain(&actors, 7, [10., 10.]).is_none());

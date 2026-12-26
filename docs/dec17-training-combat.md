@@ -94,9 +94,9 @@ An evicted or lost track cannot hold stale HP indefinitely.
 
 NDsound 0x10007ff0 forwards to 0x100055f0. This routine has range
 and volume checks. Tracked hits use the resolved target position,
-preserve split offsets and have separate voices even for identical
-clips. The local 128-cue and 32-voice limits and existing 19-tile
-gain curve are compatibility choices. The original call uses 3000
+preserve split offsets and now share identical active clips per caster
+(see [December 26 playback](actors-combat.md)). The local 128-cue
+limit and existing 19-tile gain curve are compatibility choices. The original call uses 3000
 for its range argument. Exact coordinate conversion and the 33 ms
 flight cadence remain unverified.
 

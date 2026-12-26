@@ -138,7 +138,7 @@ pub struct WorldAudio {
     ambient_clips: HashMap<String, SamplesBuffer>,
     ambient_failed: HashSet<String>,
     ambient_pending: HashSet<String>,
-    ambient_voices: Vec<rodio::Player>,
+    ambient_voices: crate::audio::OneShots<16>,
     ambient_worker: Option<AmbientWorker>,
 }
 impl WorldAudio {
@@ -184,7 +184,7 @@ impl WorldAudio {
             ambient_clips: HashMap::new(),
             ambient_failed: HashSet::new(),
             ambient_pending: HashSet::new(),
-            ambient_voices: Vec::new(),
+            ambient_voices: Default::default(),
             ambient_worker: None,
         })
     }
@@ -323,9 +323,7 @@ impl WorldAudio {
         active: bool,
     ) {
         if self.ambient_map != Some(map.id) {
-            for voice in self.ambient_voices.drain(..) {
-                voice.stop();
-            }
+            self.ambient_voices.clear();
             self.ambient_map = Some(map.id);
             self.ambient_sources = map
                 .data
@@ -336,11 +334,9 @@ impl WorldAudio {
                 .map(|obj| (obj, None))
                 .collect();
         }
-        self.ambient_voices.retain(|v| !v.empty());
+        self.ambient_voices.prune();
         if sound_volume <= 0. {
-            for voice in self.ambient_voices.drain(..) {
-                voice.stop();
-            }
+            self.ambient_voices.clear();
         }
         let Some(mixer) = mixer.filter(|_| active && sound_volume > 0.) else {
             return;
@@ -380,12 +376,7 @@ impl WorldAudio {
             }
             let path = obj.sound_path.as_str();
             if let Some(clip) = self.ambient_clips.get(path) {
-                if self.ambient_voices.len() < 16 {
-                    let voice = rodio::Player::connect_new(mixer);
-                    voice.set_volume(gain);
-                    voice.append(clip.clone());
-                    self.ambient_voices.push(voice);
-                }
+                self.ambient_voices.play(mixer, 0, path, clip, gain, 1.);
                 *next_due = Some(now + Duration::from_millis(u64::from(obj.interval_ms.max(500))));
             } else if !self.ambient_failed.contains(path) && !self.ambient_pending.contains(path) {
                 let root = &self.root;

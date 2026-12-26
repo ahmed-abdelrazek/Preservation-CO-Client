@@ -12,7 +12,7 @@ pub struct FrontendAudio {
     sound_volume: f32,
     configs: [SectionCatalog; 2],
     clips: HashMap<String, SamplesBuffer>,
-    voices: Vec<rodio::Player>,
+    voices: crate::audio::OneShots<16>,
     music: Option<rodio::Player>,
     last_page: Option<Page>,
     last_hover: Option<Action>,
@@ -105,7 +105,7 @@ impl FrontendAudio {
             sound_volume: 1.0,
             configs,
             clips,
-            voices: Vec::new(),
+            voices: Default::default(),
             music: None,
             last_page: None,
             last_hover: None,
@@ -138,9 +138,7 @@ impl FrontendAudio {
             voice.set_volume(volume);
         }
         let volume = self.volume(page, "sound", 1.0);
-        for voice in &self.voices {
-            voice.set_volume(volume);
-        }
+        self.voices.set_volume(volume);
     }
     /// Drops every player, for a new output device; `update` restarts music.
     pub fn reset(&mut self) {
@@ -158,14 +156,8 @@ impl FrontendAudio {
         let Some(clip) = self.clips.get(&name.to_ascii_lowercase()) else {
             return;
         };
-        self.voices.retain(|v| !v.empty());
-        if self.voices.len() >= 16 {
-            self.voices.remove(0).stop();
-        }
-        let voice = rodio::Player::connect_new(mixer);
-        voice.set_volume(self.volume(page, "sound", 1.0));
-        voice.append(clip.clone());
-        self.voices.push(voice);
+        let volume = self.volume(page, "sound", 1.0);
+        self.voices.play(mixer, 0, name, clip, 1., volume);
     }
     pub fn click(&mut self, mixer: Option<&Mixer>, page: Page, action: Action) {
         if let Some((section, key)) = cue(action, false, page) {
@@ -186,14 +178,12 @@ impl FrontendAudio {
         self.play(mixer, page, section, &key);
     }
     pub fn update(&mut self, mixer: Option<&Mixer>, f: &Frontend) {
-        self.voices.retain(|v| !v.empty());
+        self.voices.prune();
         if f.page == Page::World {
             if let Some(music) = self.music.take() {
                 music.stop();
             }
-            for voice in self.voices.drain(..) {
-                voice.stop();
-            }
+            self.voices.clear();
             self.last_page = Some(f.page);
             self.last_hover = None;
             return;

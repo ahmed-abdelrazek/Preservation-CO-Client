@@ -4329,6 +4329,33 @@ equals the ActionSound weapon action the rewrite computes from held items.
 counter; the rewrite uses `xp_ko_count`. The other call site (0x4dc57e, reached
 from 0x4bc08c case 0x1c) belongs to the gem-enchant reply described below.
 
+## Repeated one-shot playback (December 26)
+
+Static REA 7.2.0, rechecked SHA-256 prefixes Conquer 97ccc3276d46,
+MsgServer 38c676e1db7e and NDsound.dll 9e5bb8fcac74. MsgServer
+0x477506/0x477592/0x47766d builds 1105 with caster +4, count +16 and
+targets +20 stride 12. Conquer 0x4e6e34 and 0x4921e2/0x492b93 can
+schedule MagicType +856 at cast and +1184 at each target. Interaction
+1022 carries actor +8 and target +12 including kind 14 deaths
+(Conquer 0x4be685). These identities and positions are separate from
+the native audio API.
+
+NDsound 0x10007ff0 forwards to 0x100055f0. For non-looping playback
+0x100057fa compares the path stored at +0x2c. Reuse updates the buffer
+(volume 0x10001ed0 and pan 0x10001f50). The 0x10002250 to 0x10002340
+path seeks to zero and plays via DirectSound slots +0x34 and +0x30.
+The match has no actor key. Loop -1 skips this check.
+
+Deliberate difference requested for Rust playback. Keep the first voice
+until completion and ignore matching requests while it plays. Match
+case and slash aliases per originating actor across gameplay one-shots,
+including delayed reactions. Use targets for distance. Local actions
+and unowned cues use owner zero. Gameplay holds up to 64 voices.
+Frontend and map ambience have separate bounded pools using the same
+rule. Music and looping weather retain their own lifetimes. Mixer tests
+exercise overlap, independent actors, completion and delayed hits.
+No listening test or distinct soul-arrival clip was established here.
+
 ## Interface, item, weather and firework sounds (December 24)
 
 Static REA analysis of the same frozen `Conquer.exe` (`97ccc3276d46…`) and

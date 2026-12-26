@@ -76,13 +76,56 @@ fn fatal(kind: rodio::CpalErrorKind) -> bool {
     matches!(kind, DeviceNotAvailable | StreamInvalidated)
 }
 
+/// Path aliases share a voice for one source. Zero denotes the local player
+/// and unowned UI effects. Keep the first playback through its actual end.
+#[derive(Default)]
+pub(crate) struct OneShots<const LIMIT: usize> {
+    active: HashMap<(u32, String), (rodio::Player, f32)>,
+}
+
+impl<const LIMIT: usize> OneShots<LIMIT> {
+    pub(crate) fn clear(&mut self) {
+        self.active.clear();
+    }
+    pub(crate) fn prune(&mut self) {
+        self.active.retain(|_, (voice, _)| !voice.empty());
+    }
+    pub(crate) fn set_volume(&self, volume: f32) {
+        for (voice, level) in self.active.values() {
+            voice.set_volume(level * volume);
+        }
+    }
+    pub(crate) fn play(
+        &mut self,
+        mixer: &rodio::mixer::Mixer,
+        owner: u32,
+        path: &str,
+        clip: &SamplesBuffer,
+        level: f32,
+        volume: f32,
+    ) -> bool {
+        self.prune();
+        if self.active.len() >= LIMIT {
+            return false;
+        }
+        let key = (owner, path.replace('\\', "/").to_ascii_lowercase());
+        let std::collections::hash_map::Entry::Vacant(slot) = self.active.entry(key) else {
+            return false;
+        };
+        let voice = rodio::Player::connect_new(mixer);
+        voice.set_volume(level * volume);
+        voice.append(clip.clone());
+        slot.insert((voice, level));
+        true
+    }
+}
+
 pub struct MovementAudio {
     world: world::World,
     windows: Windows,
     interface: HashMap<&'static str, SamplesBuffer>,
-    pending_reactions: std::collections::VecDeque<(std::time::Instant, u32, Action)>,
+    pending_reactions: std::collections::VecDeque<(std::time::Instant, u32, u32, Action)>,
     pending_sounds: std::collections::VecDeque<combat::Cue>,
-    spell_voices: std::collections::VecDeque<(rodio::Player, f32)>,
     last_combat: Option<(std::time::Instant, u64)>,
     volume: f32,
     device: Option<MixerDeviceSink>,
@@ -95,7 +138,7 @@ pub struct MovementAudio {
     item_sounds: HashMap<u32, String>,
     item_clips: HashMap<String, SamplesBuffer>,
     /// Each voice with its level before the effects volume.
-    voices: HashMap<String, (rodio::Player, f32)>,
+    voices: OneShots<64>,
     last_action: Option<(Action, u64)>,
 }
 #[derive(Clone)]
@@ -112,7 +155,6 @@ impl MovementAudio {
         self.pending_sounds.clear();
         self.last_combat = None;
         self.voices.clear();
-        self.spell_voices.clear();
         self.world.clear();
     }
     pub fn mixer(&self) -> Option<&rodio::mixer::Mixer> {
@@ -123,8 +165,6 @@ impl MovementAudio {
         Ok(())
     }
     pub fn apply(&mut self, prepared: Prepared) {
-        self.voices.clear();
-        self.spell_voices.clear();
         self.paths = prepared.paths;
         self.clips = prepared.clips;
         self.item_sounds = prepared.item_sounds;
@@ -154,8 +194,7 @@ impl MovementAudio {
             clips: prepared.clips,
             item_sounds: prepared.item_sounds,
             item_clips: prepared.item_clips,
-            voices: HashMap::new(),
-            spell_voices: Default::default(),
+            voices: Default::default(),
             last_action: None,
         })
     }
@@ -255,7 +294,6 @@ impl MovementAudio {
         if self.lost.swap(false, Ordering::Relaxed) {
             eprintln!("Audio device lost; reopening the default output");
             self.voices.clear();
-            self.spell_voices.clear();
             self.world.silence();
             self.output = None;
             self.device = None;
@@ -296,7 +334,7 @@ impl MovementAudio {
         listener_tile: [f32; 2],
         actors: &crate::actors::Scene,
     ) {
-        self.voices.retain(|_, (voice, _)| !voice.empty());
+        self.voices.prune();
         let mut remote_played = 0usize;
         for (sequence, received, event) in events {
             let key = (*received, *sequence);
@@ -317,27 +355,34 @@ impl MovementAudio {
                 }
                 self.pending_sounds.push_back(combat::Cue {
                     due: *received,
+                    owner: 0,
                     target: None,
                     path: sandbox_net::state::LEVEL_UP_SOUND.to_owned(),
                     missile: None,
                 });
             }
             if received.elapsed() < std::time::Duration::from_secs(1) {
+                let owner = match event {
+                    sandbox_net::combat::Event::Interaction(p) => p.actor,
+                    sandbox_net::combat::Event::Spell(p) => p.actor,
+                    _ => identity,
+                };
+                let owner = if owner == identity { 0 } else { owner };
                 if let sandbox_net::combat::Event::Interaction(p) = event
                     && p.kind == 14
                 {
                     let fall = actors.death_actions(p.target);
-                    self.queue_reaction(*received, fall.delay, p.target, fall.air);
+                    self.queue_reaction(*received, fall.delay, owner, p.target, fall.air);
                 }
                 for (target, delay) in actors.hit_reactions((*sequence, *received), event) {
                     if target != identity || actors.hero_reaction_allowed(*sequence) {
-                        self.queue_reaction(*received, delay, target, Action::Hit);
+                        self.queue_reaction(*received, delay, owner, target, Action::Hit);
                     }
                 }
                 if let Some(impact) = actors.impact((*sequence, *received))
                     && let Some(path) = &impact.sound
                 {
-                    self.queue_impact(*received, impact.delay, impact.target, path);
+                    self.queue_impact(*received, impact.delay, owner, impact.target, path);
                 }
             }
             if received.elapsed() > std::time::Duration::from_secs(1) {
@@ -358,8 +403,7 @@ impl MovementAudio {
                 && let Some(sound) = actors.sound(id)
             {
                 let level = Self::remote_gain(listener_tile, actor.position.map(f32::from), 1.);
-                if level > 0. {
-                    self.play_prepared_gain(sound, action, level);
+                if level > 0. && self.play_prepared_gain(id, sound, action, level) {
                     remote_played += 1;
                 }
             }
@@ -371,6 +415,7 @@ impl MovementAudio {
         &mut self,
         received: std::time::Instant,
         delay: f32,
+        owner: u32,
         target: u32,
         action: Action,
     ) {
@@ -378,7 +423,8 @@ impl MovementAudio {
             self.pending_reactions.pop_front();
         }
         let due = received + std::time::Duration::from_secs_f32(delay);
-        self.pending_reactions.push_back((due, target, action));
+        self.pending_reactions
+            .push_back((due, owner, target, action));
     }
     fn play_reactions(
         &mut self,
@@ -388,58 +434,55 @@ impl MovementAudio {
     ) {
         let now = std::time::Instant::now();
         let mut waiting = std::collections::VecDeque::new();
-        while let Some((due, target, action)) = self.pending_reactions.pop_front() {
+        while let Some((due, owner, target, action)) = self.pending_reactions.pop_front() {
             if now < due {
-                waiting.push_back((due, target, action));
+                waiting.push_back((due, owner, target, action));
                 continue;
             }
             if now.duration_since(due) > std::time::Duration::from_secs(2) {
                 continue;
             }
             if target == identity {
-                self.play_action(action);
+                self.play_local_clip(owner, action);
             } else if let Some(sound) = actors.sound(target) {
                 let level = actors.records.get(&target).map_or(0.8, |actor| {
                     Self::remote_gain(listener_tile, actor.position.map(f32::from), 1.)
                 });
                 if level > 0. {
-                    self.play_prepared_gain(sound, action, level);
+                    self.play_prepared_gain(owner, sound, action, level);
                 }
             } else {
-                waiting.push_back((due, target, action));
+                waiting.push_back((due, owner, target, action));
             }
         }
         self.pending_reactions = waiting;
     }
     fn play_action(&mut self, action: Action) {
-        let Some(output) = &self.output else { return };
-        let Some(path) = &self.paths[action.index()] else {
-            return;
-        };
-        let Some(clip) = self.clips.get(path) else {
-            return;
-        };
-        if let Some(previous) = self.voices.remove(path) {
-            previous.0.stop();
-        }
-        let voice = rodio::Player::connect_new(output);
-        voice.set_volume(0.8 * self.volume);
-        voice.append(clip.clone());
-        self.voices.insert(path.clone(), (voice, 0.8));
+        self.play_local_clip(0, action);
     }
-    fn play_prepared_gain(&mut self, prepared: &Prepared, action: Action, level: f32) {
-        let Some(path) = &prepared.paths[action.index()] else {
-            return;
+    fn play_local_clip(&mut self, owner: u32, action: Action) {
+        if let (Some(output), Some(path)) = (&self.output, &self.paths[action.index()])
+            && let Some(clip) = self.clips.get(path)
+        {
+            self.voices
+                .play(output, owner, path, clip, 0.8, self.volume);
+        }
+    }
+    fn play_prepared_gain(
+        &mut self,
+        owner: u32,
+        prepared: &Prepared,
+        action: Action,
+        level: f32,
+    ) -> bool {
+        let (Some(output), Some(path)) = (&self.output, &prepared.paths[action.index()]) else {
+            return false;
         };
         let Some(clip) = prepared.clips.get(path) else {
-            return;
+            return false;
         };
-        let Some(output) = &self.output else { return };
-        let voice = rodio::Player::connect_new(output);
-        voice.set_volume(level * self.volume);
-        voice.append(clip.clone());
         self.voices
-            .insert(format!("{:?}/{path}", action), (voice, level));
+            .play(output, owner, path, clip, level, self.volume)
     }
 
     pub fn update_windows(&mut self, next: Windows) {
@@ -451,27 +494,15 @@ impl MovementAudio {
     pub fn cue(&mut self, cue: Ui) {
         let path = cue.path();
         if let (Some(output), Some(clip)) = (&self.output, self.interface.get(path)) {
-            let voice = rodio::Player::connect_new(output);
-            voice.set_volume(self.volume);
-            voice.append(clip.clone());
-            self.voices.insert(path.into(), (voice, 1.));
+            self.voices.play(output, 0, path, clip, 1., self.volume);
         }
     }
     pub fn play_item_use(&mut self, item_kind: u32) {
-        let Some(output) = &self.output else { return };
-        let Some(path) = self.item_sounds.get(&item_kind).cloned() else {
-            return;
-        };
-        let Some(clip) = self.item_clips.get(&path) else {
-            return;
-        };
-        if let Some(previous) = self.voices.remove(&path) {
-            previous.0.stop();
+        if let (Some(output), Some(path)) = (&self.output, self.item_sounds.get(&item_kind))
+            && let Some(clip) = self.item_clips.get(path)
+        {
+            self.voices.play(output, 0, path, clip, 0.8, self.volume);
         }
-        let voice = rodio::Player::connect_new(output);
-        voice.set_volume(0.8 * self.volume);
-        voice.append(clip.clone());
-        self.voices.insert(path, (voice, 0.8));
     }
     pub fn check(&self) -> Result<()> {
         for path in self.paths.iter().flatten() {
@@ -495,12 +526,7 @@ impl MovementAudio {
         }
         self.volume = volume;
         self.world.set_volume(volume);
-        for (voice, level) in &self.spell_voices {
-            voice.set_volume(level * volume);
-        }
-        for (voice, level) in self.voices.values() {
-            voice.set_volume(level * volume);
-        }
+        self.voices.set_volume(volume);
     }
 }
 

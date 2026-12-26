@@ -41,17 +41,29 @@ impl Scene {
             return track.landed;
         }
         if d.number(144) == 800 {
-            return Some(Self::rapid_delay(p));
+            return Some(self.rapid_delay(key, p));
         }
         Some(self.flight(p, d).map_or_else(
             || Self::role_delay(d),
             |(_, _, distance)| crate::projectile::arrival(distance),
         ))
     }
-    // 0x4a23c8 / 0x4a251b. Use the fixed cast tiles so later movement
-    // cannot restart a pulse. Approximate both attachment heights as 60 px.
-    pub(super) fn rapid_delay(p: &sandbox_net::combat::SpellEffect) -> f32 {
-        ArrowFlight::new(p).map_or(ArrowFlight::LAUNCH, |flight| flight.impact())
+    pub(super) fn rapid_flight(
+        &self,
+        key: (u64, Instant),
+        p: &sandbox_net::combat::SpellEffect,
+    ) -> Option<ArrowFlight> {
+        let lift = self.bow_casts.get(&key).map_or(0., |cast| cast.lift);
+        Some(ArrowFlight::new(p)?.with_height(lift))
+    }
+    pub(super) fn rapid_delay(
+        &self,
+        key: (u64, Instant),
+        p: &sandbox_net::combat::SpellEffect,
+    ) -> f32 {
+        self.rapid_flight(key, p)
+            .as_ref()
+            .map_or(ArrowFlight::LAUNCH, ArrowFlight::impact)
     }
     pub(super) fn role_delay(d: &sandbox_data::magic::Definition) -> f32 {
         (d.number(1116).min(60000) + d.number(1580).min(60000)) as f32 / 1000.

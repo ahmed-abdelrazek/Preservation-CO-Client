@@ -174,6 +174,7 @@ pub fn check_assets(assets: &mut Assets, probe: &Path, output: &Path) -> crate::
             crate::weapon_effects::SECOND_REBIRTH,
             "LuckDiffuse",
             "LuckAbsorb",
+            "money",
             "Aegis1",
             "Aegis2",
             "Aegis3",

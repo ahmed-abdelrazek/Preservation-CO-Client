@@ -7,12 +7,30 @@ impl State {
             .is_some_and(|c| c.identity == spell.actor)
         {
             let cast = (spell.skill, spell.level, std::time::Instant::now());
-            // A confirmed recast can keep the same lookface. An unrelated
-            // passive effect must not replace the running clock.
-            if self.form_cast.is_some_and(|(id, _, _)| id == spell.skill) {
+            // Cyclone can be renewed without a status edge. Only a confirmed
+            // self-cast refreshes the HUD clocks. Server flags still own expiry.
+            if spell.skill == 1110
+                && self.status_flags() & 0x800000 != 0
+                && spell.targets.iter().any(|t| t.0 == spell.actor)
+            {
+                self.xp_active_started = Some(cast.2);
+                self.xp_active_since = Some(cast.2);
+                self.revision = self.revision.wrapping_add(1);
+            }
+            // Only sort 19 starts the native clock. A passive proc must not
+            // displace a pending cast between its write and the look update.
+            if !self.form_skills.contains(&(spell.skill, spell.level)) {
+                return;
+            }
+            if self
+                .character
+                .as_ref()
+                .is_some_and(|c| !matches!(crate::actors::transform_id(c.lookface), 0 | 98 | 99))
+            {
                 self.form_cast = Some(cast);
                 self.revision = self.revision.wrapping_add(1);
             }
+            self.sent_form_cast = None;
             self.pending_form_cast = Some(cast);
         }
     }
@@ -209,10 +227,20 @@ impl State {
                 12 => {
                     let form = crate::actors::transform_id(value as u32);
                     if form != crate::actors::transform_id(c.lookface) {
-                        // The native sort-19 handler broadcasts 1105 immediately
-                        // before changing appearance. Never reuse an old cast.
-                        self.form_cast = self.pending_form_cast.take().filter(|(_, _, at)| {
-                            !matches!(form, 0 | 98 | 99) && at.elapsed().as_secs() < 5
+                        // MsgServer 0x477592 can omit 1105 for a zero target.
+                        // Anchor that fallback to the confirmed appearance.
+                        let now = std::time::Instant::now();
+                        self.form_observed = (!matches!(form, 0 | 98 | 99)).then_some(now);
+                        let sent = self.sent_form_cast.take();
+                        let received = self.pending_form_cast.take();
+                        self.form_cast = self.form_observed.and_then(|_| {
+                            sent.or(received)
+                                .filter(|(_, _, at)| {
+                                    now.saturating_duration_since(*at).as_secs() < 5
+                                })
+                                .map(|(id, level, at)| {
+                                    (id, level, if sent.is_some() { now } else { at })
+                                })
                         });
                     }
                     c.lookface = value as u32;

@@ -183,7 +183,7 @@ impl Scene {
     }
     pub fn visuals(&self) -> Vec<Visual> {
         let mut result = Vec::new();
-        for ((actor, _), (name, started)) in self
+        for ((actor, mask), (name, started)) in self
             .status_clocks
             .iter()
             .filter(|((id, _), _)| *id == self.local_identity)
@@ -194,7 +194,9 @@ impl Scene {
             )
             .take(64)
         {
-            result.push(Visual::role(*actor, *started, name.clone(), 0., true));
+            if *mask != 0x4000_0000 || !self.interrupted_bless.contains(actor) {
+                result.push(Visual::role(*actor, *started, name.clone(), 0., true));
+            }
         }
 
         if let Some(started) = self.life.revived
@@ -342,7 +344,7 @@ impl Scene {
                                     )
                                 });
                             if d.number(144) == 800 {
-                                let delay = Self::rapid_delay(p);
+                                let delay = self.rapid_delay(key, p);
                                 if let Some(first) = p.targets.first() {
                                     result.extend(
                                         volley(first.1, d.level)
@@ -383,9 +385,9 @@ impl Scene {
                         }
                         if d.number(144) == 800
                             && !p.targets.is_empty()
-                            && let Some(flight) = ArrowFlight::new(p)
+                            && let Some(flight) = self.rapid_flight(key, p)
                         {
-                            flight.with_height(cast.map_or(0., |c| c.lift)).append(
+                            flight.append(
                                 &mut result,
                                 p.actor,
                                 *time,

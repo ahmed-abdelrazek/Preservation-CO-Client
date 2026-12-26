@@ -179,6 +179,17 @@ pub struct Actor {
     pub attribute_trailer: Vec<u8>,
 }
 impl Actor {
+    pub(crate) fn interrupt_sit(&mut self, now: Instant) {
+        if !self.is_ghost()
+            && self.spawn.flags & 0x20 == 0
+            && let Motion::Social(data) = self.motion
+            && data & 0xffff == crate::social::Social::Sit.id()
+        {
+            self.motion = Motion::Idle;
+            self.changed = now;
+            self.sequence = self.sequence.wrapping_add(1);
+        }
+    }
     // The owner of another player's pet isn't sent in 1014. MsgServer
     // 0x425a8e checks that owner's team membership when settling the attack.
     pub fn creature_attack_permitted(&self, mode: u8) -> bool {

@@ -283,6 +283,11 @@ impl View {
             }
         }
         let common = SectionCatalog::parse(&assets.read("ani/common.ani")?);
+        if let Some(path) = common.section("NoArrow").and_then(|s| s.first("Frame0"))
+            && let Ok(quiver) = assets.image(path)
+        {
+            art.insert("NoArrow".into(), vec![quiver]);
+        }
         if let Some(section) = common.section("Magnifier") {
             let frames = (0..4)
                 .filter_map(|i| assets.image(section.first(&format!("Frame{i}"))?).ok())

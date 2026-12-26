@@ -785,6 +785,39 @@ socket and establish neither a native Mall purchase nor complete visual parity.
 
 ## Quantity purchase and item input correction
 
+### Inventory hover placement on December 26
+
+The 15:23:10 recording at 3:46.60 shows LuckyArrow on the fifth row.
+By 3:47 the pointer is on CruelArrow one row higher. The border moves
+about one 43 px pitch and remains fixed through motion inside that cell.
+The Super bow at 8:39 also starts below the hovered slot. The capture
+includes the window frame. Compare offsets relative to the inventory.
+
+Docker REA 7.2.0 on Conquer.exe (SHA-256 prefix 97ccc3276d46),
+0x46fa94, draws text at +0x8ff44, reserves the icon to its left,
+draws the border one pixel above +0x8ff48 and checks screen height.
+The rewrite fits these samples by aligning the text with the placed
+slot's left edge, reserving its 72 px icon gutter and starting the
+box at the bottom of the slot. Edge clamping is a compatibility choice.
+Only inventory item hover uses this anchor. Hover sends no server
+request and changes no inventory state. Private frames and the REA
+report are in private-validation/social26/finish.
+
+### Silver and CP behavior rechecked December 26
+
+Docker REA 7.2.0 on Conquer.exe (`97ccc3276d46`) and MsgServer.exe
+(`38c676e1db7e`) confirms the distinction. Conquer 0x4bbf7d places
+the fourth argument at +20 in the 24-byte 1009. MsgServer 0x47f079
+dispatches action 1 to 0x462d9b. When 0x48a4a2 selects CP pricing,
+the server checks capacity and total cost using the requested count
+and loops over it. The silver path calls 0x48a4fa and creates one
+item via 0x46144e. It has no equivalent loop.
+
+This explains shop 3 returning one potion for both seven and 35
+requested, while the CP Mall returned two for two. Keep the existing
+`offer_command` currency check. Only CP shops expose the quantity
+dialog. Do not turn a silver purchase into repeated paid requests.
+
 The owner's 222115/222153 originals show GUI290's quantity page. Static REA on
 frozen Conquer.exe verifies initialization at 0x4189b2, quantity setup at
 0x41912a, total-cost page at 0x4194ab and two-stage acceptance at 0x41960e.
@@ -1328,6 +1361,69 @@ and [banking, storage and shops](dec16-online-transactions.md). The
 [original Cuckoo hover](actors-combat.md#cuckoo-threshold-check) is a
 specific reference. Exact original overlap, tooltip placement and live
 notification timing across all resolutions remain unverified.
+
+### Online interface matrix, December 26
+
+A hidden Windows client ran against a disposable copy of the supplied
+server. The private probe used the normal pointer, mouse press/release,
+panel and channel handlers. It invoked the screenshot request directly.
+No physical key press is inferred from these calls. The logs and JPEGs are
+under `private-validation/server-lab/ui26x/b/`.
+
+At shop 3 on map 1002, the character bought a Stancher. The following
+captures show Status and Inventory together, a focused draft after a
+channel shortcut, then Settings alongside Inventory. Pointer coordinates
+are physical pixels. The 164×72 tooltip origin uses logical HUD pixels.
+
+| View | Pointer | Origin | Hover | Chat | Settings |
+| --- | --- | --- | --- | --- | --- |
+| 800×600 | 627,36 | 710,68 | 3022858865 | 3022860936 | 3022861590 |
+| 1024×768 | 802,46 | 710,68 | 3022826493 | 3022828576 | 3022829197 |
+| 1366×768 | 1144,46 | 1052,68 | 3022869141 | 3022871469 | 3022872173 |
+| 1920×1080 | 1698,46 | 1606,68 | 3022881743 | 3022883827 | 3022884465 |
+
+- The [original arrow hover samples](#inventory-hover-placement-on-december-26)
+  show the tooltip anchored to the slot. On the rewrite at 1366×768,
+  moving from (1144,46) to (1154,51) kept the origin at (1052,68).
+  Hovering the first item in row two moved it to (1052,111), the same
+  43-pixel pitch. Capture 3022931431 shows the second row.
+- Closing Inventory with I removed the tooltip and allowed world input
+  at the stationary pointer. Opening it again restored both tooltip and
+  blocking. Widening 1024 to 1366 while over the slot freed the original
+  position (802,46) and the new slot blocked input at (1144,46).
+- The chat field took focus on click. Each edit appended ICEO to the
+  unsent draft. Selecting channel 2003 preserved focus and text. The
+  probe cleared focus before using the panel shortcuts. At the center
+  of each viewport O blocked world input, and closing Settings restored
+  it with Inventory still open. The screenshot notice appeared while
+  online. Help and Close remained readable under welcome chat.
+
+#### Cuckoo and screenshot timing
+
+The [original Cuckoo observation](actors-combat.md#cuckoo-threshold-check)
+records a white +149% line at 149 Battle Power. The old original JPEG/PNG
+was unavailable for a pixel comparison. The current probe had 129 Battle
+Power. The test weapon staged in the lab did not appear in the received
+equipment. Twin City guards and Pheasants interfered with the control, so
+the final run used a passive Cuckoo at (58,106) on map 1010 and a player
+at (60,108). A hidden window reporting zero viewport size was excluded.
+
+After restarting the probe, captures in `ui26x/cb/ScreenShot/` show a
+white +129% line above Cuckoo without a star or low-power warning at all
+four sizes. This agrees with the original client rule at 0x4b7d4f and
+the original observation after accounting for the power difference.
+The 800×600, 1024×768, 1366×768 and 1920×1080 captures are 3023496394,
+3023463343, 3023499289 and 3023502112 respectively.
+
+At 1024×768 the stationary pointer at (384,267) hovered Cuckoo. Settings
+blocked the hover in 3023492696 and closing it restored the line in
+3023493634. A separate click on Close at (600,560) had ground tile
+(69,110) underneath. The click closed the panel. The player remained
+at (60,108) in the session and in SQL after logout. In `cb/log.txt`
+the last screenshot request at 108870 ms had a notice at 108974 and
+121996 ms and none at 124287 ms, consistent with the 15-second timer.
+These checks use the recorded reference and current online client.
+Fresh original-client captures at all four resolutions remain unavailable.
 
 ## December 25 parity follow-up
 

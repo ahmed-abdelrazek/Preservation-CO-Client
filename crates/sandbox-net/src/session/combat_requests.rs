@@ -104,11 +104,14 @@ impl Session {
         )
     }
     pub fn restore_appearance(&self, form: u32) -> Result<()> {
+        self.restore_appearance_at(form, Instant::now())
+    }
+    pub(super) fn restore_appearance_at(&self, form: u32, now: Instant) -> Result<()> {
         let movement = self.movement().ok_or("World is not ready")?;
         if self.paused.load(Ordering::Relaxed)
             || self.cancelled.load(Ordering::Relaxed)
             || !self.status(None).is_some_and(|s| {
-                s.character.identity == movement.identity && s.active_form() == Some(form)
+                s.character.identity == movement.identity && s.restorable_form_at(now) == Some(form)
             })
         {
             return Ok(());
@@ -257,9 +260,30 @@ impl Session {
             .lock()
             .is_ok_and(|e| e.attack_active(Instant::now()))
     }
-    pub fn set_heal_skills(&self, skills: std::collections::HashSet<u16>) {
+    pub fn set_spell_sorts(&self, records: impl Iterator<Item = (u16, u16, u32)>) {
+        let mut heals = std::collections::HashSet::new();
+        let mut attacks = std::collections::HashSet::new();
+        let mut forms = std::collections::HashSet::new();
+        for (id, level, sort) in records {
+            match sort {
+                2 => {
+                    heals.insert(id);
+                }
+                1 | 3..=5 => {
+                    attacks.insert((id, level));
+                }
+                19 => {
+                    forms.insert((id, level));
+                }
+                _ => {}
+            }
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.form_skills = forms;
+        }
         if let Ok(mut entities) = self.entities.lock() {
-            entities.set_heal_skills(skills);
+            entities.set_heal_skills(heals);
+            entities.attack_skills = attacks;
         }
     }
     pub fn repeat_attack(&self, target: u32, interval: Duration) -> Result<()> {

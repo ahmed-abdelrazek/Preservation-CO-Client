@@ -1,4 +1,22 @@
 use super::*;
+
+pub(super) fn equipped_arrows(status: &sandbox_net::state::Snapshot) -> Option<u16> {
+    if status.active_form().is_some()
+        || status.is_ghost()
+        || !status
+            .items
+            .iter()
+            .any(|item| item.slot == 4 && item.kind / 1000 == 500)
+    {
+        return None;
+    }
+    let pack = status
+        .items
+        .iter()
+        .find(|item| item.slot == 5 && (1_050_000..1_060_000).contains(&item.kind));
+    Some(pack.map_or(0, |item| u16::from_le_bytes([item.raw[12], item.raw[13]])))
+}
+
 impl View {
     pub fn render(&mut self, character: &Character) -> (&RgbaImage, u64) {
         if self
@@ -142,7 +160,32 @@ impl View {
                     }
                 }
             }
+            let arrows = self.status.as_ref().and_then(equipped_arrows);
+            let [lock_x, _, lock_width, _] = Entry::ItemLock.bounds();
+            let row_end = lock_x + lock_width;
+            if let Some(amount) = arrows {
+                // Conquer 0x4aa6c8 uses the same quiver for every arrow type.
+                let x = row_end + 7.;
+                let y = 642 + shift;
+                self.art(&mut image, "NoArrow", 0, x as i64, y);
+                let text = amount.to_string();
+                for (offset, ink) in [(-1., [0, 0, 0]), (0., [255, 255, 255])] {
+                    crate::labels::write_sized(
+                        &mut image,
+                        &self.font,
+                        &text,
+                        [x + offset, y as f32 + offset],
+                        12.,
+                        ink,
+                    );
+                }
+            }
             if self.exp_visible {
+                let x = if arrows.is_some() {
+                    row_end + 48.
+                } else {
+                    275.
+                };
                 let text = self.experience_values().map_or_else(
                     || format!("EXP: {}", self.value(5)),
                     |(v, m)| format_level_exp_display(v, m),
@@ -152,7 +195,7 @@ impl View {
                     &mut image,
                     &self.font,
                     &text,
-                    [275.0, y],
+                    [x, y],
                     15.0,
                     [1, 245, 70],
                 );
@@ -164,7 +207,7 @@ impl View {
                         &mut image,
                         &self.font,
                         &gain,
-                        [365.0, y],
+                        [x + 90., y],
                         15.0,
                         [1, 245, 70],
                     );

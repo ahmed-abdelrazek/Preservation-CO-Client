@@ -16,9 +16,28 @@ pub struct Sprite {
     pub scene_part: bool,
 }
 pub struct ParallaxLayer {
+    pub extent: [f32; 2],
     pub move_rate_x: i32,
     pub move_rate_y: i32,
     pub sprites: Vec<Sprite>,
+}
+impl ParallaxLayer {
+    /// Keep the authored scroll speed, enlarging only backgrounds that
+    /// would run out of pixels at the far edge of the camera's travel.
+    pub fn cover_scale(&self, map: [f32; 2], view: [f32; 2]) -> f32 {
+        let scroll = parallax_origin(
+            [0, 1].map(|i| (map[i] - view[i]).max(0.)),
+            self.move_rate_x,
+            self.move_rate_y,
+        );
+        let mut scale = 1.0_f32;
+        for i in 0..2 {
+            if self.extent[i] > 0. {
+                scale = scale.max((view[i] + scroll[i]) / self.extent[i]);
+            }
+        }
+        scale
+    }
 }
 impl Sprite {
     pub fn frame(&self, seconds: f32, ahead: usize) -> &str {
@@ -182,16 +201,17 @@ impl Map {
         let mut parallax_layers = Vec::new();
         for layer in &data.additional_puzzle_layers {
             for path in &layer.puzzle_paths {
-                let loaded = (|| -> Result<Vec<Sprite>> {
+                let loaded = (|| -> Result<ParallaxLayer> {
                     let extra = PuzzleLayout::parse(&assets.read(path.as_str())?)?;
-                    puzzle_sprites(assets, &extra, tile, &mut animations)
-                })();
-                match loaded {
-                    Ok(layer_sprites) => parallax_layers.push(ParallaxLayer {
+                    Ok(ParallaxLayer {
+                        extent: [extra.columns as f32 * tile, extra.rows as f32 * tile],
                         move_rate_x: layer.move_rate_x,
                         move_rate_y: layer.move_rate_y,
-                        sprites: layer_sprites,
-                    }),
+                        sprites: puzzle_sprites(assets, &extra, tile, &mut animations)?,
+                    })
+                })();
+                match loaded {
+                    Ok(layer) => parallax_layers.push(layer),
                     // Conquer.exe 0x004a2042 logs missing parallax puzzles and continues.
                     Err(error) => {
                         eprintln!("Skipped map {id} parallax layer {}: {error}", path.as_str());

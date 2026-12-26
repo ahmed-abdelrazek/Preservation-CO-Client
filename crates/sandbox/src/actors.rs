@@ -92,9 +92,8 @@ struct BowShot {
 
 struct ArrowFlight {
     source: [f32; 2],
-    lift: f32,
+    origin: [f32; 2],
     delta: [f32; 2],
-    distance: f32,
 }
 
 impl ArrowFlight {
@@ -115,23 +114,26 @@ impl ArrowFlight {
         if !distance.is_finite() || distance <= Self::START {
             return None;
         }
+        // 0x4a23c8 projects the target attachment before the integer offset.
+        let distance = distance.trunc();
+        let ox = (x * Self::START / distance).trunc();
+        let oy = ((y - 60.) * Self::START / distance).trunc() - 60.;
         Some(Self {
             source,
-            lift: 0.,
-            delta: [x, y],
-            distance,
+            origin: [ox, oy],
+            delta: [x - ox, y - 60. - oy],
         })
     }
 
-    // Preserve the existing tile-based impact clock while descending from
-    // the bow to the target's attachment height.
     fn with_height(mut self, lift: f32) -> Self {
-        self.lift = lift;
+        self.origin[1] -= lift;
+        self.delta[1] += lift;
         self
     }
 
     fn impact(&self) -> f32 {
-        Self::LAUNCH + (self.distance - Self::START) / Self::SPEED
+        // 0x491a08 measures between the stored endpoints via 0x4919d4.
+        Self::LAUNCH + self.delta[0].hypot(self.delta[1]).trunc() / Self::SPEED
     }
 
     fn append(
@@ -143,16 +145,12 @@ impl ArrowFlight {
         age: f32,
         attachment: Option<&str>,
     ) {
-        // 0x4a23c8 projects the target attachment before applying the
-        // integer 25 px offset. Caster height affects only the origin.
-        let [dx, dy] = self.delta;
-        let distance = self.distance.trunc();
-        let ox = (dx * Self::START / distance).trunc();
-        let oy = ((dy - 60.) * Self::START / distance).trunc() - 60. - self.lift;
-        let (x, y) = (dx - ox, dy - 60. - oy);
+        let [ox, oy] = self.origin;
+        let [x, y] = self.delta;
+        let impact = self.impact();
         for index in 0..count {
             let offset = index as f32 * 0.15;
-            if age >= self.impact() + offset {
+            if age >= impact + offset {
                 continue;
             }
             let delay = Self::LAUNCH + offset;
@@ -169,7 +167,11 @@ impl ArrowFlight {
             arrow.scale = 0.65;
             // Line01's motion turns its tip toward -Y. Undo the isometric Y compression.
             arrow.rotation = x.atan2(y * std::f32::consts::SQRT_2);
-            let progress = ((age - delay) / (self.impact() - Self::LAUNCH)).clamp(0., 1.);
+            let progress = if arrow.visible {
+                ((age - delay) / (impact - Self::LAUNCH)).clamp(0., 1.)
+            } else {
+                0.
+            };
             arrow.offset = [ox + x * progress, oy + y * progress];
             if let Some(name) = attachment {
                 let mut effect = Visual::role(actor, start, name.to_owned(), delay, true);
@@ -276,6 +278,7 @@ pub struct Scene {
     noble_started: BTreeMap<u32, Instant>,
     pub noble_effects: BTreeMap<u32, (&'static str, Instant)>,
     status_clocks: BTreeMap<(u32, u64), (String, Instant)>,
+    interrupted_bless: HashSet<u32>,
     recent_sounds: HashMap<u32, (Instant, crate::audio::Prepared)>,
     pub learned: Vec<sandbox_net::combat::Skill>,
     pub effect_sounds: HashMap<String, rodio::buffer::SamplesBuffer>,
@@ -466,6 +469,8 @@ impl Scene {
                 }
             }
         }
+        self.interrupted_bless
+            .retain(|id| active.contains_key(&(*id, 0x4000_0000)));
         self.status_clocks = active;
     }
 }

@@ -27,7 +27,20 @@ impl View {
             && !m.sender.eq_ignore_ascii_case(&s.character.name))
         .then_some(m.sender.as_str())
     }
+    fn chat_occlusion(&self) -> Option<[f32; 4]> {
+        if self.panel == Some(Panel::Settings) {
+            self.panel_bounds(self.width, self.height)
+        } else {
+            None
+        }
+    }
     pub fn chat_row_click(&mut self, pressed: bool) -> bool {
+        if self
+            .chat_occlusion()
+            .is_some_and(|r| inside(self.cursor, r))
+        {
+            return false;
+        }
         let Some(row) = self.social_ui.highlighted_row else {
             return false;
         };
@@ -42,6 +55,9 @@ impl View {
     pub fn highlight_chat(&mut self, alt: bool) {
         let row = if alt
             && !self.modal()
+            && !self
+                .chat_occlusion()
+                .is_some_and(|r| inside(self.cursor, r))
             && !matches!(self.hover, Some(Action::Communication(_)))
             && self.cursor[0] >= 0.
             && self.cursor[0] < self.width as f32
@@ -67,6 +83,13 @@ impl View {
         let Some(s) = &self.status else {
             return;
         };
+        // Chat uses the full viewport after the centered HUD has been placed.
+        // Preserve the settings pixels, including their original alpha.
+        let covered = self.chat_occlusion().map(|[x, y, w, h]| {
+            let (x, y) = (x as u32, y as u32);
+            let panel = image::imageops::crop_imm(image, x, y, w as u32, h as u32).to_image();
+            (x, y, panel)
+        });
         let messages: Vec<_> = s
             .messages
             .iter()
@@ -136,6 +159,9 @@ impl View {
                 }
                 x = self.chat_line(image, &font, &segment, [x, y], color);
             }
+        }
+        if let Some((x, y, panel)) = covered {
+            image::imageops::replace(image, &panel, i64::from(x), i64::from(y));
         }
     }
 }

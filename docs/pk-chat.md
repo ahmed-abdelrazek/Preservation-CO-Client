@@ -133,6 +133,17 @@ sending a message or establishing two-player delivery.
 
 ## Broadcast
 
+December 26 paired verification on the isolated journey1226pair server
+used two scripted Windows sessions. At level 120 and zero CP the client
+refused a broadcast. A temporary NPC action 1001 awarded 10 CP through
+the server. Two channel 2500 sends left 5 then 0. The third was refused.
+Both sessions received FirstCheck and later SecondCheck in that order.
+The second was absent at 105 seconds on the sender clock and present
+at 128 seconds, after submission at 52 seconds. These samples bound
+delivery without measuring the exact queue tick. Another server reward
+left 10 CP after fresh login and after logout in SQL. The lab NPC action
+was restored. Logs are under private-validation/social26/finish.
+
 At 00:31 the original asks for confirmation and shows 5 CPs. Client 0x445c3e
 uses StrRes 11043. 0x4aaf1e checks at least 5 CPs and at most 80 encoded bytes,
 then calls 0x4c8cd6 with action 3 and argument 0. 0x4c8bbd binds the string

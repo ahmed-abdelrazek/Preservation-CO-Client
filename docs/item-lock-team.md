@@ -76,6 +76,13 @@ Creation via 0x45bda4 and 0x45beb0 calls 0x45c1df. This initializes
 +0x1c and +0x20 to zero and +0x24 to one. The last field matches
 the action 12 setter at 0x45c602, so item pickup starts restricted.
 Actions 8/9 toggle recruitment, 10/11 silver and 12/13 item restrictions.
+Docker REA 7.2.0 rechecked the full MsgServer 0x47fbd6 switch on
+December 26. Action 14 looks up the other player, replaces the payload
+ID with the sender and forwards the packet via +0x144. It does not
+assign a captain. No in-place promotion was found in this dispatcher.
+The paired [captain change](dec16-online-transactions.md#graphical-journey-and-trade-recovery-december-26)
+used a new team after logout. Guild Director leadership transfer is
+a separate guild operation.
 These branches return without directly echoing 1023. For example 0x45c46e
 sets +0x20 and propagates the silver restriction to team state.
 The UI projects settings after successful queueing and applies any received

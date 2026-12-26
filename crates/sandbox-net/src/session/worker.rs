@@ -43,8 +43,14 @@ impl Worker {
             if matches!(event, crate::combat::Event::CastStarted { .. })
                 && let Ok(mut movement) = self.movement.lock()
             {
-                movement.casting.sent(Instant::now());
+                let now = Instant::now();
+                let cast = movement.casting.sent(now);
                 movement.clear_social();
+                drop(movement);
+                if let Some(cast) = cast.filter(|c| c.requirements.transformation) {
+                    super::lock(&self.state, "Character state")?.sent_form_cast =
+                        Some((cast.skill, cast.level, now));
+                }
             }
             super::lock(&self.entities, "Entity state")?.combat(event);
         }

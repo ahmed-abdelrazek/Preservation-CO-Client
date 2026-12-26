@@ -839,13 +839,83 @@ and MsgServer.exe `38c676e1db7e`. Raw results stay in private-validation/rea.
   the active object at +0x604 through 0x45fd28. 0x4249e3 releases
   it and 0x424a8f broadcasts 1017 appearance 12, maximum HP 1 and HP 0.
   0x42483b stores the form, duration and start at +0x604/608/60c.
-- Rust pairs the most recent local 1105 with a changed 1017 form
-  within five seconds as a reconciliation safeguard. Recasting the
-  same skill can refresh the clock without a look change. A form
-  without a known cast still has the button and restrictions, with
-  no guessed time. The timer never changes the actor. On write the
-  restore request rechecks hero, movement epoch and current form.
-  No live early exit or original frame comparison was performed.
+- Follow-up with Docker REA 7.2.0 on the same hashes found the visibility
+  gate at Conquer 0x4aa500. The form must be active, neither 0x400 nor
+  0x20 may be set, and elapsed time from +0x1e04 must reach **30,000 ms**.
+  The transition at +0x1e0c posts 0x433 or 0x434 to 0x4751c5, which calls
+  0x45fbfa. This fixed gate applies even to a 35-second Golem. Rust
+  refreshes the cached tray at the threshold and checks it again at
+  queue and write alongside identity, epoch and form.
+- MsgServer 0x492637 calls 0x477592, which declines to build 1105 for
+  a zero caster or target. The form path still reaches 0x42483b.
+  Golem has target flags 2 and normally targets self. A missing packet
+  in the reported session is unconfirmed. Rust now keeps only sort-19
+  local 1105 records, including same-form renewals and late replies.
+  As a compatibility fallback a successful sort-19 write can supply
+  the skill and level if a changed 1017 appearance arrives within five
+  seconds without 1105. In that case the clock starts at appearance.
+  An unknown newly observed form starts only the button delay. No
+  countdown changes appearance.
+
+Live Golem 1270, level zero, on December 26. In the instrumented Rust
+client against the supplied MsgServer, log `priority26/a/log.txt` tracks
+milliseconds from handoff. Form 214 and self 1105 were visible at
+296053. The early Restore request at 300289 left the form active.
+In `a/ScreenShot`, 2988632417.jpg shows yellow 30 without the button.
+The first eligible sample at 326061 was 30.008 seconds after appearance.
+2988659448.jpg shows red 03 and the button. Restore at 328260 cleared
+the form and timer by 328598, and HP returned from 48025 to 7002.
+This run exercised manual exit with 1105. Natural Golem expiry and
+the missing-1105 fallback were not exercised online.
+
+### Hits while sitting or casting Bless (December 26)
+
+Docker REA 7.2.0, same frozen binaries as above. MsgServer 0x452254
+calls attacker slot +0x16c (0x417996), then target +0x170 (0x417c66).
+For pose 250, 0x417df0 checks the pose and calls +0xf4 (0x425fb9)
+with 100. The instructions following the call shift the unsigned word
+at target interface +0x7c2 right once and pass attribute 9 to 0x4151f4.
+There is no full-bar exemption in this branch. The server owns the
+stamina update. This branch can also run after reflection reduces the
+result to zero. A zero on the wire alone cannot distinguish a miss.
+
+Conquer 0x4be685 selects 320 for damage and 310 for misses. 0x4921e2
+uses positive spell results for sorts 1, 3, 4 and 5. Rust retires Sit
+on positive non-self 1022 kinds 2/25 (target +12, value +24) and
+these 1105 targets (+20, value +24, stride 12), on both local and
+observer views. A miss leaves the pose intact.
+
+Bless 9876 is sort 6, action 903. MsgServer 0x4224a6 maps internal
+0x02000000 to caster 0x40000000 and 0x04000000 to recipient 0x80000000.
+0x415afa removes those statuses and updates attribute 29. Its callers
+include 0x41596e and the attacking player's battle loop 0x41e013.
+The incoming target handler 0x417c66 explicitly removes 0x20000,
+a different mask. No direct incoming-hit cancellation of server Bless
+was established. As a presentation choice, confirmed damage interrupts
+the caster's LuckDiffuse until status clears or a new Bless arrives.
+LuckAbsorb, status flags and Lucky Time remain server-controlled.
+See the effect mappings below.
+
+### Paired Thunder and Bless (December 26)
+
+Two instrumented Windows clients on the isolated original server, map
+1038. Logs and native screenshots are in `private-validation/priority26`.
+Times are milliseconds from each client's own world handoff.
+
+* On a, level-zero Thunder 1105 dealt 16 at 120089 and 131532.
+  Seated stamina went from 100 to 50 and 68 to 34. Sit cleared on both
+  hits. On d the target was Idle at 109919 and again at 119012.
+* On a, Bless 9876 at 151149 consumed 100 stamina. Thunder at 153870
+  dealt 16 with stamina still 3. Compare 2988484662.jpg and
+  2988487567.jpg. The caster's blue effect disappeared while the red
+  Stigma effect remained. The 0x40000000 bit persisted through another
+  hit at 239432. The test establishes visual interruption only.
+* On d, selection 1000 survived a session cast and the 1105 hit at
+  216477. At 217838 the UI observer pressed [947.5,746] in the
+  1366×768 footer, dragged to scene center and released. It recorded
+  active drag, no command, no selection and no remaining capture.
+  This used scripted UI calls. Unfocused right-click attempts produced
+  no cast and do not establish physical portrait behavior.
 
 ## Target selection and projectile impact, December 16
 
@@ -1656,6 +1726,27 @@ Its separate XP-ready image is labelled synthetic. Interactive chase/repeat,
 XP availability and final presentation still require comparison in play; these
 changes do not complete combat, spells or death/revive.
 
+## Silver pickup effect (December 26)
+
+The owner's original screenshot shows ArcherTest at (705,632) with a
+gold coin and rays after receiving 1,176 silver. Docker REA 7.2.0 on the
+frozen Conquer.exe (97ccc327…) and MsgServer.exe (38c676e1…) confirms
+the trigger.
+
+* MsgServer 0x4658db handles silver floor types 1090000 through 1091020.
+  After crediting silver it checks the awarded amount against 999. Only
+  amounts above 999 enter the 0x45d4ff constructor with subtype 121.
+* Conquer 0x4c06dd resolves actor +8 with 0x4c95e5 mode 1. For 1010
+  subtype 121 at +22 it passes the amount at +12 to 0x4b7838 via
+  0x4c1208. The actor effect call at 0x4b784f uses `money` (0x561640).
+  The separate white `$ %u` text call to 0x4a4e51 is outside this
+  effect change.
+* 3DEffect.ini [money] uses mesh/texture pairs 2750/5786 and 2751/5787,
+  blend 5/6, one loop, 41 ms frames and zero delay or offsets. The Rust
+  client routes each received 121 for a known actor through its one-shot
+  role effects. A pickup request, 1101 animation, floor removal or change
+  in total silver alone cannot trigger it.
+
 ## December 6 pickup, camera, spell placement and persistent buffs
 
 Pickup correction after the owner's interactive test: the incoming 1101/action 3
@@ -2073,6 +2164,13 @@ kind 2 and kind 14 with value 65537 for Pheasant 415145. Between 305362 and
 refill including the 95 ms between samples. On clear the single XP kill
 transferred to the normal total. Only the opening frame was saved in
 `private-validation/rea-bar21/xp-live03`, so these observations rely on logs.
+
+On December 26, `private-validation/priority26/ko.log` recorded a fresh
+unranked character on map 1002. Natural readiness at 297479 ms led to
+Superman at 297650. The 31st Pheasant kill at 346206 carried kind 14
+value 2031617. At 348615 the XP count cleared and the normal count
+became 31. No rank notice appeared. The 100 rows in cq_superman still
+ranged from 71 to 1261 and excluded this character.
 
 The second lab used a temporary score of 1262 above the existing maximum
 of 1261. Its first world snapshot already included attribute 22 = 3, before
@@ -2662,7 +2760,7 @@ Docker REA 7.2.0 confirmed the following callers of Conquer.exe
   results. The rewrite keeps HP and inventory updates on the server clock.
 
 The rewrite snapshots visible positions during first presentation and
-uses the existing 1600 px/s estimate and 25 px initial offset with the
+uses 1600 px/s and a 25 px initial offset with the
 [archer's lift](#airborne-archers-december-22). A missing endpoint yields no invented trajectory.
 Local normal shots start on write. Pairing a result with the last unmatched
 write for that actor and target is a compatibility choice. Subsequent
@@ -3067,8 +3165,8 @@ arrow index, launches on a subsequent update and resets the clock at +0x1c.
 On arrival 0x4d47b6 receives 300 ms and spread 30. Ordinary spells retain
 100 ms and spread 10. No playback 99 trigger was verified here.
 
-The rewrite estimates flight time from the cast tiles, subtracting the
-25 px launch offset. Native frame rounding remains unverified.
+The rewrite uses the projected endpoints below. Native frame rounding
+remains unverified.
 
 #### Arrow origin at creation
 
@@ -3083,11 +3181,28 @@ the caster contributes lift. The delay at +0x48 is used later by
 
 Rust snapshots caster lift alongside equipment when processing the
 shot, before the windup. The arrow mesh and trail share the corrected
-heading and converge on the same attachment. This preserves the
-existing tile-based impact time. For (47,64) to (51,64) with 100 px
+heading and converge on the same attachment. For (47,64) to (51,64) with 100 px
 of lift, the initial offset is (22,−160) and the endpoint is (128,4).
 Regression coverage includes negative offsets, a vertical trajectory
 and a Rapid Fire caster landing before the first arrow leaves.
+
+#### Flight distance and damage timing, December 26
+
+Docker REA 7.2.0 on Conquer.exe (SHA-256 prefix `97ccc3276d46`)
+and the instructions before the call at 0x4a274f show the stored
++0xc/+0x10 and +0x14/+0x18 endpoints passed to 0x491a08. Its helper
+0x4919d4 takes the square root of the sum of squared differences and
+converts to an integer. This corrects the previous tile distance minus
+25 approximation. The same tiles can yield different arrival times.
+For a horizontal 320 px shot the ground path is 295 whole pixels.
+With 100 px of lift it is 312, extending flight by 10.625 ms at
+1600 px/s. A shot towards a higher screen position can instead be
+shorter. RapidFire uses the cast-time lift for the mesh, attachment,
+reaction, target effect and digit schedule even after landing. Normal
+shots and Scatter use the same endpoint calculation per target.
+The native 800 ms gate, 150 ms staggering and server result handling
+are unchanged. The software mixer and paired gameplay samples below
+predate this correction.
 
 #### Bow skill traces (December 22)
 
@@ -3142,6 +3257,89 @@ third arrow between PlayAlpha and the target. The 1105 event arrived at
 approximately 10,848 ms and the server reduced HP from 8096 to 8089.
 The supplied-mesh regression samples the projected tip and shaft after
 the embedded motion, including its 180-degree turn at frame zero.
+
+#### Original ArcherTest recording, December 26
+
+The owner's 15:23:10 recording runs 541.27 seconds at 30 fps. Times
+below are relative to the clip. The bow swap changes both quality and
+required level, so the separate contributions come from the original
+item table and 3DFlyingObj.ini.
+
+| Time | Original client observation |
+| --- | --- |
+| 0:02.87 | Equipped Super AncientBow (+5), required level 110 |
+| 0:45.47 and 2:23 | Lightning strikes and fire bursts on grouped targets |
+| 1:14.10–1:14.17 | A shaft travels down-left, followed by a bright tip near the Birdman. A purple attachment is particularly clear at 1:14.80. |
+| 3:46.60–3:47.57 | Repeated 688 digits overlap a radial burst. LuckyArrow gives way to CruelArrow by 3:47. The rays cannot be counted as RapidFire projectiles. |
+| 5:20–5:24 and 7:46 | Intensify charge bar and purple effect |
+| 8:31.57 | Purple trails on the Super bow's outgoing arrows |
+| 8:39.00–8:39.50 | Unique HornBow, required level 45, in the bag and then equipped |
+| 8:40.60–8:40.73 | Two simultaneous plain shafts diverge toward separate targets |
+
+The upper-left moving pale green bolts in the earlier 5:40 sequence
+travel toward the player. Keep incoming Birdman attacks out of the
+outgoing trail comparison. The recording has audio. A waveform check
+against bow01.wav found candidate starts at 73.281 and 73.991 seconds
+(normalized correlations 0.60 and 0.58 after linear resampling to
+24 kHz mono). These are approximate alignments in mixed audio.
+
+The December 26 offline frame strip starts at 73.900 s. Counting from
+zero, frame 6 shows the outgoing shaft below and left of the rider and
+frames 7–8 show it continuing toward the lower left. That puts first
+visibility near 74.100 s, about 109 ms after the second audio candidate.
+The 30 fps sampling and overlapping shots prevent assigning a precise
+audio offset. Keep this separate from the action-to-release delay.
+
+For a speed check, seek to 74.100 s, keep three consecutive frames
+at 30 fps, and crop 340×270 at (270,300) without scaling. The same
+down-left tip is near (166,173), (144,211) and (114,268). The net
+displacement is about 108 px in two frame intervals. The regression
+`diagonal_arrow_travel_matches_two_original_frame_intervals` checks
+the rendered shaft and attachment together on a representative
+down-left trajectory. The predicted distance is about 107 px.
+The 4 px tolerance allows for manual tip placement and the bright
+flare in the last frame. The recording does not identify the exact
+target tile or the instant the server awarded damage.
+
+The isolated 5065 test used the native shop, equip, attack and cast
+requests with three disposable players on map 1038. GPU captures and
+the 24 kHz mono mixer output are under private-validation/bowreview.
+With 500209 and 1050001, two bow01.wav matches at 41.836 and 42.506 s
+(0.98 and 0.91) are 670 ms apart versus 710 ms in the recording.
+The first shaft was sampled at age 803 ms and remained visible at
+950 ms over eight tiles. A second 1022 had already arrived by launch.
+Consecutive hits can overlap. Different targets, network conditions
+and the test's software mixer preclude measuring device latency here.
+
+Level 4 RapidFire returned one 1105 for 368 damage. Six releases were
+scheduled from 800 to 1550 ms, with one bow01.wav match near 95.656 s.
+For level 5 Scatter with SpeedArrow 1050002, both 500077 and 500209
+received two targets. The first produced bare shafts, the second two
+arrow500209 attachments. Both scheduled hitstar on arrival. An online
+follow-up showed an empty free hand at idle, an arrow during the attack
+and the orange hitstar at the target. These are separate test scenes,
+so the comparison does not establish frame-perfect synchronization.
+
+For LuckyArrow, IronArrow and SpeedArrow (1050000–2), all 33 Super bow
+types have explicit rows. They share 23 distinct trails. For example,
+500209 uses arrow500209 and 500229–500269 share arrow500229 for
+levels 120–124. Unique HornBow 500077 falls back to no attachment.
+SpeedArrow keeps hitstar on impact with either bow. The +5 enhancement
+is separate from the item type used for this lookup.
+
+| Ammunition IDs | Trail | Impact |
+| --- | --- | --- |
+| 1050020–23 | arrow-l1 | levin-9 |
+| 1050030–33 | arrow-f1 | body |
+| 1050040–43 | arrow-p1 | hit-p |
+| 1050050–52 | arrow-i1 | body-9 |
+
+These 15 profiles use wildcard bow 999999. The asset regression checks
+all 117 profiles and the non-Super fallbacks. RapidFire 8000 levels
+0–5 launch 2–7 arrows respectively. The flight regression checks one
+mesh and one attachment per scheduled release and conservation of the
+first target's damage. This is the 0x4e6e34 split described above.
+The recording alone does not establish every level or ammunition ID.
 
 #### RapidFire attachments and audio
 

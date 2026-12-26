@@ -1,5 +1,16 @@
 use super::*;
 impl Character {
+    // GameRole 0x10003500 binds arrows to v_r_weapon but only draws them
+    // in these attack poses. Keep the off-hand binding for the next draw.
+    pub(crate) fn track_visible(&self, track: usize, action: Action) -> bool {
+        matches!(action.catalog_id(), 401..=404 | 520 | 620)
+            || !self.weapons.iter().any(|weapon| {
+                weapon.track == track
+                    && weapon.slot == sandbox_data::weapon_action::WeaponSlot::Off
+                    && weapon.item / 10_000 == 105
+            })
+    }
+
     pub fn textures(&self) -> impl Iterator<Item = &str> {
         self.parts
             .iter()
@@ -143,6 +154,9 @@ impl Character {
         action: Action,
         view: (f32, Option<f32>, f32),
     ) -> Vec<ParticleVertex> {
+        if !self.track_visible(effect.track, action) {
+            return Vec::new();
+        }
         let (facing, progress, tilt) = view;
         let action = action.index();
         let track = &self.actions[action].motions[if effect.track == usize::MAX {

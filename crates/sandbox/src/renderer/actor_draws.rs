@@ -370,7 +370,7 @@ impl Renderer {
             ];
             let mut actor_meshes = Vec::new();
             for part in &model.parts {
-                if part.opacity(time) <= 0. {
+                if !model.track_visible(part.track, pose.action) || part.opacity(time) <= 0. {
                     continue;
                 }
                 let tex_id = self.texture(assets, &part.texture);

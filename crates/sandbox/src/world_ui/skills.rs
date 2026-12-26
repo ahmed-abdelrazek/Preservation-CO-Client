@@ -274,7 +274,10 @@ impl View {
         ]
     }
     pub(super) fn tray_buttons(&self) -> Vec<(Action, [f32; 4], &'static str)> {
-        let form = self.status.as_ref().and_then(|s| s.active_form());
+        let form = self
+            .status
+            .as_ref()
+            .and_then(|s| s.restorable_form_at(std::time::Instant::now()));
         if self.vending() {
             let mut controls = vec![(
                 Action::BoothClose,

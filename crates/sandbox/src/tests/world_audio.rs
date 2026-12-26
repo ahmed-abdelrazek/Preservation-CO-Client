@@ -1,4 +1,41 @@
 use super::*;
+
+#[test]
+fn late_music_cannot_restart_after_transfer_or_logout() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/MusicRegion.ini").is_file() {
+        return;
+    }
+    let mut assets = Assets::open(&root).unwrap();
+    let mut audio = WorldAudio::load(&mut assets).unwrap();
+    let region = &audio.regions[0];
+    let map = region.map;
+    let position = [region.bounds[0], region.bounds[1]];
+    let channels = std::num::NonZero::new(1).unwrap();
+    let rate = std::num::NonZero::new(8000).unwrap();
+    let (mixer, mut stream) = rodio::mixer::mixer(channels, rate);
+    let clip = SamplesBuffer::new(channels, rate, vec![0.25; 8000]);
+    let (requests, jobs) = mpsc::sync_channel(1);
+    let (done, replies) = mpsc::sync_channel(1);
+    audio.worker = Some((requests, replies));
+    audio.update(map, position, Some(&mixer), 1., true);
+    let (old, _) = jobs.try_recv().unwrap();
+    audio.update(u32::MAX, position, Some(&mixer), 1., true);
+    done.send((old, Ok(clip.clone()))).unwrap();
+    audio.update(map, position, Some(&mixer), 1., true);
+    assert!(audio.voice.is_none());
+    let (current, _) = jobs.try_recv().unwrap();
+    assert_ne!(old, current);
+    done.send((current, Ok(clip))).unwrap();
+    audio.update(map, position, Some(&mixer), 1., true);
+    assert_eq!(stream.by_ref().take(256).find(|s| *s != 0.), Some(0.25));
+    audio.update(map, position, Some(&mixer), 0., true);
+    assert_eq!(audio.voice.as_ref().unwrap().volume(), 0.);
+    audio.update(map, position, Some(&mixer), 1., false);
+    assert!(audio.voice.is_none() && audio.region.is_none());
+    assert!(stream.skip(1024).take(256).all(|s| s == 0.));
+}
+
 #[test]
 fn music_catalog_rejects_traversal_and_excessive_lists() {
     let fixture = |path: &str, count: u32| {

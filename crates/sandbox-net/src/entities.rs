@@ -79,6 +79,7 @@ pub struct Entities {
     )>,
     local_identity: u32,
     heal_skills: HashSet<u16>,
+    pub(crate) attack_skills: HashSet<(u16, u16)>,
     revision: u64,
     npcs: BTreeMap<u32, NpcInfo>,
     actors: BTreeMap<u32, crate::actors::Actor>,
@@ -99,6 +100,7 @@ impl Default for Entities {
             local_swing: None,
             local_identity: 0,
             heal_skills: [1005, 1055, 1190].into_iter().collect(),
+            attack_skills: HashSet::new(),
             revision: 0,
             npcs: BTreeMap::new(),
             actors: BTreeMap::new(),
@@ -422,6 +424,9 @@ impl Entities {
                     .unwrap_or(u64::from(a.spawn.health));
                 a.attributes
                     .insert(0, health.saturating_sub(u64::from(p.value)));
+                if p.damaging_hit() {
+                    a.interrupt_sit(now);
+                }
             }
         }
         if let crate::combat::Event::Spell(p) = &mut event {
@@ -440,14 +445,8 @@ impl Entities {
                 && p.targets.len() == 1
                 && first_target == p.actor
                 && let Some(caster) = self.actors.get_mut(&p.actor)
-                && !caster.is_ghost()
-                && caster.spawn.flags & 0x20 == 0
-                && let crate::actors::Motion::Social(data) = caster.motion
-                && data & 0xffff == crate::social::Social::Sit.id()
             {
-                caster.motion = crate::actors::Motion::Idle;
-                caster.changed = now;
-                caster.sequence = caster.sequence.wrapping_add(1);
+                caster.interrupt_sit(now);
             }
             let target_pos = self.target_position(first_target, p.position);
             if let Some(a) = self.actors.get_mut(&p.actor)
@@ -460,11 +459,15 @@ impl Entities {
                 a.facing = facing;
             }
             let is_heal = self.heal_skills.contains(&p.skill);
+            let hostile = self.attack_skills.contains(&(p.skill, p.level));
             for (target_id, value, _) in &p.targets {
                 if *target_id != self.local_identity
                     && let Some(a) = self.actors.get_mut(target_id)
                     && a.motion != crate::actors::Motion::Dead
                 {
+                    if hostile && *target_id != p.actor && *value > 0 {
+                        a.interrupt_sit(now);
+                    }
                     a.apply_spell_health(
                         (self.event_sequence.wrapping_add(1), now),
                         *value,
@@ -563,6 +566,24 @@ impl Entities {
         Ok(())
     }
     pub fn action(&mut self, action: crate::packet::Action) {
+        // MsgServer 0x4658db decides the silver threshold. Conquer 0x4c1208
+        // plays the effect on the resolved picker, independently of 1101.
+        if action.subtype == 121 {
+            if action.identity != 0
+                && (action.identity == self.local_identity
+                    || self.actors.contains_key(&action.identity))
+            {
+                self.combat(crate::combat::Event::RoleEffect(
+                    crate::combat::RoleEffect {
+                        actor: action.identity,
+                        command: 10,
+                        names: vec!["money".to_owned()],
+                        raw: Vec::new(),
+                    },
+                ));
+            }
+            return;
+        }
         if let Some(a) = self.actors.get_mut(&action.identity) {
             a.action(action, std::time::Instant::now());
             self.revision = self.revision.wrapping_add(1);

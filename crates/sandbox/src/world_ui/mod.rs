@@ -278,6 +278,7 @@ struct NoticeState {
     gm_key: Option<(u64, u32, u32, [u8; 3], u64)>,
     gm_strip: Option<(Arc<RgbaImage>, f32)>,
     revive_locked: bool,
+    restore_visible: bool,
 }
 struct Drag {
     source: DragSource,

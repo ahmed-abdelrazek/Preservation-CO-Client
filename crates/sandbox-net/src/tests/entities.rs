@@ -1,6 +1,43 @@
 use super::*;
 
 #[test]
+fn silver_action_plays_money_once_on_the_resolved_picker() {
+    let mut scene = Entities::default();
+    let hero = 4_983_957;
+    let peer = hero + 1;
+    scene.set_local_identity(hero);
+    let raw = crate::actors::tests::spawn_packet(peer);
+    scene
+        .spawn(crate::actors::Spawn::decode(&raw).unwrap())
+        .unwrap();
+    let mut action = crate::packet::Action {
+        timestamp: 42,
+        identity: hero,
+        data: 1176,
+        x: 705,
+        y: 632,
+        facing: 0,
+        subtype: 121,
+    };
+    let wire = action.encode();
+    assert!(crate::packet::Action::decode(&wire[..23]).is_err());
+    for id in [0, peer + 1] {
+        action.identity = id;
+        scene.action(action);
+    }
+    assert!(scene.events.is_empty());
+    for id in [hero, peer] {
+        action.identity = id;
+        scene.action(crate::packet::Action::decode(&action.encode()).unwrap());
+        assert_eq!(scene.events.len(), 1);
+        assert!(matches!(
+            scene.events.pop_front().unwrap().2,
+            crate::combat::Event::RoleEffect(p) if p.actor == id && p.names == ["money"]
+        ));
+    }
+}
+
+#[test]
 fn summoned_pet_ownership_survives_refresh_but_not_identity_reuse() {
     use crate::profile::TextEncoding::Gbk;
     let id = 700_001_u32;
@@ -813,6 +850,13 @@ fn spirit_healing_releases_only_the_seated_caster_without_inventing_hp() {
     assert!(!player.attributes.contains_key(&0));
     assert_eq!(player.displayed_health(|_| false), 0);
     assert_eq!(world.actor(other).unwrap().motion, Motion::Social(250));
+    world.attack_skills.insert((1000, 0));
+    let Event::Spell(mut hit) = heal(other) else {
+        unreachable!()
+    };
+    hit.skill = 1000;
+    world.combat(Event::Spell(hit));
+    assert_eq!(world.actor(other).unwrap().motion, Motion::Idle);
 }
 
 #[test]

@@ -52,6 +52,21 @@ fn list(action: u8, id: u32) -> Vec<u8> {
     b[8..12].copy_from_slice(&id.to_le_bytes());
     b
 }
+impl State {
+    // A friend delta can precede the Guide roster. Ask for the relevant side
+    // again without inferring shared power or changing a relationship.
+    pub(crate) fn friend_update(&mut self, pkt: crate::friends::FriendPacket) -> Option<Vec<u8>> {
+        let id = pkt.identity;
+        let delta = matches!(pkt.action, 12 | 13);
+        let previous = self.social.friends.get(&id).map(|p| p.online);
+        self.apply_friend(pkt);
+        if !delta || previous == Some(self.social.friends.get(&id)?.online) {
+            return None;
+        }
+        let row = self.social.mentors.iter().find(|row| row.identity == id)?;
+        Some(list(if row.is_mentor { 1 } else { 2 }, 0))
+    }
+}
 pub(crate) fn reward_query(today: bool) -> Vec<u8> {
     message(2067, if today { 5 } else { 4 }, 40)
 }
@@ -315,7 +330,31 @@ impl State {
 mod tests {
     use super::*;
     #[test]
-    fn roster_share_is_distinct_from_an_explicit_power_update() {
+    fn friend_presence_refreshes_only_the_affected_guide_roster() {
+        use crate::friends::FriendPacket;
+        let mut s = hero_state();
+        let mut p = FriendPacket::decode(&FriendPacket::encode(300, 15, "Peer").unwrap()).unwrap();
+        assert!(s.friend_update(p.clone()).is_none());
+        let mut roster = message(2066, 1, 76);
+        roster[8..12].copy_from_slice(&300u32.to_le_bytes());
+        roster[12..16].copy_from_slice(&1001u32.to_le_bytes());
+        roster[68..74].copy_from_slice(b"\x01\x04Peer");
+        s.guide_packet(&roster).unwrap();
+        p.action = 12;
+        p.name.clear();
+        assert_eq!(s.friend_update(p.clone()), Some(list(1, 0)));
+        assert!(!s.social.mentors[0].online);
+        assert!(s.friend_update(p.clone()).is_none());
+        s.social.mentors[0].is_mentor = false;
+        p.action = 13;
+        assert_eq!(s.friend_update(p.clone()), Some(list(2, 0)));
+        p.action = 14;
+        assert!(s.friend_update(p.clone()).is_none());
+        p.identity = 0;
+        p.action = 12;
+        assert!(s.friend_update(p).is_none());
+    }
+    fn hero_state() -> State {
         let mut s = State::default();
         s.initialize(crate::packet::UserInfo {
             identity: 1001,
@@ -329,6 +368,11 @@ mod tests {
             raw: vec![0; 75],
         })
         .unwrap();
+        s
+    }
+    #[test]
+    fn roster_share_is_distinct_from_an_explicit_power_update() {
+        let mut s = hero_state();
         let mut p = message(2066, 1, 76);
         p[8..12].copy_from_slice(&1002u32.to_le_bytes());
         p[12..16].copy_from_slice(&1001u32.to_le_bytes());

@@ -113,9 +113,10 @@ fn playback_zero_and_flagged_records_have_no_presentation() {
     cast.targets[0].1 = 7;
     let key = (0, Instant::now());
     let mut shown = Vec::new();
-    scene.visible_numbers(key, &cast, 1.124, &mut shown);
+    // A 45 px flight plus the 300 ms digit delay puts onset at 1.128125 s.
+    scene.visible_numbers(key, &cast, 1.128, &mut shown);
     assert!(shown.is_empty());
-    scene.visible_numbers(key, &cast, 1.125, &mut shown);
+    scene.visible_numbers(key, &cast, 1.129, &mut shown);
     assert_eq!(shown.len(), 1);
     shown.clear();
     scene.visible_numbers(key, &cast, 1.73, &mut shown);
@@ -612,6 +613,80 @@ fn rapid_profiles_prioritize_exact_gear_and_ignore_invalid_rows() {
 }
 
 #[test]
+fn supplied_bow_grades_and_ammunition_select_the_recorded_trails() {
+    let Some(mut assets) = Assets::test_installation() else {
+        return;
+    };
+    let profiles = FlyingObjects::parse(&assets.read("ini/3DFlyingObj.ini").unwrap());
+    let check = |bow, ammo, trail: Option<&str>, hit: Option<&str>| {
+        let row = profiles.lookup(bow, ammo).unwrap();
+        assert_eq!(row.attachment.as_deref(), trail, "{bow}.{ammo}");
+        assert_eq!(row.target.as_deref(), hit, "{bow}.{ammo}");
+    };
+    for bow in (500009..=500329).step_by(10) {
+        let art = match bow {
+            500139 => 500129,
+            500189 => 500179,
+            500229..=500269 => 500229,
+            500279..=500319 => 500279,
+            _ => bow,
+        };
+        let trail = format!("arrow{art}");
+        for ammo in 1050000..=1050002 {
+            let hit = (ammo == 1050002).then_some("hitstar");
+            check(bow, ammo, Some(&trail), hit);
+            for grade in 3..=8 {
+                check(bow - 9 + grade, ammo, None, hit);
+            }
+        }
+    }
+    // The recorded Super AncientBow and Unique HornBow share special ammunition art.
+    for bow in [500209, 500077] {
+        for (range, trail, hit) in [
+            (1050020..=1050023, "arrow-l1", "levin-9"),
+            (1050030..=1050033, "arrow-f1", "body"),
+            (1050040..=1050043, "arrow-p1", "hit-p"),
+            (1050050..=1050052, "arrow-i1", "body-9"),
+        ] {
+            for ammo in range {
+                check(bow, ammo, Some(trail), Some(hit));
+            }
+        }
+        assert!(profiles.lookup(bow, 1050053).is_none());
+    }
+}
+
+#[test]
+fn rapid_fire_levels_launch_two_through_seven_arrows_with_matching_damage() {
+    let flight = ArrowFlight::between([10., 10.], [15., 5.]).unwrap();
+    let start = Instant::now();
+    for level in 0..=5 {
+        let hits = volley(117, level);
+        assert_eq!(hits.len(), level as usize + 2);
+        assert_eq!(hits.iter().map(|h| h.1).sum::<u32>(), 117);
+        for (index, (offset, _)) in hits.iter().enumerate() {
+            let launch = 0.8 + index as f32 * 0.15;
+            assert!((launch - ArrowFlight::LAUNCH - offset).abs() < 1e-5);
+            let mut visuals = Vec::new();
+            flight.append(
+                &mut visuals,
+                1,
+                start,
+                volley_count(level),
+                launch + 0.01,
+                Some("arrow500209"),
+            );
+            for name in ["@rapid-arrow", "arrow500209"] {
+                let launched = visuals
+                    .iter()
+                    .filter(|v| v.visible && v.name == name && (v.delay - launch).abs() < 1e-5);
+                assert_eq!(launched.count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn rapid_profiles_follow_the_casters_equipment_and_expire_with_the_cast() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     if !root.join("ini/3DFlyingObj.ini").is_file() {
@@ -675,6 +750,11 @@ fn rapid_profiles_follow_the_casters_equipment_and_expire_with_the_cast() {
     let model = visuals.iter().find(|v| v.name == "@rapid-arrow").unwrap();
     let trail = visuals.iter().find(|v| v.name == "arrow500229").unwrap();
     assert_eq!(model.offset, [25., -124.]);
+    let sandbox_net::combat::Event::Spell(packet) = &scene.events[0].2 else {
+        unreachable!()
+    };
+    // Landing during windup must not shorten the damage or hit-effect clock.
+    assert_eq!(scene.rapid_delay((1, now), packet), 0.8 + 301. / 1600.);
     assert_eq!(model.scale, 0.65);
     assert_eq!(trail.scale, model.scale);
     assert_eq!(
@@ -718,11 +798,13 @@ fn bow_origin_uses_signed_integer_offsets_before_lift() {
 }
 
 #[test]
-fn airborne_arrows_descend_to_the_target_without_delaying_impact() {
+fn arrow_arrival_uses_the_distance_from_the_lifted_origin() {
     let flight = ArrowFlight::between([10., 10.], [15., 5.]).unwrap();
-    let impact = flight.impact();
+    assert_eq!(flight.impact(), 0.8 + 295. / 1600.);
     let flight = flight.with_height(100.);
-    assert_eq!(flight.impact(), impact);
+    let impact = flight.impact();
+    // (25, -164) to (320, -60) spans 312 whole pixels.
+    assert_eq!(impact, 0.8 + 312. / 1600.);
     let mut arrows = Vec::new();
     let middle = (ArrowFlight::LAUNCH + impact) * 0.5;
     flight.append(&mut arrows, 1, Instant::now(), 1, middle, Some("trail"));
@@ -732,6 +814,28 @@ fn airborne_arrows_descend_to_the_target_without_delaying_impact() {
     assert!((x - 172.5).abs() < 0.001);
     assert!((y + 112.).abs() < 0.001);
     assert!((-160. ..-60.).contains(&y));
+}
+
+#[test]
+fn diagonal_arrow_travel_matches_two_original_frame_intervals() {
+    // ArcherTest at 74.100 s, 30 fps. Compare net tip displacement because
+    // the two individual recorded frame steps are uneven. The exact target
+    // tile isn't known, so use a down-left path long enough for both samples.
+    let recorded = (166_f32 - 114.).hypot(268. - 173.);
+    let flight = ArrowFlight::between([47., 64.], [52., 73.]).unwrap();
+    let start = Instant::now();
+    let sample = |age| {
+        let mut visuals = Vec::new();
+        flight.append(&mut visuals, 1, start, 1, age, Some("arrow500209"));
+        assert_eq!(visuals.len(), 2);
+        assert!(visuals.iter().all(|v| v.visible));
+        assert_eq!(visuals[0].offset, visuals[1].offset);
+        visuals[0].offset
+    };
+    let [x, y] = sample(0.82);
+    let [end_x, end_y] = sample(0.82 + 2. / 30.);
+    assert!(end_x < x && end_y > y);
+    assert!(((end_x - x).hypot(end_y - y) - recorded).abs() < 4.);
 }
 
 #[test]
@@ -799,12 +903,7 @@ fn supplied_rapid_arrow_draws_along_the_flight_heading() {
     )
     .unwrap();
     assets.image(&effect.parts[0].texture).unwrap();
-    let flight = ArrowFlight {
-        source: [1., 1.],
-        lift: 0.,
-        delta: [320., 0.],
-        distance: 320.,
-    };
+    let flight = ArrowFlight::between([1., 6.], [6., 1.]).unwrap();
     let mut arrows = Vec::new();
     flight.append(&mut arrows, 1, Instant::now(), 1, 0.8, None);
     let batches = crate::world_effects::Model::sample_oriented(

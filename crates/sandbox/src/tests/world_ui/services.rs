@@ -186,7 +186,10 @@ fn transformed_skills_wait_for_the_server_and_restore_uses_native_art() {
             (1..=65535).contains(&seconds).then_some(u64::from(seconds))
         );
     }
-    hero.form_cast = Some((1270, 0, now - std::time::Duration::from_secs(36)));
+    hero.form_cast = Some((1270, 0, now));
+    view.update(hero.clone());
+    assert!(view.tray_buttons().is_empty());
+    hero.form_cast = Some((1270, 0, now - std::time::Duration::from_secs(30)));
     view.update(hero.clone());
     assert!(!view.skill_enabled(1000));
     assert!(view.art["@skill/restore"][0].pixels().any(|p| p[3] > 0));

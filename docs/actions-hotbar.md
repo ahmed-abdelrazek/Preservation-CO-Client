@@ -91,6 +91,36 @@ Shop/Vip.dds does not establish VIP level-6 support. No admission fields, reward
 eligibility or lock transactions are inferred from those labels. Private REA
 receipts and resource-style evidence remain under private-validation/rea-ui-state.
 
+### Equipped arrow count (December 26)
+
+The owner's 1024-wide original screenshot shows a quiver with 20 in
+white above it, between Help and Mentor Reward. At the owner's request
+the rewrite keeps Shopping Mall and places this read-only indicator
+after Item Lock at x=276 in the 1024-wide footer. It shifts the optional
+EXP text past the quiver while equipped. The indicator uses the existing
+HUD composition pass (Conquer 0x436338) and adds no button or input.
+
+Docker REA 7.2.0 on Conquer.exe (SHA-256 prefix `97ccc3276d46`)
+shows 0x4aa6c8 checking 0x4a5021 for a bow (family 500) and reading
+equipment slot 5 via 0x4152f1. The artwork is Common.Ani NoArrow
+frame 0 (`data/pic/arrow.dds`). It already includes the shafts.
+Native coordinates are (135, height − 126) for both art and white
+count, with black text one pixel up and left. Keep the requested
+horizontal relocation after Item Lock. Hide it for forms and ghosts.
+
+Use the [arrow pack evidence](dec16-online-transactions.md#arrow-packs-on-run51)
+for Conquer 0x4abd40 and MsgServer 0x47f079. Display zero without a
+pack and otherwise the raw slot 5 arrow's 1008 little-endian word at
++12, including updates from 1009 actions 17 and 25. A changed amount
+invalidates the cached HUD with inventory closed. Neither a local shot
+nor spare packs change it.
+
+On the isolated 5065 server, the final Windows GPU captures showed
+491 with SpeedArrow, 0 after a confirmed slot 5 unequip and 45 after
+equipping the partial IronArrow stack. The same quiver remained after
+Item Lock in all three captures, with the bag closed. The private
+frames are in `private-validation/bowreview/b/ScreenShot`.
+
 ## Verification receipt
 
 The workspace test suite, formatting/Clippy, MSVC check and GNU Windows/Linux

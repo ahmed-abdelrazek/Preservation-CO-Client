@@ -103,8 +103,9 @@ pub struct Snapshot {
     pub xp_ko_count: u32,
     pub xp_ko_bonus: Option<(u32, u32, std::time::Instant)>,
     pub normal_ko_count: u32,
-    /// Local 1105 skill, level and receipt paired with a changed 1017 form.
+    /// Confirmed local transformation skill, level and display start.
     pub form_cast: Option<(u16, u16, std::time::Instant)>,
+    pub form_observed: Option<std::time::Instant>,
     pub revive_started: Option<std::time::Instant>,
     pub proficiencies: Vec<crate::combat::Proficiency>,
     pub skills: Vec<crate::combat::Skill>,
@@ -181,6 +182,17 @@ impl Snapshot {
         .then_some(form)
     }
 
+    /// Conquer 0x4aa500 gates the control independently of the displayed duration.
+    pub fn restorable_form_at(&self, now: std::time::Instant) -> Option<u32> {
+        let form = self.active_form()?;
+        if let Some(start) = self.form_cast.map(|c| c.2).or(self.form_observed)
+            && now.saturating_duration_since(start).as_secs() < 30
+        {
+            return None;
+        }
+        Some(form)
+    }
+
     pub fn xp_ready(&self) -> bool {
         self.attributes
             .get(&26)
@@ -240,6 +252,9 @@ pub struct State {
     dead_since: Option<std::time::Instant>,
     ghost_sent: bool,
     pending_form_cast: Option<(u16, u16, std::time::Instant)>,
+    pub(crate) sent_form_cast: Option<(u16, u16, std::time::Instant)>,
+    form_observed: Option<std::time::Instant>,
+    pub(crate) form_skills: std::collections::HashSet<(u16, u16)>,
     form_cast: Option<(u16, u16, std::time::Instant)>,
     revive_started: Option<std::time::Instant>,
     open_dialog: Option<OpenDialog>,

@@ -197,6 +197,39 @@ fn xp_hero() -> State {
 }
 
 #[test]
+fn confirmed_cyclone_recast_refreshes_the_fire_without_banking_the_streak() {
+    let mut state = xp_hero();
+    state.receive(&update(42, &[(26, 0x800010)])).unwrap();
+    let old = std::time::Instant::now() - std::time::Duration::from_secs(19);
+    state.xp_active_started = Some(old);
+    state.xp_active_since = Some(old);
+    state.xp_ko_count = 80;
+    state.receive(&update(42, &[(26, 0x800000)])).unwrap();
+    let mut spell = crate::combat::SpellEffect {
+        source_position: None,
+        actor: 43,
+        position: [0, 0],
+        skill: 1110,
+        level: 0,
+        targets: vec![(43, 0, 0)],
+        raw: Vec::new(),
+    };
+    state.observe_spell(&spell);
+    spell.actor = 42;
+    state.observe_spell(&spell);
+    assert_eq!(state.xp_active_started, Some(old));
+    spell.targets[0].0 = 42;
+    state.observe_spell(&spell);
+    assert!(state.xp_active_started.unwrap() > old);
+    assert_eq!(state.xp_active_since, state.xp_active_started);
+    assert_eq!((state.xp_ko_count, state.normal_ko_count), (80, 0));
+    state.receive(&update(42, &[(26, 0)])).unwrap();
+    state.observe_spell(&spell);
+    assert!(state.xp_active_started.is_none());
+    assert_eq!((state.xp_ko_count, state.normal_ko_count), (0, 80));
+}
+
+#[test]
 fn ranked_superman_keeps_the_block_clock_and_transfers_a_kill_once_on_server_clear() {
     use std::time::Duration;
     let mut state = xp_hero();

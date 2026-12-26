@@ -297,12 +297,48 @@ impl Scene {
     }
     /// `current` reports the hero's pose given the already-accepted presentation.
     pub(super) fn intake_with(&mut self, mut current: impl FnMut(&Self) -> Action) {
+        use sandbox_net::combat::Event;
         let latest = self.events.iter().map(|e| e.0).max().unwrap_or(0);
         if latest < self.intake_seen {
             // Map/session reset restarted the sequence numbers.
             self.intake_seen = 0;
             self.spell_stun_triggered.clear();
             self.suppressed.clear();
+            self.interrupted_bless.clear();
+        }
+        // Interrupt only the caster's presentation. Server flags and the
+        // stored Lucky Time balance remain authoritative.
+        for (seq, _, event) in &self.events {
+            if *seq <= self.intake_seen {
+                continue;
+            }
+            match event {
+                Event::Spell(p) if p.skill == 9876 => {
+                    self.interrupted_bless.remove(&p.actor);
+                }
+                Event::Interaction(p) if p.damaging_hit() => {
+                    if self.status_clocks.contains_key(&(p.target, 0x4000_0000)) {
+                        self.interrupted_bless.insert(p.target);
+                    }
+                }
+                Event::Spell(p)
+                    if self
+                        .magic
+                        .as_ref()
+                        .and_then(|c| c.records.get(&(p.skill.into(), p.level.into())))
+                        .is_some_and(|d| matches!(d.sort(), 1 | 3..=5)) =>
+                {
+                    for &(target, damage, _) in &p.targets {
+                        if target != p.actor
+                            && damage > 0
+                            && self.status_clocks.contains_key(&(target, 0x4000_0000))
+                        {
+                            self.interrupted_bless.insert(target);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         let identity = self.local_identity;
         let fresh: Vec<(u64, Action)> = self

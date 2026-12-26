@@ -333,6 +333,32 @@ fn hit_event(sequence: u64, target: u32, value: u32) -> (u64, Instant, sandbox_n
     )
 }
 #[test]
+fn damage_interrupts_bless_without_spending_lucky_time_or_clearing_other_effects() {
+    let mut scene = Scene {
+        status_catalog: Some(std::sync::Arc::new(
+            sandbox_data::status_effect::Catalog::parse(
+                b"40000000 LuckDiffuse NULL\n80000000 LuckAbsorb NULL\n",
+            )
+            .unwrap(),
+        )),
+        ..Default::default()
+    };
+    scene.sync_status(42, 0xc000_0000);
+    scene.events.push(hit_event(1, 42, 0));
+    scene.events.push(hit_event(2, 43, 1));
+    scene.intake_with(|_| Action::Idle);
+    assert_eq!(scene.visuals().len(), 2);
+    scene.events.push(hit_event(3, 42, 1));
+    scene.intake_with(|_| Action::Idle);
+    scene.sync_status(42, 0xc000_0000);
+    assert_eq!(scene.local_flags, 0xc000_0000);
+    assert_eq!(scene.visuals().len(), 1);
+    assert_eq!(scene.visuals()[0].name, "LuckAbsorb");
+    scene.sync_status(42, 0);
+    scene.sync_status(42, 0x4000_0000);
+    assert_eq!(scene.visuals()[0].name, "LuckDiffuse");
+}
+#[test]
 fn a_hit_received_mid_step_is_dropped_for_good() {
     let mut scene = Scene {
         local_identity: 42,

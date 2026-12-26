@@ -1,5 +1,24 @@
 use super::*;
 
+// The text starts at the bag column. The icon occupies the gutter to its left.
+pub(super) const ITEM_TEXT_X: u32 = 72;
+
+fn bag_tip_origin([w, h]: [u32; 2], [tw, th]: [u32; 2], rect: [f32; 4]) -> [u32; 2] {
+    let x = (rect[0] as u32).saturating_sub(ITEM_TEXT_X);
+    let y = (rect[1] + rect[3]) as u32;
+    [x.min(w.saturating_sub(tw)), y.min(h.saturating_sub(th))]
+}
+
+#[test]
+fn bag_tooltip_tracks_its_slot_and_stays_in_the_viewport() {
+    for w in [800, 1024, 1366, 1920] {
+        let slot = [w as f32 - 242., 157., 40., 40.];
+        assert_eq!(bag_tip_origin([w, 600], [176, 116], slot), [w - 314, 197]);
+        let last = [w as f32 - 70., 329., 40., 40.];
+        assert_eq!(bag_tip_origin([w, 600], [250, 320], last), [w - 250, 280]);
+    }
+}
+
 #[test]
 fn notice_pulse_reuses_the_hud_and_expires_without_another_message() {
     use std::time::Duration;
@@ -241,6 +260,11 @@ impl View {
     /// It follows the cursor, or hangs from the control when there is none.
     pub(super) fn tooltip_origin(&self, size: [u32; 2], rect: [f32; 4]) -> [u32; 2] {
         let [width, height] = size;
+        if let Some(Action::Item(id)) = self.hover
+            && self.bag.0.contains(&Some(id))
+        {
+            return bag_tip_origin([self.width, self.height], size, rect);
+        }
         if matches!(self.hover, Some(Action::StatusIcon(_))) {
             let x = rect[0]
                 .max(0.0)
@@ -434,6 +458,15 @@ impl View {
         }
         let now = std::time::Instant::now();
         self.update_notice_strip(now);
+        let restore_visible = self
+            .status
+            .as_ref()
+            .and_then(|s| s.restorable_form_at(now))
+            .is_some();
+        if restore_visible != self.notices.restore_visible {
+            self.notices.restore_visible = restore_visible;
+            self.revision = self.revision.wrapping_add(1);
+        }
         if self.exp_gain.is_some_and(|(_, at)| {
             now.saturating_duration_since(at) >= std::time::Duration::from_secs(2)
         }) {

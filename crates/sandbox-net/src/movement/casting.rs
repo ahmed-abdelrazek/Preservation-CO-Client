@@ -56,11 +56,10 @@ impl Casting {
     pub(crate) fn queue(&mut self, delay: Duration, context: Context) {
         self.pending = Some((delay, context));
     }
-    pub(crate) fn sent(&mut self, now: Instant) {
-        self.until = self
-            .pending
-            .take()
-            .and_then(|(delay, _)| now.checked_add(delay));
+    pub(crate) fn sent(&mut self, now: Instant) -> Option<Context> {
+        let pending = self.pending.take();
+        self.until = pending.and_then(|(delay, _)| now.checked_add(delay));
+        pending.map(|(_, context)| context)
     }
     pub(crate) fn discard(&mut self) {
         self.pending = None;

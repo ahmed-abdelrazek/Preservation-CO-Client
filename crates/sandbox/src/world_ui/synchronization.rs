@@ -166,7 +166,8 @@ impl View {
             {
                 return true;
             }
-            if old.skills != status.skills
+            if render_compose::equipped_arrows(old) != render_compose::equipped_arrows(&status)
+                || old.skills != status.skills
                 || old.proficiencies != status.proficiencies
                 || old.xp_started != status.xp_started
                 || old.xp_active_started != status.xp_active_started

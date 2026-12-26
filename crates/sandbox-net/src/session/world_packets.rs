@@ -42,6 +42,9 @@ impl Worker {
             }
         } else if packet::word(packet, 2)? == 1022 {
             let interaction = crate::combat::Interaction::decode(packet)?;
+            if interaction.damaging_hit() {
+                super::lock(&self.movement, "Movement")?.hit_while_sitting(interaction.target);
+            }
             if matches!(interaction.kind, 2 | 25)
                 && character_info
                     .as_ref()
@@ -97,11 +100,19 @@ impl Worker {
         } else if packet::word(packet, 2)? == 1105 {
             let mut spell = crate::combat::SpellEffect::decode(packet)?;
             super::lock(&self.state, "Character state")?.observe_spell(&spell);
+            let hostile = super::lock(&self.entities, "Entity state")?
+                .attack_skills
+                .contains(&(spell.skill, spell.level));
             {
                 let mut movement = super::lock(&self.movement, "Movement")?;
                 if movement.snapshot.is_some_and(|m| m.identity == spell.actor) {
                     spell.source_position = movement.snapshot.map(|m| m.destination());
                     movement.clear_social();
+                } else if hostile
+                    && let Some(m) = movement.snapshot
+                    && spell.hits(m.identity)
+                {
+                    movement.hit_while_sitting(m.identity);
                 }
             }
             let mut entities = super::lock(&self.entities, "Entity state")?;
@@ -283,7 +294,10 @@ impl Worker {
             super::lock(&self.state, "Character state")?.set_weather(weather);
         } else if packet::word(packet, 2)? == 1019 {
             let pkt = crate::friends::FriendPacket::decode_with(packet, self.encoding)?;
-            super::lock(&self.state, "Character state")?.apply_friend(pkt);
+            let refresh = super::lock(&self.state, "Character state")?.friend_update(pkt);
+            if let Some(query) = refresh {
+                self.send(query)?;
+            }
         } else if packet::word(packet, 2)? == 2033 {
             let info = crate::friends::FriendInfo::decode_with(packet, self.encoding)?;
             let guild = info.guild_id;

@@ -73,7 +73,8 @@ impl Worker {
                     || !super::lock(&self.state, "Character state")?
                         .snapshot()
                         .is_some_and(|s| {
-                            s.character.identity == id && s.active_form() == Some(form)
+                            s.character.identity == id
+                                && s.restorable_form_at(Instant::now()) == Some(form)
                         })
                 {
                     continue;

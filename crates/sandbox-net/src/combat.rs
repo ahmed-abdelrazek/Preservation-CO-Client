@@ -286,6 +286,9 @@ pub struct Interaction {
     pub raw: Vec<u8>,
 }
 impl Interaction {
+    pub fn damaging_hit(&self) -> bool {
+        matches!(self.kind, 2 | 25) && self.actor != self.target && self.value > 0
+    }
     pub fn decode(bytes: &[u8]) -> Result<Self> {
         packet::sized(bytes, 1022, 32)?;
         if bytes.len() != 32 {
@@ -403,6 +406,9 @@ pub struct SpellEffect {
     pub raw: Vec<u8>,
 }
 impl SpellEffect {
+    pub fn hits(&self, identity: u32) -> bool {
+        self.actor != identity && self.targets.iter().any(|t| t.0 == identity && t.1 > 0)
+    }
     /// 1105 has a 32-byte fixed portion and 12 bytes per target.
     pub const MAX_TARGETS: usize = 82;
     pub fn decode(bytes: &[u8]) -> Result<Self> {

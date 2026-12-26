@@ -72,6 +72,31 @@ look +16, share +20, date +28, level/profession +32/+33, PK +34,
 presence +48, contributions +56 and packed names +68. Action 6 supplies
 the separate [battle power update](nobility-social.md).
 
+### Presence changes on December 26
+
+The paired journey1226pair clients reproduced a stale apprentice on
+staggered login and a stale mentor on logout. Friend status changed
+before Guide presence. A 2066 query returned the correct presence in
+both cases. Logs under private-validation/social26/finish predate the fix.
+
+As a compatibility measure, after applying a [1019 friend event](nobility-social.md)
+the worker requests 2066/1 for a known mentor or 2066/2 for a known
+apprentice on a change of friend presence (12 or 13). Duplicate events,
+deletions and unrelated contacts do not trigger queries. The 2066 reply
+still owns the displayed presence. Friend events never grant or remove
+shared power. This trigger is a rewrite decision. The original request
+format and Guide handlers are documented above. A relationship without
+friend presence notifications still relies on normal Guide updates and
+tab refresh.
+
+**Paired retest, December 26.** The instrumented Windows client was
+rebuilt with the refresh change. On the isolated journey1226pair
+server the level-120 mentor saw the apprentice offline, online,
+offline and online. The level-1 apprentice then saw the mentor go
+offline and return. Both Guide rows agreed with the corresponding
+friend rows without a manual list command. The two characters were
+friends throughout. Logs are in private-validation/social26/round5.
+
 ## Contributions
 
 Conquer 0x4c8602 builds 40-byte 2067 packets. 0x439002 requests 2066/2

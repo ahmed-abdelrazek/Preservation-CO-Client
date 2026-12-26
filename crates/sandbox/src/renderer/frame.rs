@@ -89,14 +89,19 @@ impl Renderer {
         let mut world_overlays = Vec::new();
         let mut upcoming = Vec::new();
         for layer in &map.parallax_layers {
+            let scale = layer.cover_scale(map.extent, viewport);
             let layer_cam =
                 crate::map::parallax_origin(camera, layer.move_rate_x, layer.move_rate_y);
             for sprite in &layer.sprites {
                 let p = [
-                    sprite.origin[0] - layer_cam[0],
-                    sprite.origin[1] - layer_cam[1],
+                    sprite.origin[0] * scale - layer_cam[0],
+                    sprite.origin[1] * scale - layer_cam[1],
                 ];
-                if p[0] > viewport[0] || p[1] > viewport[1] || p[0] < -256.0 || p[1] < -256.0 {
+                if p[0] > viewport[0]
+                    || p[1] > viewport[1]
+                    || p[0] < -256.0 * scale
+                    || p[1] < -256.0 * scale
+                {
                     continue;
                 }
                 let path = sprite.frame(time, 0);
@@ -109,7 +114,7 @@ impl Renderer {
                 let Some(texture) = self.textures.get(texture_id) else {
                     continue;
                 };
-                let size = texture.size;
+                let size = texture.size.map(|v| v * scale);
                 if p[0] + size[0] < 0.0 || p[1] + size[1] < 0.0 {
                     continue;
                 }
@@ -362,7 +367,7 @@ impl Renderer {
             cool.into_iter()
                 .flat_map(|(effect, seconds)| effect.parts.iter().map(move |part| (part, seconds))),
         ) {
-            if part.opacity(part_time) <= 0.0 {
+            if !character.track_visible(part.track, action) || part.opacity(part_time) <= 0.0 {
                 continue;
             }
             let texture = self.texture(assets, &part.texture);

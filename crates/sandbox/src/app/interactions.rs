@@ -324,16 +324,14 @@ impl App {
             self.npcs.actors.learned = status.skills.clone();
         }
         if self.npcs.actors.magic.is_none() {
-            let heal_skills = self
-                .world_ui
-                .magic
-                .records
-                .values()
-                .filter(|d| d.sort() == 2)
-                .filter_map(|d| u16::try_from(d.identity).ok())
-                .collect();
             if let Some(session) = &self.session {
-                session.set_heal_skills(heal_skills);
+                session.set_spell_sorts(self.world_ui.magic.records.values().filter_map(|d| {
+                    Some((
+                        u16::try_from(d.identity).ok()?,
+                        u16::try_from(d.level).ok()?,
+                        d.sort(),
+                    ))
+                }));
             }
             self.npcs.actors.magic = Some(self.world_ui.magic.clone());
             self.npcs.actors.flying_objects = self.world_ui.flying_objects.clone();

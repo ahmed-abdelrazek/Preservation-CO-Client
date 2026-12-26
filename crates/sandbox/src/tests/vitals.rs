@@ -52,6 +52,7 @@ fn unequipped_trojan() -> Snapshot {
         xp_ko_bonus: None,
         normal_ko_count: 0,
         form_cast: None,
+        form_observed: None,
         revive_started: None,
         broadcasts: Vec::new(),
         unlocking: Default::default(),

@@ -334,6 +334,7 @@ pub(super) fn test_snapshot() -> sandbox_net::state::Snapshot {
         xp_ko_bonus: None,
         normal_ko_count: 0,
         form_cast: None,
+        form_observed: None,
         revive_started: None,
         broadcasts: Vec::new(),
         unlocking: Default::default(),
@@ -556,6 +557,49 @@ fn display_options_restore_slider_positions_and_validate_saved_values() {
 }
 
 #[test]
+fn settings_shield_the_footer_from_chat_and_alt_clicks() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets, std::path::PathBuf::new()).unwrap();
+    let mut state = test_snapshot();
+    state.messages = (1..=6)
+        .map(|id| sandbox_net::state::ChatMessage {
+            sender_lookface: 0,
+            id,
+            channel: 2000,
+            color: 0xffff00,
+            sender: "Visitor".into(),
+            recipient: String::new(),
+            text: "Welcome ".repeat(20),
+        })
+        .collect();
+    view.status = Some(state);
+    view.chat_lines = 6;
+    view.panel = Some(Panel::Settings);
+    for viewport in [[800., 600.], [1024., 768.], [1366., 768.], [1920., 1080.]] {
+        view.set_viewport(viewport);
+        let [x, y, w, h] = view.panel_bounds(view.width, view.height).unwrap();
+        let mut image = RgbaImage::new(view.width, view.height);
+        view.draw_chat(&mut image);
+        assert!(image.pixels().any(|p| p[3] != 0));
+        let panel = image::imageops::crop_imm(&image, x as u32, y as u32, w as u32, h as u32);
+        assert!(panel.to_image().pixels().all(|p| p[3] == 0));
+        let row_y = view.chat_bottom_y() - 52.;
+        view.cursor = [80., row_y];
+        view.highlight_chat(true);
+        assert!(view.social_ui.highlighted_row.is_some());
+        if row_y < y + h {
+            view.cursor = [x + 80., row_y];
+            assert!(!view.chat_row_click(true));
+            view.highlight_chat(true);
+            assert!(view.social_ui.highlighted_row.is_none());
+        }
+    }
+}
+
+#[test]
 fn options_drag_and_checkboxes_round_trip_on_wide_and_scaled_views() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     let Ok(mut assets) = Assets::open(&root) else {
@@ -708,6 +752,94 @@ fn progress47_scales_32x32_bonus_stamina_into_8x35_slot() {
         (base_half.width(), base_half.height(), y_base_half),
         (8, 35, 35)
     );
+}
+
+#[test]
+fn arrow_counter_reads_only_the_equipped_pack_and_tracks_server_amounts() {
+    use super::render_compose::equipped_arrows;
+    let mut snap = test_snapshot();
+    snap.items = vec![sandbox_net::packet::ItemInfo {
+        identity: 7,
+        kind: 1_050_001,
+        mode: 1,
+        slot: 0,
+        color: 3,
+        raw: [0; 44],
+    }];
+    snap.items[0].raw[12..14].copy_from_slice(&300u16.to_le_bytes());
+    assert_eq!(equipped_arrows(&snap), None);
+    snap.items[0].slot = 5;
+    assert_eq!(equipped_arrows(&snap), None);
+    snap.items.push(sandbox_net::packet::ItemInfo {
+        identity: 8,
+        kind: 500_209,
+        mode: 1,
+        slot: 4,
+        color: 3,
+        raw: [0; 44],
+    });
+    assert_eq!(equipped_arrows(&snap), Some(300));
+    snap.items[0].raw[12..14].copy_from_slice(&20u16.to_le_bytes());
+    assert_eq!(equipped_arrows(&snap), Some(20));
+    snap.items[0].slot = 0;
+    assert_eq!(equipped_arrows(&snap), Some(0));
+    snap.items[0].slot = 5;
+    snap.items[0].kind = 900_003;
+    assert_eq!(equipped_arrows(&snap), Some(0));
+    snap.items.clear();
+    assert_eq!(equipped_arrows(&snap), None);
+}
+
+#[test]
+fn arrow_counter_redraws_after_item_lock_with_inventory_closed() {
+    use super::{Assets, Character, View};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets, std::env::temp_dir().join("arrow_hud.ini")).unwrap();
+    let character = Character::load(&mut assets, 3).unwrap();
+    let mut snap = test_snapshot();
+    view.update(snap.clone());
+    let capture = |view: &mut View| {
+        let (img, _) = view.render(&character);
+        image::imageops::crop_imm(img, 276, img.height() - 122, 48, 48).to_image()
+    };
+    let empty = capture(&mut view);
+    let quiver = &view.art["NoArrow"][0];
+    assert!(quiver.pixels().any(|p| p[3] != 0));
+    snap.items.push(sandbox_net::packet::ItemInfo {
+        identity: 76,
+        kind: 500_209,
+        mode: 1,
+        slot: 4,
+        color: 3,
+        raw: [0; 44],
+    });
+    view.update(snap.clone());
+    let unloaded = capture(&mut view);
+    assert!(unloaded != empty);
+    snap.items.push(sandbox_net::packet::ItemInfo {
+        identity: 77,
+        kind: 1_050_001,
+        mode: 1,
+        slot: 5,
+        color: 3,
+        raw: [0; 44],
+    });
+    snap.items.last_mut().unwrap().raw[12] = 20;
+    view.update(snap.clone());
+    let twenty = capture(&mut view);
+    assert!(twenty != unloaded);
+    snap.items.last_mut().unwrap().raw[12] = 19;
+    view.update(snap.clone());
+    assert!(capture(&mut view) != twenty);
+    snap.items.pop();
+    view.update(snap.clone());
+    assert!(capture(&mut view) == unloaded);
+    snap.items.pop();
+    view.update(snap);
+    assert!(capture(&mut view) == empty);
 }
 
 #[test]

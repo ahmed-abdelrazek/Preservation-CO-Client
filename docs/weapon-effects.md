@@ -231,8 +231,15 @@ Mesh effects follow the same left/right weapon attachment track as the item.
 Equipment slots and visual hands are separate. The original GameRole.dll code
 selects v_l_weapon for a main-slot bow (family 500), v_r_weapon for other main
 weapons, v_r_weapon for off-slot arrows (item / 10000 = 105), and v_l_weapon for
-other off-slot items. There is no sex/body branch in that selection. The current
-preview does not render a nocked arrow or implement shooting.
+other off-slot items. There is no sex/body branch in that selection.
+
+Docker REA 7.2.0 reconfirmed the GameRole.dll 0x10003500 branch for
+off-hand family 105. After resolving v_r_weapon, it checks action
+at +0x64 before issuing the draw at virtual slot +0x20. Only 401–404,
+520 and 620 pass. Hide that track in other poses including the idle
+equipment portrait. The bow, shield and dual-wield bindings stay visible.
+This is a rendering decision. The [server's slot 5 pack](actions-hotbar.md#equipped-arrow-count-december-26)
+remains equipped throughout and still supplies projectile effects.
 
 | Preview class, both sexes and sizes | Visual hand |
 | --- | --- |

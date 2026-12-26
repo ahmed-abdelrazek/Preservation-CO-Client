@@ -233,6 +233,16 @@ impl Movement {
             ..Self::default()
         };
     }
+    pub(crate) fn hit_while_sitting(&mut self, target: u32) {
+        if let Some(s) = &mut self.snapshot
+            && s.identity == target
+            && s.social
+                .is_some_and(|pose| pose.action == crate::social::Social::Sit)
+        {
+            s.social = None;
+            s.social_echo = None;
+        }
+    }
     pub fn clear_social(&mut self) {
         self.social = None;
         if let Some(snapshot) = &mut self.snapshot {

@@ -1,6 +1,54 @@
 use super::*;
 
 #[test]
+fn held_arrow_only_appears_in_native_bow_attack_poses() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let appearance = Appearance {
+        name: "Archer".into(),
+        hair: 0,
+        health: 100,
+        items: vec![
+            Gear {
+                slot: 4,
+                kind: 500_209,
+                color: 0,
+            },
+            Gear {
+                slot: 5,
+                kind: 1_050_001,
+                color: 0,
+            },
+        ],
+    };
+    let role = Character::load_with_profession(&mut assets, 3, None, Some(&appearance)).unwrap();
+    let [bow, arrow] = role.weapons.as_slice() else {
+        panic!("missing bow or arrow")
+    };
+    assert_eq!(arrow.socket, "v_r_weapon");
+    for action in Action::ALL {
+        assert!(role.track_visible(bow.track, action));
+        assert_eq!(
+            role.track_visible(arrow.track, action),
+            matches!(
+                action,
+                Action::Attack
+                    | Action::AttackSecond
+                    | Action::Spin
+                    | Action::AttackFourth
+                    | Action::FlyAttack
+                    | Action::RapidFire
+            ),
+            "{action:?}"
+        );
+    }
+    let trojan = Character::load_preview(&mut assets, 3, 10).unwrap();
+    assert!(trojan.track_visible(trojan.weapons[1].track, Action::Idle));
+}
+
+#[test]
 fn cool_layers_stay_upright_when_the_wearer_turns() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     if !root.join("ini/3DEffect.ini").exists() {

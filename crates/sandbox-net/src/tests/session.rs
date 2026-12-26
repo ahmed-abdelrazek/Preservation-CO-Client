@@ -269,6 +269,7 @@ fn rapid_clicks_distinguish_stale_or_busy_from_invalid_requests() {
 #[test]
 fn transformation_uses_local_spell_and_server_appearance_until_restored() {
     let session = fixture_session([300, 400]);
+    session.set_spell_sorts([(1350, 4, 19), (1350, 3, 19), (1270, 0, 19)].into_iter());
     let mut spell = crate::combat::SpellEffect {
         actor: 42,
         skill: 1350,
@@ -299,6 +300,7 @@ fn transformation_uses_local_spell_and_server_appearance_until_restored() {
     look(2_670_001_003);
     assert_eq!(session.status(None).unwrap().form_cast, status.form_cast);
     spell.actor = 42;
+    spell.skill = 1000;
     session.state.lock().unwrap().observe_spell(&spell);
     assert_eq!(session.status(None).unwrap().form_cast, status.form_cast);
     spell.skill = 1350;
@@ -308,10 +310,26 @@ fn transformation_uses_local_spell_and_server_appearance_until_restored() {
         session.status(None).unwrap().form_cast,
         Some((1350, 3, _))
     ));
-    session.restore_appearance(207).unwrap();
+    session.restore_appearance(267).unwrap();
     assert!(session.commands.lock().unwrap().is_empty());
-    session.restore_appearance(267).unwrap();
-    session.restore_appearance(267).unwrap();
+    look(1003);
+    let sent = Instant::now() - Duration::from_secs(1);
+    session.state.lock().unwrap().sent_form_cast = Some((1270, 0, sent));
+    spell.skill = 1000;
+    session.state.lock().unwrap().observe_spell(&spell);
+    assert!(session.status(None).unwrap().form_cast.is_none());
+    look(2_670_001_003);
+    let (id, level, start) = session.status(None).unwrap().form_cast.unwrap();
+    assert_eq!((id, level), (1270, 0));
+    assert!(start > sent);
+    let ready = start + Duration::from_secs(30);
+    session
+        .restore_appearance_at(267, ready - Duration::from_millis(1))
+        .unwrap();
+    session.restore_appearance_at(207, ready).unwrap();
+    assert!(session.commands.lock().unwrap().is_empty());
+    session.restore_appearance_at(267, ready).unwrap();
+    session.restore_appearance_at(267, ready).unwrap();
     let mut queue = session.commands.lock().unwrap();
     assert_eq!(queue.len(), 1);
     let command = queue.pop_front().unwrap();

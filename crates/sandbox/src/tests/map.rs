@@ -1,4 +1,26 @@
 #[test]
+fn newbie_sky_covers_the_whole_camera_travel_without_rescaling_native_views() {
+    let layer = super::ParallaxLayer {
+        extent: [1536.; 2],
+        move_rate_x: 18,
+        move_rate_y: 35,
+        sprites: vec![],
+    };
+    let map = [3840., 2304.];
+    for view in [[800., 600.], [1024., 768.], [1366., 768.], [1920., 1080.]] {
+        let scale = layer.cover_scale(map, view);
+        if view[0] <= 1024. {
+            assert_eq!(scale, 1.);
+        }
+        let camera = super::camera_origin(map, map, view);
+        let origin = super::parallax_origin(camera, 18, 35);
+        for i in 0..2 {
+            assert!(layer.extent[i] * scale - origin[i] >= view[i] - 0.001);
+        }
+    }
+}
+
+#[test]
 fn animated_map_tiles_prefetch_the_next_authored_frame_and_wrap() {
     let sprite = super::Sprite {
         frames: vec!["a".into(), "b".into(), "c".into()],

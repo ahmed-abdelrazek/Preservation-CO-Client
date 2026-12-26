@@ -182,6 +182,23 @@ fn closing_before_the_sit_is_sent_cancels_it() {
     assert!(m.snapshot.unwrap().social.is_none());
 }
 #[test]
+fn hit_retires_only_the_target_heroes_sit() {
+    let mut m = state();
+    m.plan(Plan::Social {
+        epoch: 0,
+        action: crate::social::Social::Sit,
+    })
+    .unwrap();
+    let bytes = m.advance(Instant::now(), 1).unwrap().unwrap();
+    m.receive(Action::decode(&bytes).unwrap(), 2).unwrap();
+    m.hit_while_sitting(43);
+    assert!(m.snapshot.unwrap().social.is_some());
+    m.hit_while_sitting(42);
+    assert!(m.snapshot.unwrap().social.is_none());
+    assert!(m.snapshot.unwrap().social_echo.is_none());
+    assert!(m.advance(Instant::now(), 3).unwrap().is_none());
+}
+#[test]
 fn social_action_finishes_a_step_and_its_own_echo_does_not_restart_it() {
     let mut m = state();
     let now = Instant::now();

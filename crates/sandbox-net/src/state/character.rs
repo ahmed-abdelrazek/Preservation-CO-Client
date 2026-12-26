@@ -33,6 +33,8 @@ impl State {
         self.dead_since = None;
         self.ghost_sent = false;
         self.pending_form_cast = None;
+        self.sent_form_cast = None;
+        self.form_observed = None;
         self.form_cast = None;
         self.revive_started = None;
         self.weather = None;
@@ -206,6 +208,7 @@ impl State {
             xp_ko_bonus: self.xp_ko_bonus,
             normal_ko_count: self.normal_ko_count,
             form_cast: self.form_cast,
+            form_observed: self.form_observed,
             revive_started: self.revive_started,
             proficiencies: self.proficiencies.values().cloned().collect(),
             skills: self.skills.values().cloned().collect(),

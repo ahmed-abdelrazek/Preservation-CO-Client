@@ -286,7 +286,8 @@ fn take_local_spell_stun_waits_for_spell_impact_and_fires_once() {
     }
     scene.spell_stun_triggered.clear();
     assert!(scene.take_local_spell_stun(&model, now).is_none());
-    let arrival = now + std::time::Duration::from_millis(825);
+    // The vertical shot goes from y = -108 to -124, a 10 ms flight.
+    let arrival = now + std::time::Duration::from_secs_f32(0.810);
     assert!(scene.take_local_spell_stun(&model, arrival).is_some());
     assert!(
         scene
@@ -352,7 +353,7 @@ fn late_rapid_fire_and_scatter_keep_distinct_impact_clocks() {
     let hits = scene.spell_numbers(key, &spell);
     assert_eq!(hits.len(), 4);
     for ((id, value, delay), (amount, ms)) in
-        hits.iter().zip([(1, 874), (1, 1024), (1, 1174), (4, 1324)])
+        hits.iter().zip([(1, 877), (1, 1027), (1, 1177), (4, 1327)])
     {
         assert_eq!((*id, *value), (target, amount));
         assert_eq!((delay * 1000.).round() as u32, ms);
@@ -449,7 +450,8 @@ fn normal_bow_shot_pairs_one_write_with_one_result_and_keeps_server_repeats() {
         .push((2, receipt, Event::Interaction(shot.clone())));
     scene.steer([47., 64.], receipt);
     assert_eq!(arrows(&scene), 1);
-    assert!((scene.arrow_delay((2, receipt), 42) - 0.774).abs() < 0.001);
+    // (22, -60) to (128, 4) spans 123 pixels. Receipt took 100 ms.
+    assert!((scene.arrow_delay((2, receipt), 42) - 0.776875).abs() < 0.00001);
     scene
         .events
         .push((3, receipt, Event::Interaction(shot.clone())));
@@ -507,7 +509,7 @@ fn rapid_fire_only_queues_hits_that_land_during_the_current_visit() {
         raw: Vec::new(),
     };
     let now = Instant::now();
-    // Impacts at 874/1024/1174/1324 ms. All digits would still be in range.
+    // Impacts at 877/1027/1177/1327 ms. All digits would still be in range.
     for (ms, expected) in [(0, vec![0, 1, 2, 3]), (1100, vec![2, 3]), (2272, vec![])] {
         scene.replace(Vec::new());
         scene.replace(vec![Actor::new(

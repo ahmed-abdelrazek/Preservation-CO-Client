@@ -382,7 +382,11 @@ impl View {
                         wrapped.push((row, line.color));
                     }
                 }
-                let text_x = if item_tip { 72.0 } else { 5.0 };
+                let text_x = if item_tip {
+                    super::render::ITEM_TEXT_X as f32
+                } else {
+                    5.0
+                };
                 let width = (wrapped
                     .iter()
                     .map(|(l, _)| {

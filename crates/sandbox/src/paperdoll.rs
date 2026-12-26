@@ -29,7 +29,11 @@ impl Fit {
         // apply the fixed native 150% zoom and feet anchor instead of auto-fitting.
         for sample in 0..32 {
             let seconds = character.duration(Action::Idle).as_secs_f32() * sample as f32 / 32.0;
-            for part in character.parts.iter().filter(|p| p.effect.is_none()) {
+            for part in character
+                .parts
+                .iter()
+                .filter(|p| p.effect.is_none() && character.track_visible(p.track, Action::Idle))
+            {
                 for (p, _) in character.portrait_vertices(part, seconds) {
                     bounds[0] = bounds[0].min(p[0]);
                     bounds[1] = bounds[1].min(p[1]);
@@ -71,11 +75,9 @@ pub fn sample(character: &Character, fit: Fit, seconds: f32) -> Vec<Batch> {
     let mut batches = Vec::new();
     // Establish body/weapon depth before the attached, non-depth-writing glow layers.
     for effects in [false, true] {
-        for part in character
-            .parts
-            .iter()
-            .filter(|p| p.effect.is_some() == effects)
-        {
+        for part in character.parts.iter().filter(|p| {
+            p.effect.is_some() == effects && character.track_visible(p.track, Action::Idle)
+        }) {
             let opacity = part.opacity(seconds);
             if opacity <= 0.0 {
                 continue;
@@ -315,7 +317,7 @@ fn world_frame(
             .flat_map(|(effect, t)| effect.parts.iter().map(move |p| (p, t))),
     ) {
         let opacity = part.opacity(time);
-        if opacity <= 0. {
+        if !character.track_visible(part.track, action) || opacity <= 0. {
             continue;
         }
         let vertices = character.vertices(part, time, action, facing, progress);

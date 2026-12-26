@@ -4724,6 +4724,28 @@ tao.txt, keeping all ten SHAP ribbons and six particle systems intact.
 | BodyShield and GodBelieve | 225 | 122 × 87 | 60.9% | 42.0% |
 | bless | 631 | 197 × 533 | 25.9% | 23.3% |
 
+### Bless caster brightness (December 26)
+
+Skill 9876 level 0 in MagicType.dat is Bless (Pray for Luck) and names
+`sound/LuckDiffuse.wav`. The caster status above selects `LuckDiffuse`.
+The client maps IDs 266–270 to `c3/effect/LuckDiffuse/1` through `5`
+in 3DEffectObj.ini and 3DTexture.ini, pairing C3 and DDS files.
+3DEffect.ini uses source alpha for 266, source color for 267 and
+destination color for 268–270, each with destination factor ONE.
+The server still controls the status. No network or timing changes.
+
+All nonblack texels in these five DXT3 files have full alpha. Estimated
+mean peak RGB over those texels is 6.2%, 14.8%, 10.1%, 12.4% and 12.0%
+respectively. The previous GPU sRGB decode reduced those values to
+0.6%, 3.0%, 1.6%, 2.4% and 2.2% before blending. These are texture
+measurements, not final frame luminance.
+
+As a compatibility adjustment, upload just those five light textures
+as RGBA8 UNORM to retain the authored weights. Original GPU color
+space and live appearance remain unverified. The 50 ms tracks, six
+meshes and twelve particle systems remain intact. LuckAbsorb and
+the separate revival effect `bless` retain their previous sampling.
+
 ### Effect sizes (December 25)
 
 Client presentation only; the server sends no size.

@@ -5,6 +5,64 @@ use super::{
 use crate::weapon_effects::Blend;
 
 #[test]
+fn bless_caster_uses_direct_additive_weights_only_for_its_five_textures() {
+    use super::resources::texture_format;
+    use wgpu::TextureFormat::{Rgba8Unorm, Rgba8UnormSrgb};
+    for index in 1..=5 {
+        assert_eq!(
+            texture_format(&format!("c3/effect/luckdiffuse/{index}.DDS")),
+            Rgba8Unorm
+        );
+    }
+    for path in [
+        "c3/effect/LuckDiffuse/6.dds",
+        "c3/effect/LuckDiffuse/10.dds",
+        "c3/effect/LuckDiffuse/é.dds",
+        "c3/effect/LuckAbsorb/1.dds",
+        "c3/effect/bless/1.dds",
+        "@label",
+    ] {
+        assert_eq!(texture_format(path), Rgba8UnormSrgb);
+    }
+}
+
+#[test]
+fn installed_bless_layers_use_the_caster_texture_profile() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    if !root.join("ini/3DEffect.ini").is_file() {
+        return;
+    }
+    let mut assets = crate::assets::Assets::open(&root).unwrap();
+    let catalog = crate::weapon_effects::Catalog::load(&mut assets).unwrap();
+    let textures =
+        sandbox_data::ini::IdPathCatalog::parse(&assets.read("ini/3DTexture.ini").unwrap());
+    let effect =
+        crate::character::CoolEffect::load(&mut assets, &catalog, &textures, "LuckDiffuse".into())
+            .unwrap();
+    assert_eq!((effect.parts.len(), effect.particles.len()), (6, 12));
+    let paths = effect
+        .parts
+        .iter()
+        .map(|p| &p.texture)
+        .chain(effect.particles.iter().map(|p| &p.texture))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(paths.len(), 5);
+    for path in paths {
+        assert_eq!(
+            super::resources::texture_format(path),
+            wgpu::TextureFormat::Rgba8Unorm,
+            "{path}"
+        );
+        let image = assets.image(path).unwrap();
+        assert!(
+            image
+                .pixels()
+                .any(|p| p[3] > 0 && p.0[..3].iter().any(|v| (1..128).contains(v)))
+        );
+    }
+}
+
+#[test]
 fn creature_nameplates_keep_sharp_health_bars_when_magnified() {
     use super::resources::use_nearest_sampler;
     for key in [

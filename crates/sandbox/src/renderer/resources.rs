@@ -3,6 +3,20 @@ const PERIODIC_TRIM_INTERVAL: u64 = 300;
 const PERIODIC_TRIM_AGE: u64 = 1800;
 const PERIODIC_TRIM_MIN_BYTES: u64 = 192 * 1024 * 1024;
 
+pub(super) fn texture_format(path: &str) -> wgpu::TextureFormat {
+    // Bless (9876) stores additive light in RGB. Decoding these already
+    // dim weights as sRGB before Src/Dst multiplication loses the aura.
+    const AURA: &str = "c3/effect/LuckDiffuse/";
+    if let Some((dir, file)) = path.split_at_checked(AURA.len())
+        && dir.eq_ignore_ascii_case(AURA)
+        && matches!(file.as_bytes(), [b'1'..=b'5', ..])
+        && file[1..].eq_ignore_ascii_case(".dds")
+    {
+        return wgpu::TextureFormat::Rgba8Unorm;
+    }
+    wgpu::TextureFormat::Rgba8UnormSrgb
+}
+
 pub(super) fn use_nearest_sampler(path: &str) -> bool {
     // Creature nameplates include a four-pixel HP track, and 2D ground
     // sprites/tiles/labels match Conquer.exe POINT filtering (`Sprite_Prepare` /
@@ -390,7 +404,7 @@ impl Renderer {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                format: texture_format(path),
                 usage: wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
                 texture_binding_view_dimension: None,

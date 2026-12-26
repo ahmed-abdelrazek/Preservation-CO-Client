@@ -1,12 +1,22 @@
+use super::Repeat;
 use sandbox_net::combat::Event;
 use std::time::Instant;
 
 pub(super) struct Cue {
-    pub owner: u32,
+    pub repeat: Repeat,
     pub due: Instant,
     pub path: String,
     pub target: Option<u32>,
     pub missile: Option<((u64, Instant), std::time::Duration)>,
+}
+
+pub(super) fn repeat(event: &Event) -> Repeat {
+    match event {
+        Event::Interaction(p) if p.kind == 14 && (1..1_000_000).contains(&p.target) => {
+            Repeat::Overlap
+        }
+        _ => Repeat::Restart,
+    }
 }
 
 pub(super) fn swing(event: &Event, hero: u32, actors: &Scene) -> Option<u32> {
@@ -46,6 +56,16 @@ fn swings_play_once_for_local_and_remote_attacks() {
         );
     }
     assert_eq!(swing(&Event::Interaction(packet(2, 14)), 1, &scene), None);
+    let mut kill = packet(2, 14);
+    for (target, expected) in [
+        (0, Repeat::Restart),
+        (999_999, Repeat::Overlap),
+        (1_000_000, Repeat::Restart),
+    ] {
+        kill.target = target;
+        assert_eq!(repeat(&Event::Interaction(kill.clone())), expected);
+    }
+    assert_eq!(repeat(&Event::Interaction(packet(2, 2))), Repeat::Restart);
 }
 
 #[test]
@@ -112,7 +132,7 @@ fn queue(
                 queue.pop_front();
             }
             queue.push_back(Cue {
-                owner: spell.actor,
+                repeat: Repeat::Restart,
                 target,
                 path: path.clone(),
                 due: key.1 + Duration::from_secs_f32(delay),
@@ -135,7 +155,7 @@ impl super::MovementAudio {
         &mut self,
         received: Instant,
         delay: f32,
-        owner: u32,
+        repeat: Repeat,
         target: u32,
         path: &str,
     ) {
@@ -143,7 +163,7 @@ impl super::MovementAudio {
             self.pending_sounds.pop_front();
         }
         self.pending_sounds.push_back(Cue {
-            owner,
+            repeat,
             due: received + Duration::from_secs_f32(delay),
             target: Some(target),
             path: path.to_owned(),
@@ -185,13 +205,12 @@ impl super::MovementAudio {
             let path = cue.path;
             if let Some(clip) = actors.effect_sounds.get(&path) {
                 if let Some(output) = &self.output {
-                    let owner = if cue.owner == hero { 0 } else { cue.owner };
                     self.voices
-                        .play(output, owner, &path, clip, gain, self.volume);
+                        .play(output, cue.repeat, &path, clip, gain, self.volume);
                 }
             } else {
                 waiting.push_back(Cue {
-                    owner: cue.owner,
+                    repeat: cue.repeat,
                     due,
                     path,
                     target: cue.target,
@@ -233,7 +252,7 @@ fn one_cast_and_independent_positional_impacts() {
     let mut q = Default::default();
     queue(&mut q, (5, Instant::now()), &p, &actors);
     assert_eq!(q.len(), 3);
-    assert!(q.iter().all(|cue| cue.owner == p.actor));
+    assert!(q.iter().all(|cue| cue.repeat == Repeat::Restart));
     assert_eq!(q[0].target, Some(1));
     assert!(q[0].gain(&actors, 1, [10., 10.]).is_some());
     assert!(q[0].gain(&actors, 7, [10., 10.]).is_none());

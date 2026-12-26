@@ -23,6 +23,25 @@ fn a_drop_is_heard_once_and_never_when_stale() {
 }
 
 #[test]
+fn item_and_money_drops_overlap_once_per_sequence_even_in_large_batches() {
+    let Some((mut audio, _stream)) = super::super::tests::silent_output() else {
+        return;
+    };
+    let now = Instant::now();
+    let drops: Vec<_> = [
+        1_000_000, 1_000_000, 1_090_000, 1_090_000, 1_091_020, 1_091_020,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, kind)| (i as u64, now, item(kind)))
+    .collect();
+    for _ in 0..2 {
+        audio.drops(&drops, [0., 0.]);
+        assert_eq!(audio.voices.active.len(), drops.len());
+    }
+}
+
+#[test]
 fn ko_flash_fires_only_on_native_milestones() {
     let mut world = World::default();
     let mut fires = |count| world.ko_milestone(count);

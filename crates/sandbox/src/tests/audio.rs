@@ -200,7 +200,7 @@ fn only_a_dead_stream_is_reopened() {
 }
 
 /// Loaded audio playing into a mixer that nothing listens to.
-fn silent_output() -> Option<(MovementAudio, rodio::mixer::MixerSource)> {
+pub(super) fn silent_output() -> Option<(MovementAudio, rodio::mixer::MixerSource)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     if !root.join("ini/MediaEffect.ini").is_file() {
         return None;
@@ -217,34 +217,36 @@ fn silent_output() -> Option<(MovementAudio, rodio::mixer::MixerSource)> {
 }
 
 #[test]
-fn one_shots_keep_the_first_clip_per_source_until_the_mixer_finishes() {
+fn one_shots_restart_by_path_even_at_capacity_and_allow_independent_kills() {
     let channels = std::num::NonZero::new(1).unwrap();
     let rate = std::num::NonZero::new(8000).unwrap();
     let (mixer, mut stream) = rodio::mixer::mixer(channels, rate);
     let clip = SamplesBuffer::new(channels, rate, vec![0.25; 800]);
     let mut voices = OneShots::<3>::default();
-    assert!(voices.play(&mixer, 0, "sound/hit.wav", &clip, 0.5, 1.));
+    assert!(voices.play(&mixer, Repeat::Restart, "sound/hit.wav", &clip, 0.5, 1.));
     for _ in 0..32 {
-        assert!(!voices.play(&mixer, 0, "Sound\\HIT.wav", &clip, 1., 1.));
+        assert!(voices.play(&mixer, Repeat::Restart, "Sound\\HIT.wav", &clip, 1., 1.));
     }
     // Rodio can pad the start of a newly connected player with silence.
-    assert_eq!(stream.by_ref().take(256).find(|s| *s != 0.), Some(0.125));
-    assert!(voices.play(&mixer, 42, "sound/hit.wav", &clip, 0.5, 1.));
-    assert!(voices.play(&mixer, 0, "sound/other.wav", &clip, 0.5, 1.));
-    assert!(!voices.play(&mixer, 99, "sound/hit.wav", &clip, 1., 1.));
+    assert_eq!(stream.by_ref().take(256).find(|s| *s != 0.), Some(0.25));
+    assert_eq!(voices.active.len(), 1);
+    assert!(voices.play(&mixer, Repeat::Overlap, "sound/hit.wav", &clip, 0.5, 1.));
+    assert!(voices.play(&mixer, Repeat::Restart, "sound/other.wav", &clip, 0.5, 1.));
+    assert!(!voices.play(&mixer, Repeat::Overlap, "sound/hit.wav", &clip, 1., 1.));
+    assert!(voices.play(&mixer, Repeat::Restart, "sound/hit.wav", &clip, 0.5, 1.));
     assert!(stream.by_ref().take(256).any(|s| s == 0.375));
-    assert!(!voices.play(&mixer, 42, "sound/hit.wav", &clip, 1., 1.));
+    assert!(!voices.play(&mixer, Repeat::Overlap, "sound/hit.wav", &clip, 1., 1.));
     for _ in 0..1600 {
         stream.next();
     }
-    assert!(voices.play(&mixer, 0, "sound/hit.wav", &clip, 1., 1.));
+    assert!(voices.play(&mixer, Repeat::Restart, "sound/hit.wav", &clip, 1., 1.));
     assert_eq!(voices.active.len(), 1);
     voices.clear();
     assert!(voices.active.is_empty());
 }
 
 #[test]
-fn delayed_hits_share_the_casters_voice_across_targets_and_frames() {
+fn delayed_hits_restart_across_targets_and_frames_but_killing_impacts_overlap() {
     let Some((mut audio, _stream)) = silent_output() else {
         return;
     };
@@ -252,9 +254,9 @@ fn delayed_hits_share_the_casters_voice_across_targets_and_frames() {
     let path = Ui::Click.path();
     scene.siege_tiles.insert(8, [11, 10]);
     scene.siege_tiles.insert(9, [12, 10]);
-    for owner in [1, 1, 2] {
+    for _ in 0..3 {
         for target in [8, 9] {
-            audio.queue_impact(Instant::now(), 0., owner, target, path);
+            audio.queue_impact(Instant::now(), 0., Repeat::Restart, target, path);
         }
     }
     audio.play_spell_cues(&scene, 1, [10., 10.]);
@@ -264,11 +266,16 @@ fn delayed_hits_share_the_casters_voice_across_targets_and_frames() {
         .insert(path.into(), audio.interface[path].clone());
     audio.play_spell_cues(&scene, 1, [10., 10.]);
     assert!(audio.pending_sounds.is_empty());
-    assert_eq!(audio.voices.active.len(), 2);
+    assert_eq!(audio.voices.active.len(), 1);
     audio.cue(Ui::Click);
-    audio.queue_impact(Instant::now(), 0., 2, 9, path);
+    audio.queue_impact(Instant::now(), 0., Repeat::Restart, 9, path);
     audio.play_spell_cues(&scene, 1, [10., 10.]);
-    assert_eq!(audio.voices.active.len(), 2);
+    assert_eq!(audio.voices.active.len(), 1);
+    for target in [8, 9] {
+        audio.queue_impact(Instant::now(), 0., Repeat::Overlap, target, path);
+    }
+    audio.play_spell_cues(&scene, 1, [10., 10.]);
+    assert_eq!(audio.voices.active.len(), 3);
     audio.reset_combat();
     assert!(audio.voices.active.is_empty());
 }
@@ -277,8 +284,8 @@ fn volumes(audio: &MovementAudio) -> Vec<f32> {
     audio
         .voices
         .active
-        .values()
-        .map(|(voice, _)| voice.volume())
+        .iter()
+        .map(|voice| voice.player.volume())
         .chain(audio.world.volumes())
         .collect()
 }
@@ -309,7 +316,7 @@ fn the_effects_volume_reaches_every_effect_voice() {
     let clip = &audio.interface[Ui::Click.path()];
     audio.voices.play(
         audio.output.as_ref().unwrap(),
-        7,
+        Repeat::Restart,
         "spell.wav",
         clip,
         0.8,

@@ -376,7 +376,14 @@ impl WorldAudio {
             }
             let path = obj.sound_path.as_str();
             if let Some(clip) = self.ambient_clips.get(path) {
-                self.ambient_voices.play(mixer, 0, path, clip, gain, 1.);
+                self.ambient_voices.play(
+                    mixer,
+                    crate::audio::Repeat::Restart,
+                    path,
+                    clip,
+                    gain,
+                    1.,
+                );
                 *next_due = Some(now + Duration::from_millis(u64::from(obj.interval_ms.max(500))));
             } else if !self.ambient_failed.contains(path) && !self.ambient_pending.contains(path) {
                 let root = &self.root;

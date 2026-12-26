@@ -157,7 +157,8 @@ impl FrontendAudio {
             return;
         };
         let volume = self.volume(page, "sound", 1.0);
-        self.voices.play(mixer, 0, name, clip, 1., volume);
+        self.voices
+            .play(mixer, crate::audio::Repeat::Restart, name, clip, 1., volume);
     }
     pub fn click(&mut self, mixer: Option<&Mixer>, page: Page, action: Action) {
         if let Some((section, key)) = cue(action, false, page) {

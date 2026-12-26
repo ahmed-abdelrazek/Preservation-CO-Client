@@ -1,7 +1,7 @@
 //! Cues that do not belong to any character model: floor-item drops, the XP
 //! kill milestone, gem enchants, fireworks and weather loops.
 //! Native evidence: docs/actors-combat.md.
-use super::MovementAudio;
+use super::{MovementAudio, Repeat};
 use crate::assets::Assets;
 use rodio::{Source, buffer::SamplesBuffer};
 use sandbox_data::{drop_sound, weather_sound};
@@ -172,39 +172,40 @@ impl MovementAudio {
         drops: &[(u64, Instant, sandbox_net::ground::Item)],
         listener: [f32; 2],
     ) {
-        for item in self.world.fresh_drops(drops).into_iter().take(4) {
+        for item in self.world.fresh_drops(drops) {
             let tile = [f32::from(item.x), f32::from(item.y)];
             let level = Self::remote_gain(listener, tile, 1.);
             if level > 0. {
-                self.play_world(drop_sound::clip(item.kind), level);
+                self.play_world(drop_sound::clip(item.kind), level, Repeat::Overlap);
             }
         }
     }
     pub fn service_cues(&mut self, cues: &[(u64, Instant, ServiceCue)]) {
         if self.world.fresh_cues(cues) {
-            self.play_world(KO_FLASH, 0.8);
+            self.play_world(KO_FLASH, 0.8, Repeat::Restart);
         }
     }
     /// Per-frame: one report for each firework burst that just began, and the
     /// loop for the current weather.
     pub fn world_tick(&mut self, weather: Option<Weather>, bursts: usize) {
         if bursts > 0 {
-            self.play_world(FIREWORK, 0.8);
+            self.play_world(FIREWORK, 0.8, Repeat::Restart);
         }
         self.world
             .set_weather(self.output.as_ref(), weather, self.volume);
     }
     pub fn ko_count(&mut self, count: u32) {
         if self.world.ko_milestone(count) {
-            self.play_world(KO_FLASH, 0.8);
+            self.play_world(KO_FLASH, 0.8, Repeat::Restart);
         }
     }
-    fn play_world(&mut self, path: &str, level: f32) {
+    fn play_world(&mut self, path: &str, level: f32, repeat: Repeat) {
         let Some(output) = &self.output else { return };
         let Some(clip) = self.world.clips.get(path) else {
             return;
         };
-        self.voices.play(output, 0, path, clip, level, self.volume);
+        self.voices
+            .play(output, repeat, path, clip, level, self.volume);
     }
 }
 

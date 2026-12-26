@@ -4346,15 +4346,18 @@ NDsound 0x10007ff0 forwards to 0x100055f0. For non-looping playback
 path seeks to zero and plays via DirectSound slots +0x34 and +0x30.
 The match has no actor key. Loop -1 skips this check.
 
-Deliberate difference requested for Rust playback. Keep the first voice
-until completion and ignore matching requests while it plays. Match
-case and slash aliases per originating actor across gameplay one-shots,
-including delayed reactions. Use targets for distance. Local actions
-and unowned cues use owner zero. Gameplay holds up to 64 voices.
-Frontend and map ambience have separate bounded pools using the same
-rule. Music and looping weather retain their own lifetimes. Mixer tests
-exercise overlap, independent actors, completion and delayed hits.
-No listening test or distinct soul-arrival clip was established here.
+Rust restarts a matching one-shot from the beginning with the latest
+gain, regardless of actor. Case and slash aliases match within each
+pool. Gameplay holds up to 64 voices. Frontend and map ambience use
+separate bounded pools. Music and weather loops keep their own lifetimes.
+
+By request, each monster death (1022 kind 14, target 1–999999), its
+delayed killing impact and each fresh floor drop (1101 action 1,
+including both money clips) can overlap even when the paths match.
+These voices count toward the same gameplay limit. Repeated snapshots
+stay silent. All fresh drops in a batch are eligible, including those
+after the fourth. Player deaths, ordinary impacts and XP milestone
+sounds follow the normal restart rule. No listening test was run.
 
 ## Interface, item, weather and firework sounds (December 24)
 

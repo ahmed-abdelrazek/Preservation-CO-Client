@@ -113,6 +113,10 @@ impl View {
                 .map(|(rect, item)| (0, *rect, Some(item))),
         );
         let booth = self.booth_slots();
+        let booth_indices = controls.len()..controls.len() + booth.len();
+        if !booth.is_empty() {
+            key.push_str(&format!("/booth/{booth_indices:?}"));
+        }
         controls.extend(booth.iter().map(|(rect, item)| (0, *rect, Some(item))));
         if self.panel == Some(Panel::Trade) {
             for (action, rect, _) in self.market_buttons() {
@@ -149,7 +153,13 @@ impl View {
         }
         let mut slots = Vec::new();
         for (index, (slot, rect, item)) in controls.into_iter().enumerate() {
-            let effect = item.and_then(|i| quality_effect(i.kind, slot));
+            let effect = item.and_then(|i| {
+                if booth_indices.contains(&index) {
+                    booth_quality_effect(i.kind)
+                } else {
+                    quality_effect(i.kind, slot)
+                }
+            });
             let mut frames = Vec::new();
             for frame in 0..if effect.is_some() { 8 } else { 1 } {
                 let mut image = if index >= local_count {

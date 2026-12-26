@@ -237,6 +237,29 @@ fn quest_reply_requires_the_original_movement_epoch_even_at_the_same_tile() {
     }
 }
 
+#[test]
+fn dead_and_ghost_reject_item_actions_before_dispatch() {
+    let session = fixture_session([300, 400]);
+    let mut packet = [0; 36];
+    packet[..4].copy_from_slice(&[36, 0, 0xf9, 3]);
+    packet[4] = 42;
+    packet[8] = 1;
+    packet[12] = 26;
+    for flags in [0x20_u64, 0x420, 0x400] {
+        packet[16..24].copy_from_slice(&flags.to_le_bytes());
+        session.state.lock().unwrap().receive(&packet).unwrap();
+        for (kind, slot) in [(3, 0), (4, 0), (4, 4), (6, 4)] {
+            assert_eq!(
+                session
+                    .item_request(0, 1, kind, slot)
+                    .unwrap_err()
+                    .to_string(),
+                "Cannot perform that action while dead."
+            );
+        }
+    }
+}
+
 fn fixture_session(position: [u16; 2]) -> Session {
     let (_sender, events) = mpsc::sync_channel(1);
     let mut state = crate::state::State::default();

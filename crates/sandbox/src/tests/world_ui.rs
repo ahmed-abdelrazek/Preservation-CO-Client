@@ -149,6 +149,22 @@ fn currency_labels_keep_native_grouping_and_unknown_values() {
 }
 #[test]
 fn native_quality_lights_keep_grade_and_family_filters_separate_from_slots() {
+    for kind in [700001, 700012, 700013, 700063] {
+        assert_eq!(quality_effect(kind, 0), Some("GoldenLight"));
+    }
+    for kind in [700000, 700064, 700073, 1088003, 1100004] {
+        assert_eq!(quality_effect(kind, 0), None);
+    }
+    for kind in [1088000, 1088001, 1088002, 1100003, 1100006, 1100009] {
+        assert_eq!(quality_effect(kind, 0), Some("YellowLight"));
+    }
+    for kind in [700001, 700012, 700063, 1088000, 1100009] {
+        assert!(quality_effect(kind, 0).is_some());
+        assert_eq!(booth_quality_effect(kind), None);
+    }
+    for kind in 420336..=420339 {
+        assert_eq!(booth_quality_effect(kind), quality_effect(kind, 0));
+    }
     assert_eq!(quality_effect(420339, 4), Some("FireLight"));
     assert_eq!(quality_effect(420338, 4), Some("RedLight"));
     assert_eq!(quality_effect(420337, 4), Some("BlueLight"));
@@ -370,6 +386,50 @@ fn equipment_tab_draws_nobility_crest_title_and_native_portrait_anchor() {
 }
 
 #[test]
+fn carrying_a_weapon_through_status_and_equipment_keeps_the_drop_target() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
+    let Ok(mut assets) = Assets::open(&root) else {
+        return;
+    };
+    let mut view = View::load(&mut assets, std::env::temp_dir().join("carry_test.ini")).unwrap();
+    let mut snap = test_snapshot();
+    let mut raw = [0; 44];
+    raw[..4].copy_from_slice(&[44, 0, 0xf0, 3]);
+    raw[4] = 55;
+    snap.character.level = 130;
+    snap.attributes.extend([(16, 200), (17, 100)]);
+    raw[8..12].copy_from_slice(&410003_u32.to_le_bytes());
+    raw[16] = 1;
+    snap.items
+        .push(sandbox_net::packet::ItemInfo::decode(&raw).unwrap());
+    view.update(snap);
+    let viewport = [1024., 768.];
+    view.set_viewport(viewport);
+    view.inventory = true;
+    for action in [Action::Item(55), Action::Status, Action::Equipment] {
+        let (_, r, _) = view.buttons().into_iter().find(|b| b.0 == action).unwrap();
+        let [x, y, w, h] = placed_rect(view.panel, true, view.width, action, r);
+        view.press([x + w / 2., y + h / 2.], viewport);
+        assert_eq!(view.hover, Some(action));
+        assert!(matches!(view.release_at(false), Command::None));
+        assert!(view.carrying());
+    }
+    assert_eq!(view.panel, Some(Panel::Equipment));
+    let [x, y, w, h] = view.rect("135-1677");
+    view.press([40. + x + w / 2., 120. + y + h / 2.], viewport);
+    assert!(matches!(
+        view.release_at(false),
+        Command::Item {
+            identity: 55,
+            kind: 4,
+            parameter: 4,
+            ..
+        }
+    ));
+    assert!(!view.carrying());
+}
+
+#[test]
 fn full_hp_and_mp_potions_play_item_use_animation_and_refuse_sound() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/5065");
     let Ok(mut assets) = crate::assets::Assets::open(&root) else {
@@ -405,6 +465,13 @@ fn full_hp_and_mp_potions_play_item_use_animation_and_refuse_sound() {
     assert!(matches!(cmd_mp, Command::Notice(ref msg) if msg == "Your MP is full."));
     assert!(view.take_refusal());
     assert!(matches!(view.activation, Some((1, _))));
+    view.activation = None;
+    view.status.as_mut().unwrap().attributes.insert(26, 0x20);
+    for index in 0..2 {
+        assert!(matches!(view.activate_hotbar(index), Command::None));
+        assert!(!view.take_refusal());
+        assert!(view.activation.is_none());
+    }
 }
 
 #[test]

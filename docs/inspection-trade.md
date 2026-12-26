@@ -457,11 +457,30 @@ the social pose separately. Conquer 0x4c06dd applies 79 via 0x4a4fe9.
 Shift-click while vending retains the pose and its clock. The mat keeps
 its original orientation.
 
-Both sides of the shop use the inventory quality filters and eight
-100 ms light frames behind the visible page's items. Conquer 0x43efc6
-and 0x465658 establish the shared quality mapping and draw order.
-The booth application follows the requested presentation. Server 1108
-and seller 1009 acknowledgements provide the item data.
+### Item backgrounds in direct trade and Market (December 26)
+
+Static REA 7.2.0 on Conquer 97ccc3276d46 and MsgServer 38c676e1db7e
+distinguishes the controls. Direct trade updates at 0x475a07/0x475a17
+call 0x45b1ca/0x45b380. Both lists bind the same effects as inventory
+through 0x464b72, including GoldenLight for 700001–700063 and YellowLight
+for the special item types in [world UI](world-ui.md). The 1056 trade
+flow uses the item type supplied by 1008.
+
+Market dialogs 233 and 234 at 0x435d7b/0x435d97 correspond to members
++0x3dfe8/+0x40614 constructed at 0x435025/0x435035. Their page binders
+(0x43a4c8/0x43a802/0x43af8c and 0x43d355/0x43d728/0x43da50) exclude
+700000–800000 and types at least 1000000. They map final digits 6–9 to
+effects 4–1 and otherwise pass zero to 0x466122. Neither side assigns
+gem or special lights. Rust limits that filter to the booth slots so
+the bag keeps its own animation. Server 1009 listing acknowledgements
+and buyer query 21 (0x4399ee to 1108 via 0x483ced) supply listing
+data. Light selection is local.
+
+The December 26 Windows headless seller and buyer exports in
+`private-validation/check1226/hud-sound` show plain slots for
+700011/700012/700013 alongside a lit 480339. The export checks one
+frame for unlit listings and eight varying frames for graded ones.
+These are synthetic listings, separate from the live purchase below.
 
 ### Two-player Market check, December 20
 

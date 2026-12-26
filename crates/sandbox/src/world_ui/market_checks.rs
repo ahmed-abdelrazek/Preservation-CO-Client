@@ -9,7 +9,10 @@ impl View {
                 .iter()
                 .find(|s| s.rect[0] + 2. == r[0] && s.rect[1] + 2. == r[1])
                 .ok_or("Missing booth slot")?;
-            if quality_effect(item.kind, 0).is_some()
+            if booth_quality_effect(item.kind).is_none() && slot.frames.len() != 1 {
+                return Err("Unexpected booth item animation".into());
+            }
+            if booth_quality_effect(item.kind).is_some()
                 && (slot.frames.len() != 8 || slot.frames.iter().all(|f| *f == slot.frames[0]))
             {
                 return Err("Booth quality light did not animate".into());

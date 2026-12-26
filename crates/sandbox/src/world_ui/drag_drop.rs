@@ -158,6 +158,9 @@ impl View {
         let Some(s) = &self.status else {
             return Command::None;
         };
+        if s.is_ghost() || s.attributes.get(&26).is_some_and(|flags| flags & 0x20 != 0) {
+            return Command::None;
+        }
         let Some(item) = s.items.iter().find(|i| i.identity == id) else {
             return Command::None;
         };
@@ -234,6 +237,42 @@ impl View {
             self.last_item_click = clicked_equipped;
             self.revision = self.revision.wrapping_add(1);
             return Command::None;
+        }
+        // A second click can navigate to the receiving panel. Keep the
+        // original item snapshot for the eventual validated drop.
+        if self.drag.as_ref().is_some_and(|d| {
+            d.latched
+                && matches!(&d.source, DragSource::Owned(item) if item.slot == 0)
+                && self.drag_valid(&d.source)
+        }) && self.pressed == self.hover
+            && matches!(
+                self.hover,
+                Some(
+                    Action::Status
+                        | Action::Inventory
+                        | Action::Friends
+                        | Action::PkModeToggle
+                        | Action::SetPkMode(_)
+                        | Action::Guild
+                        | Action::Actions
+                        | Action::Trade
+                        | Action::Team
+                        | Action::Settings
+                        | Action::Messages
+                        | Action::SkillTray
+                        | Action::WalkRunToggle
+                        | Action::MinimapToggle
+                        | Action::InspectEquipment
+                        | Action::ScreenMoveToggle
+                        | Action::RoleTab
+                        | Action::Equipment
+                        | Action::Proficiencies
+                        | Action::Skills
+                        | Action::BattlePower
+                )
+            )
+        {
+            return self.release();
         }
         let drag = self.drag.take();
         if let Some(drag) = drag

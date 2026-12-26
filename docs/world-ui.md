@@ -99,6 +99,49 @@ extent before drawing its item icon. The renderer caches eight composed native
 slot patches per animated control and advances those textures on the GPU. Slot
 changes invalidate the patch cache; animation alone never reuploads the full HUD.
 Headless exports add equipment-quality-0.png through equipment-quality-7.png.
+
+### Inventory effects and carrying items, December 26
+
+Docker REA 7.2.0 on the [verified client and server](pk-chat.md#targeting)
+shows an additional inventory path. Conquer 0x43baa5 sends effect 5
+for 700001–700063 inclusive to 0x464b72. The check includes normal,
+refined and super gems in range. It excludes the 70007x family.
+Effect 6 covers 1088000–1088002, 1100003, 1100006 and 1100009.
+0x465658 selects GoldenLight and YellowLight respectively from
+ani/effect.ani, eight frames each at 100 ms. This uses the server's
+1008 type at +8 and needs no proc or special server effect packet.
+Direct trade shares this mapping. [Market booth controls](inspection-trade.md)
+use equipment grades only. NPC shop initial and page binds in Conquer
+0x43e3a9/0x43e49f/0x43e517 pass zero for the effect to 0x464b72,
+including graded equipment and gems. This applies to the offer grid.
+The bag stays animated. MsgServer 1009 action 1 at 0x47f079 routes
+purchases to 0x462d9b and does not select a light.
+The Windows headless export in `private-validation/check1226/hud/inventory.png`
+shows the gold background behind 700011, 700012 and 700013 and a plain
+slot behind 700073. This synthetic still checks placement and selection.
+
+Conquer 0x4b108b returns on status bit 0x20 before use/equip,
+including recovery potions. 0x4b192c also checks that bit before
+unequip. 0x473444 calls 0x4b0c40 for floor drops. Its 0x400 test
+is on the map via 0x482572. MsgServer 0x47f079 checks the role
+through virtual +0xb4 before dispatching 1009 actions 3, 4 and 6
+(identity +4, parameter +8, action +12). The rewrite keeps its
+dead/ghost session guard for all three. In player table 0x4d847c
+this resolves to 0x422f31, which requires positive HP (virtual +0x2c)
+and a clear low bit in the result of the primary interface's +0x48.
+The UI suppresses local use feedback before hotbar activation.
+Floor-drop rejection during the
+short pre-ghost interval has not been compared live.
+
+By owner request a latched bag item survives footer navigation and
+character tab clicks, including GUI 130-1503 and 131-1506. This is
+a local input choice. The eventual equipment drop still checks the
+original item bytes and sends only the slot request. A held drag
+and a click on a shortcut retain their own drop handling.
+The input regression lifts a 410003 blade, clicks Status and Equipment,
+and checks that dropping on GUI 135-1677 emits action 4 for slot 4.
+The test runs without sockets.
+
 Double-clicking an owned item uses/equips it or unequips its current
 slot. Armor/headgear icons use registered color-prefixed ItemMinIcon.Ani entries,
 including received black dye, rather than falling through to the default flower.

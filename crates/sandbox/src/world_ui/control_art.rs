@@ -321,6 +321,8 @@ impl View {
             "RedLight",
             "BlueLight",
             "RoyalBlueLight",
+            "GoldenLight",
+            "YellowLight",
             "ItemUse",
         ] {
             let section = effects

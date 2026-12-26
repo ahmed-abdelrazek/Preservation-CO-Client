@@ -27,10 +27,31 @@ pub(super) fn visible_lines(
         .collect()
 }
 pub(super) fn quality_effect(kind: u32, slot: u8) -> Option<&'static str> {
-    // Native equipment binding 0x43efc6; slots 7/9 bypass the family filter.
-    if !matches!(slot, 7 | 9) && (kind / 100_000 >= 10 || (700_000..=800_000).contains(&kind)) {
+    // Inventory binder 0x43baa5 assigns effects 5 and 6 independently of grade.
+    if slot == 0 {
+        match kind {
+            700_001..=700_063 => return Some("GoldenLight"),
+            1_088_000..=1_088_002 | 1_100_003 | 1_100_006 | 1_100_009 => {
+                return Some("YellowLight");
+            }
+            _ => {}
+        }
+    }
+    if matches!(slot, 7 | 9) {
+        return grade_effect(kind);
+    }
+    booth_quality_effect(kind)
+}
+
+// Seller and buyer controls only bind grades, even for inventory gems.
+pub(super) fn booth_quality_effect(kind: u32) -> Option<&'static str> {
+    if kind / 100_000 >= 10 || (700_000..=800_000).contains(&kind) {
         return None;
     }
+    grade_effect(kind)
+}
+
+fn grade_effect(kind: u32) -> Option<&'static str> {
     match kind % 10 {
         9 => Some("FireLight"),
         8 => Some("RedLight"),
